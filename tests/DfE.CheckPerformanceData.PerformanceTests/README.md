@@ -70,6 +70,14 @@ The regression profile runs all 36 registered journeys sequentially:
 k6 run -e BASE_URL=http://localhost:8080 -e PROFILE=regression -e RUN_ID=reg-01 tests/journey.ts
 ```
 
+Set `JOURNEY_WINDOWS` to run journeys from one or more windows:
+
+```bash
+k6 run -e BASE_URL=http://localhost:8080 -e PROFILE=regression -e JOURNEY_WINDOWS=ks2 tests/journey.ts
+
+k6 run -e BASE_URL=http://localhost:8080 -e PROFILE=regression -e JOURNEY_WINDOWS=ks2,post16 tests/journey.ts
+```
+
 > NOTE: Regression includes Add Pupil and Results Enquiry journeys. Each one is cleaned up after submission, the same as amendment journeys.
 
 ## Repeat journeys without concurrency
@@ -102,7 +110,7 @@ k6 can reject these options because they override the scenario configuration def
 | --- | --- | --- | --- |
 | `smoke` | `ks4-remove-pupil-died` | 1 VU, 1 iteration | Check that the framework and target environment are working |
 | `single` | Journey specified by `JOURNEY` | 1 VU, 1 iteration | Run and debug one journey |
-| `regression` | All 36 registered journeys | Sequential, each journey once | Full functional regression of the performance-test journeys |
+| `regression` | All journeys in `JOURNEY_WINDOWS`, or all 36 when unset | Sequential, each journey once | Full functional regression of the selected window journeys |
 | `sequential` | Repeating weighted journey schedule | 1 VU, configured iteration count and pause | Repeated journeys without overlap within this test instance |
 | `concurrent` | Weighted journey schedule | One iteration per VU, started together | Run a fixed number of journeys concurrently |
 | `load` | Weighted journey schedule | Constant arrival rate | Generate a workload at a target arrival rate. Can also run downloads beside the journeys: see [Mixed load with downloads](#mixed-load-with-downloads) |
@@ -742,6 +750,7 @@ This allows new journeys to reuse the same HTTP and flow implementation where th
 | `SETUP_TIMEOUT` | journey and download runs | k6 setup timeout using `Ns` or `Nm`, default `5m` |
 | `PROFILE` | all | `smoke`, `single`, `regression`, `sequential`, `concurrent` or `load` |
 | `JOURNEY` | single/regression | Journey ID. `all` is accepted with regression |
+| `JOURNEY_WINDOWS` | load/sequential/concurrent/regression | Comma-separated windows: `ks2`, `ks4`, `post16`. Default: all |
 | `RUN_ID` | Add Pupil | Optional run identifier. Generated in `setup()` when unset |
 | `SEQUENTIAL_ITERATIONS` | sequential | Required positive whole number of journeys to run |
 | `SEQUENTIAL_PAUSE_SECONDS` | sequential | Required pause after each journey; finite number of at least 0, including fractions |
@@ -770,7 +779,7 @@ This allows new journeys to reuse the same HTTP and flow implementation where th
 | `DOWNLOAD_BASELINE` | all download profiles | Path to a download baseline. Every download must match it exactly. See [Download baseline](#download-baseline) |
 | `DOWNLOAD_BASELINE_RECORD` | all download profiles | `true` records a download baseline in setup. Do not set it with `DOWNLOAD_BASELINE` |
 
-Profile-specific variables are rejected under other profiles. `JOURNEY_WEIGHTS` is accepted only by `load`, `sequential` and `concurrent`. Download-only variables are invalid in `tests/journey.ts`. `ZIP_P95_THRESHOLD_MS` and `CSV_P95_THRESHOLD_MS` require `DOWNLOAD_RATE_PER_MINUTE` in a mixed load. Mixed load uses `LOAD_DURATION`, not `DOWNLOAD_DURATION`.
+Profile-specific variables are rejected under other profiles. `JOURNEY_WEIGHTS` is accepted only by `load`, `sequential` and `concurrent`. `JOURNEY_WINDOWS` is accepted by `load`, `sequential`, `concurrent` and `regression`. Download-only variables are invalid in `tests/journey.ts`. `ZIP_P95_THRESHOLD_MS` and `CSV_P95_THRESHOLD_MS` require `DOWNLOAD_RATE_PER_MINUTE` in a mixed load. Mixed load uses `LOAD_DURATION`, not `DOWNLOAD_DURATION`.
 
 ---
 
@@ -813,6 +822,33 @@ k6 run -e BASE_URL=http://localhost:8080 -e PROFILE=single -e JOURNEY=ks4-add-pu
 
 ---
 
+# JOURNEY_WINDOWS
+
+The load, sequential, concurrent and regression profiles can select journeys by checking window.
+
+`JOURNEY_WINDOWS` accepts a comma-separated list:
+
+- `ks2`
+- `ks4`
+- `post16`
+
+It defaults to every window.
+
+```bash
+k6 run -e PROFILE=load -e JOURNEY_WINDOWS=ks4 -e LOAD_RATE_PER_MINUTE=<rate> -e LOAD_DURATION=<duration> -e LOAD_PREALLOCATED_VUS=<vus> -e LOAD_MAX_VUS=<max> tests/journey.ts
+
+k6 run -e PROFILE=regression -e JOURNEY_WINDOWS=ks2,post16 tests/journey.ts
+
+k6 run -e PROFILE=sequential -e JOURNEY_WINDOWS=ks2,ks4,post16 -e SEQUENTIAL_ITERATIONS=50 -e SEQUENTIAL_PAUSE_SECONDS=2 tests/journey.ts
+```
+
+Unknown or empty window values fail at init. Duplicate values are removed.
+
+The selected windows also determine the pupil and results blobs loaded in setup.
+
+`JOURNEY_WEIGHTS` applies inside the selected windows. A listed journey outside `JOURNEY_WINDOWS` fails at init.
+The run stops instead of silently ignoring the journey.
+
 # JOURNEY_WEIGHTS
 
 The load, sequential and concurrent profiles can select journeys using weighted scheduling.
@@ -848,7 +884,7 @@ Invalid journey IDs or invalid weights cause configuration validation to fail be
 
 The default mix for load, sequential and concurrent profiles is provisional.
 
-It currently gives weight `1` to every registered journey, so Add Pupil and Results Enquiry run as often as the other journeys. These profiles generate a run ID when `RUN_ID` is unset. Override the mix with `JOURNEY_WEIGHTS` if required.
+It gives weight `1` to every journey in the selected `JOURNEY_WINDOWS`. It gives weight `1` to every registered journey when `JOURNEY_WINDOWS` is unset. Add Pupil and Results Enquiry run as often as the other selected journeys. These profiles generate a run ID when `RUN_ID` is unset. Override the mix with `JOURNEY_WEIGHTS` if required.
 
 These weights do not represent agreed production traffic volumes.
 
@@ -918,6 +954,12 @@ k6 run -e PROFILE=load -e RUN_ID=mixed-01 -e LOAD_RATE_PER_MINUTE=<rate> -e LOAD
 ```
 
 `DOWNLOAD_WINDOWS` and `DOWNLOAD_KINDS` select the files. The download thresholds are added to the run. Each download variable without `DOWNLOAD_RATE_PER_MINUTE` is an error.
+
+`JOURNEY_WINDOWS` and `DOWNLOAD_WINDOWS` are separate settings. For example, the following runs KS4 journeys and downloads only KS2 files:
+
+```bash
+k6 run -e PROFILE=load -e JOURNEY_WINDOWS=ks4 -e DOWNLOAD_RATE_PER_MINUTE=<download-rate> -e DOWNLOAD_PREALLOCATED_VUS=<vus> -e DOWNLOAD_MAX_VUS=<max> -e DOWNLOAD_WINDOWS=ks2 tests/journey.ts
+```
 
 ---
 

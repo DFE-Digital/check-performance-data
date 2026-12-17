@@ -3,10 +3,6 @@ import type {
 } from "k6/options";
 
 import {
-    journeyRegistry,
-} from "../journey-config/registry.ts";
-
-import {
     assertScenarios,
     durationFrom,
     expectedArrivalCount,
@@ -51,9 +47,14 @@ import {
     findJourney,
     isAddPupil,
     isResultsEnquiry,
+    journeysInWindows,
     parseJourneyWeights,
     windowOf,
 } from "./journey-selection.ts";
+
+import {
+    resolveWindowKeys,
+} from "./window-selection.ts";
 
 /*
  * Profiles and their execution model. The profile is
@@ -255,6 +256,16 @@ function checkJourneyVariable(
 function rejectProfileVariables(
     profile: ProfileName
 ): void {
+    if (
+        (profile === "smoke" || profile === "single") &&
+        env("JOURNEY_WINDOWS") !== undefined
+    ) {
+        throw new Error(
+            `JOURNEY_WINDOWS is not used by PROFILE=${profile}. ` +
+            "Use PROFILE=regression, sequential, concurrent or load."
+        );
+    }
+
     for (const name of ["SEQUENTIAL_ITERATIONS", "SEQUENTIAL_PAUSE_SECONDS"]) {
         if (profile !== "sequential" && env(name) !== undefined) {
             throw new Error(`${name} is only used by PROFILE=sequential`);
@@ -422,6 +433,7 @@ function fixedWorkload(
                 `Profile: ${profile}`,
                 `Iterations: ${iterations}`,
                 `Expected completions: ${iterations}`,
+                `Journey windows: ${windowsOf(journeys).join(", ")}`,
             ];
         },
     };
@@ -436,12 +448,15 @@ function sequentialWorkload(): Workload {
         throw new Error("SEQUENTIAL_PAUSE_SECONDS is required and must be a finite number of at least 0");
     }
 
+    const windows = resolveWindowKeys("JOURNEY_WINDOWS");
     const weightsText = env("JOURNEY_WEIGHTS");
     const weights = weightsText === undefined
-        ? defaultLoadWeights()
-        : parseJourneyWeights(weightsText);
-    const schedule = buildSchedule(weights);
-    const mix = journeyRegistry.filter((journey) => (weights[journey.id] ?? 0) > 0);
+        ? defaultLoadWeights(windows)
+        : parseJourneyWeights(weightsText, windows);
+    const schedule = buildSchedule(weights, windows);
+    const mix = journeysInWindows(windows).filter(
+        (journey) => (weights[journey.id] ?? 0) > 0
+    );
 
     if (mix.some(isAddPupil) && iterations > ADD_PUPIL_ITERATIONS_PER_RUN) {
         throw new Error(`Add Pupil allows at most ${ADD_PUPIL_ITERATIONS_PER_RUN} iterations per RUN_ID`);
@@ -481,6 +496,7 @@ function sequentialWorkload(): Workload {
                 `Expected completions: ${iterations}`,
                 `Pause between journeys: ${pauseSeconds}s`,
                 "Maximum duration: 2h (including pauses)",
+                `Journey windows: ${windows.join(", ")}`,
                 ...mix.map((journey) => `  ${journey.id}: weight ${weights[journey.id] ?? 0}`),
                 "Default mix is PROVISIONAL unless JOURNEY_WEIGHTS is set.",
             ];
@@ -496,12 +512,15 @@ function concurrentWorkload(): Workload {
     const iterations =
         positiveInteger("CONCURRENT_ITERATIONS", "concurrent");
 
+    const windows = resolveWindowKeys("JOURNEY_WINDOWS");
     const weightsText = env("JOURNEY_WEIGHTS");
     const weights = weightsText === undefined
-        ? defaultLoadWeights()
-        : parseJourneyWeights(weightsText);
-    const schedule = buildSchedule(weights);
-    const mix = journeyRegistry.filter((journey) => (weights[journey.id] ?? 0) > 0);
+        ? defaultLoadWeights(windows)
+        : parseJourneyWeights(weightsText, windows);
+    const schedule = buildSchedule(weights, windows);
+    const mix = journeysInWindows(windows).filter(
+        (journey) => (weights[journey.id] ?? 0) > 0
+    );
 
     if (mix.some(isAddPupil) && iterations > ADD_PUPIL_ITERATIONS_PER_RUN) {
         throw new Error(`Add Pupil allows at most ${ADD_PUPIL_ITERATIONS_PER_RUN} iterations per RUN_ID`);
@@ -553,6 +572,7 @@ function concurrentWorkload(): Workload {
                 `Virtual users: ${iterations} (one iteration per VU)`,
                 `Expected completions: ${iterations}`,
                 "Maximum duration: 2h",
+                `Journey windows: ${windows.join(", ")}`,
                 `Journey mix (${schedule.length} schedule slots):`,
                 ...mixLines,
                 `Expected ks4-add-pupil iterations: about ${Math.round(iterations * addPupilShare)}`,
@@ -630,16 +650,17 @@ function loadWorkload(): Workload {
         );
     }
 
+    const windows = resolveWindowKeys("JOURNEY_WINDOWS");
     const weightsText = env("JOURNEY_WEIGHTS");
 
     const weights =
         weightsText === undefined
-            ? defaultLoadWeights()
-            : parseJourneyWeights(weightsText);
+            ? defaultLoadWeights(windows)
+            : parseJourneyWeights(weightsText, windows);
 
-    const schedule = buildSchedule(weights);
+    const schedule = buildSchedule(weights, windows);
 
-    const mix = journeyRegistry.filter(
+    const mix = journeysInWindows(windows).filter(
         (journey) => (weights[journey.id] ?? 0) > 0
     );
 
@@ -745,6 +766,7 @@ function loadWorkload(): Workload {
                 `Rate: ${ratePerMinute} iterations per minute for ${duration.text}`,
                 `Expected iterations: about ${expectedIterations}`,
                 `Virtual users: pre-allocated ${preAllocatedVUs}, max ${maxVUs}`,
+                `Journey windows: ${windows.join(", ")}`,
                 `Journey mix (${schedule.length} schedule slots):`,
                 ...mixLines,
                 `Expected ks4-add-pupil iterations: about ${Math.round(expectedIterations * addPupilShare)}`,
@@ -787,11 +809,13 @@ export function resolveWorkload(): Workload {
                 [findJourney(journey ?? "")]
             );
 
-        case "regression":
+        case "regression": {
+            const windows = resolveWindowKeys("JOURNEY_WINDOWS");
             return fixedWorkload(
                 "regression",
-                [...journeyRegistry]
+                journeysInWindows(windows)
             );
+        }
 
         case "sequential":
             return sequentialWorkload();

@@ -118,8 +118,8 @@ public sealed class NotifyServiceRegistrationTests
     {
         public Task SendNotificationsAsync(string referenceNumber, string deadline, IReadOnlyCollection<string> recipientEmails, NotificationType notificationType, EmailSubstitutions substitutions, string? url = null, IReadOnlyCollection<BulkSubmissionReference>? references = null) =>
             Task.CompletedTask;
-        public Task SendDlqThresholdEmailAsync(string toEmail, int dlqDepth, int threshold) =>
-            Task.CompletedTask;
+        public Task<bool> SendDlqThresholdEmailAsync(string toEmail, int dlqDepth, int threshold) =>
+            Task.FromResult(true);
     }
 
     private static IServiceCollection BuildServicesWithRealNotify()

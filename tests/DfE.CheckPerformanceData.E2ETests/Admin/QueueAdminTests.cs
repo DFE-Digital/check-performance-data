@@ -66,6 +66,7 @@ public sealed class QueueAdminTests(PlaywrightFixture fixture)
 
             var dlqBody = await dlqResponse.Content.ReadAsStringAsync();
             Assert.Contains("Dead-letter", dlqBody);
+            Assert.Contains("No one gets an email when messages build up here", dlqBody);
         }
         finally
         {

@@ -717,7 +717,7 @@ To open a message, select its ID. The detail screen shows the reason, the number
 
 > **Warning** Select **Purge** to delete a message from the dead-letter queue for good. To delete several, tick them and select **Purge selected**. The service asks you to confirm with *Purge this message?* This cannot be undone. The service keeps a record in the audit log that you purged it. Do not purge a message until you know that the request it carries has been dealt with another way.
 
-The dead-letter queue also sends an email alert when it holds too many messages, and deletes old messages after a set number of days. Both are system settings (see Appendix C).
+The service sends an email alert when the dead-letter queue holds more than a set number of messages. While the queue stays above that number, it sends the alert again after a set number of hours. If no email address is set, it sends no alert, and the screen shows a warning. The service also deletes each message a set number of days after it was dead-lettered. The screen shows the date on which the next message is due to be deleted. These are system settings (see Appendix C).
 
 ## 7. Manage windows
 
@@ -1585,8 +1585,9 @@ This appendix explains every setting on the *System settings* screen. The settin
 
 | Setting | What it does | Default |
 |---|---|---|
-| `Dlq:AlertRecipients` | The email addresses to tell when the dead-letter queue is too long. Separate addresses with commas. | Empty |
-| `Dlq:AlertThreshold` | The number of messages in the dead-letter queue at which the service sends an email alert. | 10 |
+| `Dlq:AlertIntervalHours` | The least number of hours between email alerts while the dead-letter queue stays above the alert threshold. A value below 1 counts as 1, and a value above 720 counts as 720. | 24 |
+| `Dlq:AlertRecipients` | The email addresses that get the alert. Separate addresses with commas. While this is empty, the service sends no alert. | Empty |
+| `Dlq:AlertThreshold` | The service sends an email alert when the dead-letter queue holds more messages than this. | 10 |
 | `Dlq:FullPayloadEnabled` | When on, administrators can see the full contents of a dead-lettered message, including pupil details. Every view is recorded in the audit log. | Off |
 | `Dlq:RetentionDays` | How many days a dead-lettered message is kept before it is deleted. The audit log entries are kept separately. | 90 |
 

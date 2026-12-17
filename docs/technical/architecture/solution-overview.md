@@ -156,7 +156,7 @@ ProcessingStatus: (null) → Decided → TicketQueued → TicketCreating → Tic
 `Infrastructure/Queue/PostgresQueueService.cs` over tables `queue_messages` / `queue_dead_letters` (entities `QueueMessageEntity`, `DeadLetterEntity`).
 
 - **Dequeue** uses raw SQL `FOR UPDATE SKIP LOCKED` with a `visible_after_utc` push-forward, giving a **visibility timeout** (default 30 s) so a crashed worker's claim resurfaces. `Attempts` counts every claim; `MaxAttempts = 5`.
-- **Dead-lettering** copies to `queue_dead_letters` **before** deleting from `queue_messages` (never loses a message), with a sanitised PII-free reason and a SHA-256 payload hash. `RedriveAsync` re-inserts with the same id (idempotent); `PurgeExpiredAsync` backs `DlqRetentionJob`. A DLQ-depth alert email exists (`INotifyService.SendDlqThresholdEmailAsync`).
+- **Dead-lettering** copies to `queue_dead_letters` **before** deleting from `queue_messages` (never loses a message), with a sanitised PII-free reason and a SHA-256 payload hash. `RedriveAsync` re-inserts with the same id (idempotent); `PurgeExpiredAsync` backs `DlqRetentionJob`. When the depth is above `Dlq:AlertThreshold`, `DlqRetentionJob` emails `Dlq:AlertRecipients` (`INotifyService.SendDlqThresholdEmailAsync`), at most once in `Dlq:AlertIntervalHours` across all worker replicas: `IDeadLetterAlertThrottle` claims the send with one atomic upsert on the `Settings` table. The claim is dropped when the depth falls to the threshold or when Notify accepts no email, so the next alert is not delayed.
 - Queue names: `"rules-engine"`, `"zendesk"` (`Application/Queue/QueueOptions.cs`). No pause/resume flag exists.
 - Because work rows are deleted on ack, throughput/latency history lives in the append-only `queue_metrics_events` table (`QueueMetricEvent`), which feeds the observability dashboard.
 - Admin surfaces: `/admin/queues` (depth/latency), per-queue listing, DLQ inspect/redrive/purge (payloads redacted by default via `PayloadRedactor`; full payload behind the `Dlq:FullPayloadEnabled` setting).
@@ -314,7 +314,7 @@ Producer/consumer split so requests never wait on Notify: `RequestNotificationSe
 | `DataCheckConfirmed` | Confirm-correct declared | Originator + org users |
 | `AmendmentWithdrawn` | Submitted amendment withdrawn | Originator only |
 | `DataCheckWithdrawn` | Declaration withdrawn | Originator + org users |
-| (ops) DLQ threshold alert | Dead-letter depth breach | Ops address |
+| (ops) DLQ threshold alert | Dead-letter depth above `Dlq:AlertThreshold`, at most once in `Dlq:AlertIntervalHours` | `Dlq:AlertRecipients` |
 
 Bulk consolidation: a submission of two or more requests (the `NotifySettings.BulkConsolidationThreshold` default) sends one `BulkSubmissionConfirmed` email. It lists one bullet per submitted request — `[reference number] – [pupil name] – [request type]` — and counts the submitted requests. Below the threshold, a bulk submission instead sends one `SubmissionConfirmed` email per request.
 

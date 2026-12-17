@@ -22,22 +22,4 @@ public static class NotificationSendProgresses
     /// still be stopped.</summary>
     public static bool CanBeStopped(DateTime? cancelledAtUtc, int waiting, int inFlight, int heldWaiting = 0) =>
         cancelledAtUtc is null && waiting + inFlight + heldWaiting > 0;
-
-    public static string Label(NotificationSendProgress progress) => progress switch
-    {
-        NotificationSendProgress.Queued => "Queued",
-        NotificationSendProgress.Sending => "Sending",
-        NotificationSendProgress.Finished => "Finished",
-        NotificationSendProgress.Stopped => "Stopped",
-        _ => progress.ToString()
-    };
-
-    public static string TagModifier(NotificationSendProgress progress) => progress switch
-    {
-        NotificationSendProgress.Queued => "govuk-tag--grey",
-        NotificationSendProgress.Sending => "govuk-tag--light-blue",
-        NotificationSendProgress.Finished => "govuk-tag--green",
-        NotificationSendProgress.Stopped => "govuk-tag--orange",
-        _ => "govuk-tag--grey"
-    };
 }

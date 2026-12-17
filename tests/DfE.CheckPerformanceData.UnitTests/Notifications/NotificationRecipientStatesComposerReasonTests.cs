@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.Web.Models.Notifications;
 
 namespace DfE.CheckPerformanceData.Application.UnitTests.Notifications;
 
@@ -23,7 +24,7 @@ public sealed class NotificationRecipientStatesComposerReasonTests
         Assert.Contains("NothingToSend", reasons);
         foreach (var reason in reasons)
         {
-            Assert.NotEqual(reason, NotificationRecipientStates.SkipReasonText(reason));
+            Assert.NotEqual(reason, NotificationSendDisplay.SkipReasonText(reason));
         }
     }
 
@@ -31,7 +32,7 @@ public sealed class NotificationRecipientStatesComposerReasonTests
     public void AWelcomeSkippedBecauseThePersonLeft_SaysTheyLeftTheList()
     {
         Assert.Equal("The person left the mailing list before this was sent",
-            NotificationRecipientStates.SkipReasonText("Unsubscribed", NotificationSendKinds.ListWelcome));
+            NotificationSendDisplay.SkipReasonText("Unsubscribed", NotificationSendKinds.ListWelcome));
     }
 
     [Theory]
@@ -40,13 +41,13 @@ public sealed class NotificationRecipientStatesComposerReasonTests
     public void APageEmailSkippedBecauseThePersonLeft_SaysTheyStoppedFollowing(string? kind)
     {
         Assert.Equal("The person stopped following the page before this was sent",
-            NotificationRecipientStates.SkipReasonText("Unsubscribed", kind));
+            NotificationSendDisplay.SkipReasonText("Unsubscribed", kind));
     }
 
     [Fact]
     public void ASummaryWithNothingInIt_SaysSo()
     {
         Assert.Equal("Nothing was waiting for this summary email",
-            NotificationRecipientStates.SkipReasonText("NothingToSend", NotificationSendKinds.DailyDigest));
+            NotificationSendDisplay.SkipReasonText("NothingToSend", NotificationSendKinds.DailyDigest));
     }
 }

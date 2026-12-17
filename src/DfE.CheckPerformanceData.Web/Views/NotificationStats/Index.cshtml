@@ -3,6 +3,7 @@
 @using DfE.CheckPerformanceData.Application.Notifications.Statistics
 @using DfE.CheckPerformanceData.Web.Extensions
 @using DfE.CheckPerformanceData.Web.ViewComponents
+@using DfE.CheckPerformanceData.Web.Models.Notifications
 @using Microsoft.AspNetCore.Mvc.ViewFeatures
 @model DfE.CheckPerformanceData.Web.Models.Notifications.NotificationStatsViewModel
 @{
@@ -584,7 +585,7 @@ else
                         }
                         else
                         {
-                            @(row.PageTitle ?? (row.PageNodeId is null ? DfE.CheckPerformanceData.Web.Models.Notifications.NotificationSendDisplay.KindLabel(row.Kind) : "—"))
+                            @(row.PageTitle ?? (row.PageNodeId is null ? NotificationSendDisplay.KindLabel(row.Kind) : "—"))
                         }
                     </td>
                     <td class="govuk-table__cell">
@@ -631,8 +632,8 @@ else
                                 row.Cancelled ? DateTime.UtcNow : null, row.Pending, row.InFlight,
                                 row.Delivery.Attempted + row.Skipped, row.HeldWaiting);
                         }
-                        <strong class="govuk-tag @NotificationSendProgresses.TagModifier(progress)">
-                            @NotificationSendProgresses.Label(progress)
+                        <strong class="govuk-tag @NotificationSendDisplay.ProgressTag(progress)">
+                            @NotificationSendDisplay.ProgressLabel(progress)
                         </strong>
                     </td>
                 </tr>

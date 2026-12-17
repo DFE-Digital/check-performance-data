@@ -41,15 +41,15 @@
 
 <span class="govuk-caption-l">Send history</span>
 <h1 class="govuk-heading-l notification-send-wrap-text">@send.Subject</h1>
-<strong class="govuk-tag @NotificationSendProgresses.TagModifier(send.Progress) govuk-!-margin-bottom-4">
-    @NotificationSendProgresses.Label(send.Progress)
+<strong class="govuk-tag @NotificationSendDisplay.ProgressTag(send.Progress) govuk-!-margin-bottom-4">
+    @NotificationSendDisplay.ProgressLabel(send.Progress)
 </strong>
 
 <dl class="govuk-summary-list">
     <div class="govuk-summary-list__row">
         <dt class="govuk-summary-list__key">Status</dt>
         <dd class="govuk-summary-list__value">
-            @NotificationSendProgresses.Label(send.Progress)
+            @NotificationSendDisplay.ProgressLabel(send.Progress)
             @if (send.Progress == NotificationSendProgress.Sending)
             {
                 <text> &middot; @send.Counts.Processed.ToString("N0") of @send.RecipientCount.ToString("N0") processed</text>
@@ -305,10 +305,10 @@ else
                 <tr class="govuk-table__row">
                     <td class="govuk-table__cell">@row.MaskedEmail</td>
                     <td class="govuk-table__cell">
-                        <strong class="govuk-tag @NotificationRecipientStates.StateTag(row.Status)">
-                            @NotificationRecipientStates.StateLabel(row.Status)
+                        <strong class="govuk-tag @NotificationSendDisplay.RecipientStateTag(row.Status)">
+                            @NotificationSendDisplay.RecipientStateLabel(row.Status)
                         </strong>
-                        @{ var reasonText = NotificationRecipientStates.SkipReasonText(row.SkipReason, send.Kind); }
+                        @{ var reasonText = NotificationSendDisplay.SkipReasonText(row.SkipReason, send.Kind); }
                         @if (reasonText is not null)
                         {
                             <div class="govuk-hint govuk-!-font-size-14">

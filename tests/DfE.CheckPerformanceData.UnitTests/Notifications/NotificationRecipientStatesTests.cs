@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.Web.Models.Notifications;
 
 namespace DfE.CheckPerformanceData.Application.UnitTests.Notifications;
 
@@ -13,7 +14,7 @@ public sealed class NotificationRecipientStatesTests
     [InlineData("Failed", "Failed")]
     [InlineData("SomethingElse", "SomethingElse")]
     public void StateLabel_CoversEveryStatus(string status, string expected) =>
-        Assert.Equal(expected, NotificationRecipientStates.StateLabel(status));
+        Assert.Equal(expected, NotificationSendDisplay.RecipientStateLabel(status));
 
     [Theory]
     [InlineData("Pending")]
@@ -22,7 +23,7 @@ public sealed class NotificationRecipientStatesTests
     [InlineData("Skipped")]
     [InlineData("Failed")]
     public void StateTag_ReturnsATagClassForEveryKnownStatus(string status) =>
-        Assert.StartsWith("govuk-tag--", NotificationRecipientStates.StateTag(status));
+        Assert.StartsWith("govuk-tag--", NotificationSendDisplay.RecipientStateTag(status));
 
     [Theory]
     [InlineData("SendCancelled", "The send was stopped")]
@@ -37,15 +38,15 @@ public sealed class NotificationRecipientStatesTests
     [InlineData("SomeFutureReason", "SomeFutureReason")]
     [InlineData(null, null)]
     public void SkipReasonText_CoversEveryReason(string? reason, string? expected) =>
-        Assert.Equal(expected, NotificationRecipientStates.SkipReasonText(reason));
+        Assert.Equal(expected, NotificationSendDisplay.SkipReasonText(reason));
 
     [Fact]
     public void SkipReasonText_Suppressed_DoesNotClaimABounce()
     {
         // The literal carries no reason of its own, and a manual turn-off is not a failed
         // delivery, so the text must not say "failed deliveries" for every suppressed row.
-        Assert.DoesNotContain("failed", NotificationRecipientStates.SkipReasonText("Suppressed"));
-        Assert.DoesNotContain("bounce", NotificationRecipientStates.SkipReasonText("Suppressed"));
+        Assert.DoesNotContain("failed", NotificationSendDisplay.SkipReasonText("Suppressed"));
+        Assert.DoesNotContain("bounce", NotificationSendDisplay.SkipReasonText("Suppressed"));
     }
 
     [Fact]
@@ -72,7 +73,7 @@ public sealed class NotificationRecipientStatesTests
         Assert.NotEmpty(reasons);
         foreach (var reason in reasons)
         {
-            Assert.NotEqual(reason, NotificationRecipientStates.SkipReasonText(reason));
+            Assert.NotEqual(reason, NotificationSendDisplay.SkipReasonText(reason));
         }
     }
 
@@ -95,6 +96,21 @@ public sealed class NotificationRecipientStatesTests
                 NotificationRecipientStates.ToQueryValue(parsed));
             Assert.Equal(parsed, roundTripped);
         }
+    }
+
+    // The notification module in Application holds no presentation: the GOV.UK tag classes and
+    // the words an admin reads are in the Web project.
+    [Fact]
+    public void TheApplicationNotificationModule_HoldsNoGovUkClasses()
+    {
+        var dir = Path.Combine(FindSolutionRoot(), "src", "DfE.CheckPerformanceData.Application", "Notifications");
+
+        var offenders = Directory.EnumerateFiles(dir, "*.cs", SearchOption.AllDirectories)
+            .Where(file => File.ReadAllText(file).Contains("govuk-", StringComparison.Ordinal))
+            .Select(Path.GetFileName)
+            .ToList();
+
+        Assert.Empty(offenders);
     }
 
     private static string FindSolutionRoot()

@@ -1,9 +1,8 @@
 namespace DfE.CheckPerformanceData.Application.Notifications;
 
 /// <summary>
-/// The one place the send history and its drill-in turn a recipient row's raw status and skip
-/// reason into words an admin reads, so the two screens can never say something different about
-/// the same row.
+/// The skip reasons a recipient row can carry, and the state filter of the send drill-in. The words
+/// and tag colours an admin sees are in the Web project (<c>NotificationSendDisplay</c>).
 /// </summary>
 public static class NotificationRecipientStates
 {
@@ -20,55 +19,6 @@ public static class NotificationRecipientStates
     /// address after the summary was gathered. The summary was gathered for the old address, so it
     /// is not sent to either address.</summary>
     public const string AddressChanged = "AddressChanged";
-
-    public static string StateLabel(string status) => status switch
-    {
-        "Pending" => "Waiting",
-        "Sending" => "Sending",
-        "Sent" => "Sent",
-        "Skipped" => "Not sent",
-        "Failed" => "Failed",
-        _ => status
-    };
-
-    public static string StateTag(string status) => status switch
-    {
-        "Pending" => "govuk-tag--grey",
-        "Sending" => "govuk-tag--light-blue",
-        "Sent" => "govuk-tag--green",
-        "Skipped" => "govuk-tag--yellow",
-        "Failed" => "govuk-tag--red",
-        _ => "govuk-tag--grey"
-    };
-
-    /// <summary>Plain English for a skip reason. Every literal the outbox actually writes must be
-    /// covered — an unrecognised value falls back to showing the raw reason rather than nothing,
-    /// which is what would let a future reason go out unexplained.</summary>
-    public static string? SkipReasonText(string? reason) => reason switch
-    {
-        null => null,
-        "SendCancelled" => "The send was stopped",
-        "Suppressed" => "Emails to this address are turned off",
-        "PageRemoved" => "The page was deleted before this was sent",
-        "NoTemplate" => "No email template to send",
-        "TemplateMissing" => "No email template to send",
-        "DuplicateAddress" => "Another subscriber on this send has the same address",
-        "Erased" => "The address was erased before this was sent",
-        "Unsubscribed" => "The person stopped following the page before this was sent",
-        "ListRemoved" => "The mailing list was deleted before this was sent",
-        HeldForDigest => "Goes in the person's daily or weekly summary",
-        RecentWelcome => "The person had a welcome to this list in the last 24 hours",
-        "NothingToSend" => "Nothing was waiting for this summary email",
-        AddressChanged => "The person's email address changed after this summary was gathered",
-        _ => reason
-    };
-
-    /// <summary>Plain English for a skip reason, in words that fit the kind of send.</summary>
-    public static string? SkipReasonText(string? reason, string? sendKind) => (reason, sendKind) switch
-    {
-        ("Unsubscribed", NotificationSendKinds.ListWelcome) => "The person left the mailing list before this was sent",
-        _ => SkipReasonText(reason)
-    };
 
     public static RecipientStateFilter ParseFilter(string? value) => value?.ToLowerInvariant() switch
     {

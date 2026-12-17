@@ -5,6 +5,7 @@ using DfE.CheckPerformanceData.Persistence.Entities;
 using DfE.CheckPerformanceData.Persistence.Notifications;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using DfE.CheckPerformanceData.Web.Models.Notifications;
 
 namespace DfE.CheckPerformanceData.IntegrationTests.Notifications;
 
@@ -132,7 +133,7 @@ public sealed class ListWelcomeSafeguardTests(PostgresFixture fixture) : IAsyncL
         Assert.NotNull(rows[1].NotificationSend.CompletedAtUtc);
         Assert.Equal(
             "The person had a welcome to this list in the last 24 hours",
-            NotificationRecipientStates.SkipReasonText(rows[1].SkipReason));
+            NotificationSendDisplay.SkipReasonText(rows[1].SkipReason));
     }
 
     [Fact]

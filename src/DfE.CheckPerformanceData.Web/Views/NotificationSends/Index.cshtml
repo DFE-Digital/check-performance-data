@@ -131,8 +131,8 @@ else
                     <td class="govuk-table__cell govuk-table__cell--numeric">@send.RecipientCount.ToString("N0")</td>
                     <td class="govuk-table__cell">@NotificationSendDisplay.DeliveryText(send)</td>
                     <td class="govuk-table__cell">
-                        <strong class="govuk-tag @NotificationSendProgresses.TagModifier(send.Progress)">
-                            @NotificationSendProgresses.Label(send.Progress)
+                        <strong class="govuk-tag @NotificationSendDisplay.ProgressTag(send.Progress)">
+                            @NotificationSendDisplay.ProgressLabel(send.Progress)
                         </strong>
                     </td>
                 </tr>

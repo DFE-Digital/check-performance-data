@@ -1,4 +1,5 @@
 using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.Web.Models.Notifications;
 
 namespace DfE.CheckPerformanceData.Application.UnitTests.Notifications;
 
@@ -59,15 +60,15 @@ public sealed class NotificationSendProgressesTests
     {
         foreach (var progress in Enum.GetValues<NotificationSendProgress>())
         {
-            var label = NotificationSendProgresses.Label(progress);
-            var tag = NotificationSendProgresses.TagModifier(progress);
+            var label = NotificationSendDisplay.ProgressLabel(progress);
+            var tag = NotificationSendDisplay.ProgressTag(progress);
             Assert.False(string.IsNullOrWhiteSpace(label));
             Assert.False(string.IsNullOrWhiteSpace(tag));
         }
 
-        Assert.Equal("Queued", NotificationSendProgresses.Label(NotificationSendProgress.Queued));
-        Assert.Equal("Sending", NotificationSendProgresses.Label(NotificationSendProgress.Sending));
-        Assert.Equal("Finished", NotificationSendProgresses.Label(NotificationSendProgress.Finished));
-        Assert.Equal("Stopped", NotificationSendProgresses.Label(NotificationSendProgress.Stopped));
+        Assert.Equal("Queued", NotificationSendDisplay.ProgressLabel(NotificationSendProgress.Queued));
+        Assert.Equal("Sending", NotificationSendDisplay.ProgressLabel(NotificationSendProgress.Sending));
+        Assert.Equal("Finished", NotificationSendDisplay.ProgressLabel(NotificationSendProgress.Finished));
+        Assert.Equal("Stopped", NotificationSendDisplay.ProgressLabel(NotificationSendProgress.Stopped));
     }
 }

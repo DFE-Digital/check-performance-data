@@ -107,14 +107,15 @@ slot is created, and no update changes it:
 
 | Exercise | Slots it starts with | A slot the admin adds with "Add data file" |
 |---|---|---|
-| Pupil data checking | None | Feeds the journey: merged into the pupils data (one file for KS4, two for 16-19) |
-| Results enquiry | One supplier slot per results file, which feeds the journey | Display only |
+| Pupil data checking | KS4 June: one `pupils` slot, which feeds the journey. Other window types: none | Feeds the journey: merged into the pupils data (one file for KS4, two for 16-19), unless the admin adds it as a data share |
+| Results enquiry | One supplier slot per results file, which feeds the journey | Feeds the journey: merged into the results that schools search, unless the admin adds it as a data share |
 | Data share (no kind) | None | Display only (there is no journey) |
 
-The rule is in `WindowDatasets.DefaultsFor` and `WindowDatasets.AddedSlotFeedsJourney`. So **only a
-new version of a journey data file changes what a journey reads.** A file added to a results
-exercise is shown on its tab, but its rows never become results that a school can raise an enquiry
-against.
+The rule is in `WindowDatasets.DefaultsFor` and `WindowDatasets.AddedSlotFeedsJourney`. The admin
+chooses between the journey and a data share under "What is this file for?" on the add-file page.
+So **a release changes what a journey reads only through its journey slots.** A file added to a
+results enquiry gives schools more results that they can raise an enquiry against. A file added as
+a data share is shown on the exercise's tab, but no journey reads it.
 
 Saving a window (`WindowService.UpdateAsync`) keeps every slot an exercise has. It adds any supplier
 slot the window type needs, and removes only a supplier slot of another window type

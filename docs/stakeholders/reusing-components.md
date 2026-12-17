@@ -64,10 +64,10 @@ what the settings change.
 | **"What would you like to do?"** The choices under the data. | The open exercises decide the choices. Pupil data checking gives "request a change" and "confirm the data is correct". A results enquiry gives "report a problem with a result". A closed exercise gives no choices, but the data stays on the page. |
 | **Choose what to change.** Add, include, merge or remove a pupil. | A choice shows only when a question flow file exists for it and the window type. |
 | **Request pages.** Find a pupil, answer questions, enter dates, upload evidence. | The question flow file gives the pages, the questions, the order and the error messages. |
-| **Check your answers, confirmation and email.** | The questions that the school answered. The reference number. The deadline of the exercise. |
+| **Check your answers, confirmation and email.** | The questions that the school answered. The reference number. The deadline of the exercise. The email for a results enquiry has no deadline. |
 | **Drafts, the list of requests, and withdrawal.** | Nothing. They are the same for every window. |
 | **Suggested outcome.** The rules check each request. | The rules. Some rules apply to one window type only. Some rules use dates that come from the window. |
-| **Close and hand-over.** The exercise closes, and requests go to Zendesk two hours later. | The end date of each exercise. Each exercise closes on its own date. |
+| **Close and hand-over.** The exercise closes, and requests go to Zendesk two hours later. A results enquiry does not wait: it goes when the school submits it. | The end date of each exercise. Each exercise closes on its own date. |
 
 ### The words "pupil" and "student"
 
@@ -96,7 +96,7 @@ Most changes need no new version of the software.
 | The dates of an exercise, or more time for named schools | An admin, in the service | No |
 | New data files from the supplier | An admin, in the service | No |
 | New columns, column names, or summary groups | An admin uploads a changed file description | No |
-| A rule, or a date in a rule | An admin, in the rules editor | No |
+| A rule, or a date in a rule | An admin, in the rules editor | No. Because of a known fault ([#1013](https://github.com/DFE-Digital/check-performance-data/issues/1013)), the change can wait until the rules engine restarts |
 | Guidance and wording on content pages | A content editor, in the service | No |
 | A new request for a window type, or a changed question | A developer changes a question flow file | Yes, but no code change |
 | A new window type, a new exercise kind, or a new type of question | A developer | Yes, with a code change |
@@ -111,8 +111,8 @@ built no new screens. The rules for these requests already applied to every wind
 
 A 16-19 window gets late results, then revised results, during the year. Each set comes with its own
 file description. An admin adds the file to the exercise. Schools then see the new data in the same
-tabs and tables. The service uses the name of the file as the source of each result, so a new
-supplier file needs no code change.
+tabs and tables. When an admin adds a file to a results enquiry, schools see the name that the
+admin gave it as the source of each result, so a new supplier file needs no code change.
 
 ## How the service stays safe when it reuses parts
 

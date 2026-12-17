@@ -312,6 +312,34 @@ public sealed class BlobRulesProviderTests
     }
 
     [Fact]
+    public async Task RefreshAsync_NotModifiedOnBothBlobsWhenStale_HealthReturnsToHealthy()
+    {
+        var (sut, reader, fakeTime) = Build();
+        reader.FetchAsync(RulesBlobName, null, Arg.Any<CancellationToken>())
+              .Returns(RulesBlobFetch.Success(ValidRulesJson, "etag-rules-1"));
+        reader.FetchAsync(LookupsBlobName, null, Arg.Any<CancellationToken>())
+              .Returns(RulesBlobFetch.Success(ValidLookupsJson, "etag-lookups-1"));
+        await sut.RefreshAsync(CancellationToken.None);
+        var loadedAt = sut.Current.LoadedAt;
+
+        reader.FetchAsync(Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+              .Returns(RulesBlobFetch.Error("down"));
+        fakeTime.Advance(TimeSpan.FromSeconds(2000));
+        await sut.RefreshAsync(CancellationToken.None);
+        Assert.Equal(RulesHealth.StaleLastKnownGood, sut.Current.Health);
+
+        reader.FetchAsync(RulesBlobName, "etag-rules-1", Arg.Any<CancellationToken>())
+              .Returns(RulesBlobFetch.NotModified("etag-rules-1"));
+        reader.FetchAsync(LookupsBlobName, "etag-lookups-1", Arg.Any<CancellationToken>())
+              .Returns(RulesBlobFetch.NotModified("etag-lookups-1"));
+        await sut.RefreshAsync(CancellationToken.None);
+
+        Assert.Equal(RulesHealth.Healthy, sut.Current.Health);
+        Assert.Equal("v1.0", sut.Current.Version);
+        Assert.Equal(loadedAt, sut.Current.LoadedAt);
+    }
+
+    [Fact]
     public async Task DisposeAsync_CalledTwice_DoesNotThrow()
     {
         // The provider is registered both as a singleton and as an IHostedService

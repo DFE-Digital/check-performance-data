@@ -24,7 +24,7 @@ flowchart TD
   c --> d["4. Schools send requests;<br/>the rules suggest an outcome"]
   d --> e["5. New data can arrive<br/>during the window"]
   e --> f["6. The exercise closes"]
-  f --> g["7. Requests go to caseworkers<br/>two hours after the close"]
+  f --> g["7. Pupil data requests go to caseworkers<br/>two hours after the close"]
   g --> h["8. Caseworkers decide<br/>each request in Zendesk"]
   h --> i["9. Approved changes<br/>go back to LDS"]
 ```
@@ -75,13 +75,14 @@ While an exercise is open, a school can:
 - **in a results enquiry:** report an incorrect grade, a missing qualification, or a result that
   does not belong to the student.
 
-A school can save a request as a draft and come back to it. When the school submits a request, it
-gets a reference number on screen and by email.
+In pupil data checking, a school can save a request as a draft and come back to it. A results
+enquiry cannot be saved as a draft. When the school submits a request, it gets a reference number on
+screen and by email.
 
 Soon after each submission, the service's rules suggest an outcome: **approve**, **reject** or
 **needs a caseworker to look at it**. When information is missing or uncertain, the rules always
 choose "needs a caseworker". The rules make a suggestion only. A caseworker makes each final
-decision. The rules do not check a results enquiry: a caseworker looks at each one.
+decision. The rules do not check results enquiries.
 
 ### 5. New data can arrive during the window
 
@@ -111,12 +112,12 @@ The window stays on the school's start page while any of its exercises is open, 
 ### 7. Requests go to caseworkers
 
 Two hours after a pupil data checking exercise closes, the service sends its submitted requests to
-Zendesk, the caseworkers' ticket system. It does this by itself. Each request becomes a ticket, with
-the school's evidence and the suggested outcome. Drafts that were never submitted are cancelled.
+Zendesk, the caseworkers' ticket system. It does this by itself. If an admin closes the exercise
+early, the service sends them at once. Each request becomes a ticket, with the school's evidence and
+the suggested outcome. Drafts that were never submitted are cancelled.
 
 A results enquiry does not wait for the close. The service sends it to Zendesk when the school
-submits it. Drafts of results enquiries that were never submitted are still cancelled after the
-close.
+submits it.
 
 The service checks every five minutes for exercises that are due, for 24 hours after the two-hour
 wait. If the service is down for all of that time, an admin sends the requests with a button. An

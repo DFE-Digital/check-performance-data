@@ -1,11 +1,4 @@
-using System.Text.Json;
-using DfE.CheckPerformanceData.Application.Notifications;
-using DfE.CheckPerformanceData.Application.Settings;
-using Microsoft.Extensions.Caching.Distributed;
-using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.Hosting;
-
-namespace DfE.CheckPerformanceData.Infrastructure.Notify;
+namespace DfE.CheckPerformanceData.Application.Notify;
 
 /// <summary>
 /// Keeps the last emails the console fake was given for each address, with their real links, so

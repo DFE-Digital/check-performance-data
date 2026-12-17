@@ -690,7 +690,7 @@ public static class DependencyManager
     /// </summary>
     public static IServiceCollection AddDevNotifyCapture(this IServiceCollection services, IConfiguration config)
     {
-        services.AddSingleton<DfE.CheckPerformanceData.Infrastructure.Notify.IDevNotifyCapture>(sp =>
+        services.AddSingleton<IDevNotifyCapture>(sp =>
         {
             // Decide first: building the PostgreSQL cache opens a connection, so a host with the
             // capture off never builds it.

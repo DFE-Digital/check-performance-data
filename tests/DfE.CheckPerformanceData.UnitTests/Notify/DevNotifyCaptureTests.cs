@@ -1,3 +1,4 @@
+using DfE.CheckPerformanceData.Application.Notify;
 using DfE.CheckPerformanceData.Infrastructure;
 using DfE.CheckPerformanceData.Infrastructure.Notify;
 using Microsoft.Extensions.Caching.Distributed;

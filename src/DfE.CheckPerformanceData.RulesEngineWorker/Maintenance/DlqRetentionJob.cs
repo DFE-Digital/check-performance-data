@@ -9,24 +9,28 @@ namespace DfE.CheckPerformanceData.RulesEngineWorker.Maintenance;
 /// Periodically bounds dead-letter growth and surfaces queue health. On each tick it
 /// purges dead-letter rows older than the settings-driven retention window (the admin
 /// action audit trail is kept independently of the messages it describes), emits
-/// structured signals for queue depth, dead-letter depth and oldest-message age, and
-/// raises a GOV.UK Notify email to the configured recipients when the dead-letter depth
-/// crosses the configured threshold. The alert carries the depth metadata only.
+/// structured signals for queue depth, dead-letter depth and oldest-message age. When the
+/// dead-letter depth is above the configured threshold it emails the configured recipients
+/// through GOV.UK Notify, at most once in each alert interval across all workers. The alert
+/// carries the depth metadata only.
 /// </summary>
 public sealed class DlqRetentionJob : BackgroundService
 {
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly ILogger<DlqRetentionJob> _logger;
     private readonly TimeSpan _interval;
+    private readonly TimeProvider _timeProvider;
 
     public DlqRetentionJob(
         IServiceScopeFactory scopeFactory,
         ILogger<DlqRetentionJob> logger,
-        TimeSpan? interval = null)
+        TimeSpan? interval = null,
+        TimeProvider? timeProvider = null)
     {
         _scopeFactory = scopeFactory;
         _logger = logger;
         _interval = interval ?? TimeSpan.FromHours(1);
+        _timeProvider = timeProvider ?? TimeProvider.System;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -68,12 +72,14 @@ public sealed class DlqRetentionJob : BackgroundService
             services.GetRequiredService<ISettingService>(),
             services.GetRequiredService<IQueueAdminService>(),
             services.GetRequiredService<INotifyService>(),
+            services.GetRequiredService<IDeadLetterAlertThrottle>(),
             cancellationToken);
 
     public async Task RunOnceAsync(
         ISettingService settings,
         IQueueAdminService queueAdmin,
         INotifyService notifyService,
+        IDeadLetterAlertThrottle alertThrottle,
         CancellationToken cancellationToken)
     {
         var retentionDays = await settings.GetIntAsync(SettingKeys.DlqRetentionDays);
@@ -108,18 +114,24 @@ public sealed class DlqRetentionJob : BackgroundService
         var dlqDepth = await queueAdmin.GetDlqCountAsync(cancellationToken);
         _logger.LogInformation("Dead-letter depth signal: DlqDepth={DlqDepth}", dlqDepth);
 
+        await AlertAsync(dlqDepth, settings, notifyService, alertThrottle, cancellationToken);
+    }
+
+    private async Task AlertAsync(
+        int dlqDepth,
+        ISettingService settings,
+        INotifyService notifyService,
+        IDeadLetterAlertThrottle alertThrottle,
+        CancellationToken cancellationToken)
+    {
         var threshold = await settings.GetIntAsync(SettingKeys.DlqAlertThreshold);
         if (dlqDepth <= threshold)
         {
+            await alertThrottle.ResetAsync(cancellationToken);
             return;
         }
 
-        var recipientsCsv = await settings.GetValueAsync(SettingKeys.DlqAlertRecipients);
-        var recipients = recipientsCsv
-            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
-
+        var recipients = DeadLetterAlert.ParseRecipients(await settings.GetValueAsync(SettingKeys.DlqAlertRecipients));
         if (recipients.Count == 0)
         {
             _logger.LogWarning(
@@ -128,25 +140,43 @@ public sealed class DlqRetentionJob : BackgroundService
             return;
         }
 
+        var interval = DeadLetterAlert.ResolveInterval(await settings.GetIntAsync(SettingKeys.DlqAlertIntervalHours));
+        if (!await alertThrottle.TryClaimAsync(_timeProvider.GetUtcNow().UtcDateTime, interval, cancellationToken))
+        {
+            _logger.LogInformation(
+                "Dead-letter depth {DlqDepth} is above the alert threshold {Threshold}; an alert was already sent in the last {IntervalHours} hour(s).",
+                dlqDepth, threshold, interval.TotalHours);
+            return;
+        }
+
         _logger.LogWarning(
             "Dead-letter depth {DlqDepth} crossed the alert threshold {Threshold}; alerting {RecipientCount} recipient(s).",
             dlqDepth, threshold, recipients.Count);
 
-     
+        if (!await SendToAnyAsync(recipients, dlqDepth, threshold, notifyService))
+        {
+            _logger.LogWarning("No dead-letter alert email was accepted; the next tick tries again.");
+            await alertThrottle.ResetAsync(cancellationToken);
+        }
+    }
 
+    private async Task<bool> SendToAnyAsync(
+        IReadOnlyList<string> recipients, int dlqDepth, int threshold, INotifyService notifyService)
+    {
+        var anyAccepted = false;
         foreach (var recipient in recipients)
         {
             try
             {
-                await notifyService.SendDlqThresholdEmailAsync(recipient, dlqDepth, threshold);
+                anyAccepted |= await notifyService.SendDlqThresholdEmailAsync(recipient, dlqDepth, threshold);
             }
             catch (Exception ex)
             {
-                // One bad address (or a transient send failure) must not drop the alert to the
-                // remaining recipients. Log and carry on to the next.
                 _logger.LogError(ex,
                     "Failed to send the dead-letter alert to a recipient; continuing with the rest.");
             }
         }
+
+        return anyAccepted;
     }
 }

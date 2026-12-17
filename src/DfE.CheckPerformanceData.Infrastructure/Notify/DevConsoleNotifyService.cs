@@ -41,12 +41,12 @@ public sealed class DevConsoleNotifyService : INotifyService
         return Task.CompletedTask;
     }
 
-    public Task SendDlqThresholdEmailAsync(string toEmail, int dlqDepth, int threshold)
+    public Task<bool> SendDlqThresholdEmailAsync(string toEmail, int dlqDepth, int threshold)
     {
         _logger.LogInformation(
             "[Notify:Fake] DLQ Threshold Alert\n  To: {ToEmail}\n  DLQ Depth: {DlqDepth}\n  Threshold: {Threshold}",
             toEmail, dlqDepth, threshold);
 
-        return Task.CompletedTask;
+        return Task.FromResult(true);
     }
 }

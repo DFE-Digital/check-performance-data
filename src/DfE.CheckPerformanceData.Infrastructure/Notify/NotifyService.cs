@@ -83,7 +83,7 @@ public class NotifyService : INotifyService
         }
     }
 
-    public async Task SendDlqThresholdEmailAsync(string toEmail, int dlqDepth, int threshold)
+    public async Task<bool> SendDlqThresholdEmailAsync(string toEmail, int dlqDepth, int threshold)
     {
         try
         {
@@ -101,6 +101,7 @@ public class NotifyService : INotifyService
                 toEmail,
                 _settings.DlqThresholdTemplateId,
                 personalisation: personalisation);
+            return true;
         }
         catch (Exception ex)
         {
@@ -108,6 +109,7 @@ public class NotifyService : INotifyService
                 ex,
                 "Failed to send DLQ threshold notification to {RecipientEmail}",
                 toEmail);
+            return false;
         }
     }
 

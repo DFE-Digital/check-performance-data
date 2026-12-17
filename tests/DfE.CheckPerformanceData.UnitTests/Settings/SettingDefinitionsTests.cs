@@ -8,6 +8,7 @@ public sealed class SettingDefinitionsTests
     [InlineData("Dlq:FullPayloadEnabled", "false")]
     [InlineData("Dlq:AlertThreshold", "10")]
     [InlineData("Dlq:AlertRecipients", "")]
+    [InlineData("Dlq:AlertIntervalHours", "24")]
     [InlineData("Dlq:RetentionDays", "90")]
     public void All_ContainsDlqKey_WithExpectedDefault(string key, string expectedDefault)
     {
@@ -62,6 +63,7 @@ public sealed class SettingDefinitionsTests
 
     [Theory]
     [InlineData("Dlq:AlertThreshold", SettingKind.Int)]
+    [InlineData("Dlq:AlertIntervalHours", SettingKind.Int)]
     [InlineData("Dlq:RetentionDays", SettingKind.Int)]
     [InlineData("CMS:PageLength", SettingKind.Int)]
     [InlineData("Dlq:AlertRecipients", SettingKind.String)]

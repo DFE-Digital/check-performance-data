@@ -6,17 +6,30 @@ using System.Text;
 
 namespace DfE.CheckPerformanceData.Infrastructure.ZendeskClient
 {
+    /// <summary>The Zendesk REST calls that the service uses.</summary>
     public interface IZendeskApi
     {
-        [Post("/api/v2/tickets.json")]
-        Task<CreateTicketResponse> CreateTicket([Body] CreateTicketRequest request);
-
-        // The Contact us form sends an idempotency key. Zendesk creates one ticket for one key,
-        // so a retry of a request that did arrive does not make a second ticket.
+        /// <summary>
+        /// Creates a ticket. A repeat with the same key and body returns the first ticket and makes
+        /// no second one. Zendesk keeps a key for two hours. The same key with another body is a 400.
+        /// </summary>
+        /// <param name="request">The ticket to create.</param>
+        /// <param name="idempotencyKey">The id of the record that the ticket is for.</param>
+        /// <returns>The created ticket, or the ticket that the first call created.</returns>
+        /// <exception cref="ApiException">Zendesk refused the ticket.</exception>
+        /// <exception cref="ApiRequestException">Zendesk did not answer.</exception>
         [Post("/api/v2/tickets.json")]
         Task<CreateTicketResponse> CreateTicketIdempotent(
             [Body] CreateTicketRequest request,
             [Header("Idempotency-Key")] string idempotencyKey);
+
+        /// <summary>Lists the tickets that have an external id. Archived tickets are not listed.</summary>
+        /// <param name="external_id">The external id that the ticket was created with.</param>
+        /// <returns>The first page of tickets. External ids are not unique in Zendesk.</returns>
+        /// <exception cref="ApiException">Zendesk refused the call.</exception>
+        /// <exception cref="ApiRequestException">Zendesk did not answer.</exception>
+        [Get("/api/v2/tickets")]
+        Task<ListViewTicketsResponse> GetTicketsByExternalId([Query] string external_id);
        
         [Get("/api/v2/views.json")]
         Task<ListViewsResponse> GetViews([Query] int? per_page = null);

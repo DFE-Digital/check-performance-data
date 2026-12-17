@@ -11,7 +11,7 @@ Notify__DlqThresholdTemplateId: 517c069b-1566-473d-b8ad-8167f05ce723
 # AB#298309: the results-enquiry confirmation (all enquiry types). Template content and the
 # ops runbook: docs/technical/journeys/results-enquiry.md, "Confirmation email".
 Notify__ResultsEnquirySubmittedTemplateId: b93eb2fd-9fd4-4651-91eb-2735df5ba475
-# Notify__LinkBaseUrl is set in application.tf from the review app's own host.
+Notify__LinkBaseUrl: https://check-performance-data-development.test.teacherservices.cloud/
 Notify__UtmSource: dev-check-performance-data
 Notify__UtmMedium: email
 Notify__UtmCampaigns__submission-confirm: pr-submission-confirm

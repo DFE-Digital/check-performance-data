@@ -292,7 +292,7 @@ visited the settings page.
 | `Notify:GenericEmailTemplateId` | `terraform/application/config/<env>.yml`; `${NOTIFY_GENERIC_EMAIL_TEMPLATE_ID}` locally | No |
 | `Notify:ReplyToId` | `terraform/application/config/<env>.yml`; `${NOTIFY_REPLY_TO_ID}` locally | No — blank means the service's default reply-to applies |
 | `Notify:ServiceLabel` | `terraform/application/config/<env>.yml`; `${NOTIFY_SERVICE_LABEL}` locally | No — a missing label falls back to a generic display value |
-| `Notify:LinkBaseUrl` | `terraform/application/config/<env>.yml` per deployed environment, and `terraform/application/application.tf` for a review app (its own host); `docker-compose.yaml` defaults it to `http://localhost:8080` locally, overridable with `${NOTIFY_LINK_BASE_URL}` | No — links simply cannot be built until it is a full web address |
+| `Notify:LinkBaseUrl` | `terraform/application/config/<env>.yml` per deployed environment; `docker-compose.yaml` defaults it to `http://localhost:8080` locally, overridable with `${NOTIFY_LINK_BASE_URL}` | No — links simply cannot be built until it is a full web address |
 
 Outside Production, none of these stop either host from starting. A missing or malformed value is one reason why the
 effective configuration is not ready to send for real. The service reports it in the same way as an

@@ -285,8 +285,10 @@ public sealed class SubscriptionService : ISubscriptionService
         return _dbContext.MailingLists.SingleOrDefaultAsync(l => l.Key == normalised, cancellationToken);
     }
 
-    // Creates the subscriber row on first subscription, and refreshes the snapshot on every later
-    // one so a person who changed organisation does not stay filed under the old one.
+    // Creates the subscriber row on first subscription. A later one only notes last-seen: the
+    // organisation snapshot is replaced at sign-in alone, because a follow runs on whatever claims
+    // the calling session signed in with, and an older session must not overwrite the organisation
+    // a newer sign-in stored.
     private async Task<Subscriber> EnsureSubscriberAsync(
         SubscriberIdentity identity, CancellationToken cancellationToken)
     {
@@ -302,7 +304,7 @@ public sealed class SubscriptionService : ISubscriptionService
             // (clearing a stale suppression, folding in an anonymous row on the new address). This
             // method is called from later, ordinary requests within that same session — writing the
             // address again here would apply none of those rules and could revert a merge or move.
-            SubscriberSnapshot.Apply(existing, identity, _clock.GetUtcNow().UtcDateTime);
+            SubscriberSnapshot.Touch(existing, _clock.GetUtcNow().UtcDateTime);
             await _dbContext.SaveChangesAsync(cancellationToken);
             return existing;
         }

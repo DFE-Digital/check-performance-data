@@ -5,8 +5,9 @@ using DfE.CheckPerformanceData.Persistence.Entities;
 namespace DfE.CheckPerformanceData.Persistence.Notifications;
 
 /// <summary>
-/// The one rule for copying a signed-in person's claims onto their subscriber row. Sign-in and every
-/// later follow or join use it, so the two paths cannot store the same claims differently.
+/// The one rule for copying a signed-in person's claims onto their subscriber row. Sign-in and the
+/// creation of a row from a follow or join use it, so the paths cannot store the same claims
+/// differently; a later follow or join on an existing row only touches last-seen.
 /// It does not write the address, the suppression or the confirmation: only sign-in changes those.
 /// </summary>
 internal static class SubscriberSnapshot
@@ -28,6 +29,14 @@ internal static class SubscriberSnapshot
         subscriber.Ukprn = Blank(identity.Ukprn);
         subscriber.LastSeenAtUtc = nowUtc;
     }
+
+    /// <summary>
+    /// What a later follow or join does to an existing row: note that the person was seen, and
+    /// nothing more. A session keeps the claims it signed in with, so an older session still alive
+    /// after the person signed in again under another organisation would otherwise file them back
+    /// under the old one. Only <see cref="Apply"/>, at sign-in, replaces the organisation.
+    /// </summary>
+    public static void Touch(Subscriber subscriber, DateTime nowUtc) => subscriber.LastSeenAtUtc = nowUtc;
 
     // Digits only, so the local-authority filter and a mailing-list export can match on a prefix
     // whether the claim arrived as "933/4070" or "9334070". Blank becomes null.

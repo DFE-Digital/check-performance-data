@@ -107,6 +107,35 @@ public sealed class SubscriptionServiceTests(PostgresFixture fixture) : IAsyncLi
         Assert.False(await verify.ListSubscriptions.IgnoreQueryFilters().AnyAsync(s => s.MailingListId == listId));
     }
 
+    [Fact]
+    public async Task AFollowFromAnOlderSession_DoesNotOverwriteTheOrganisationASignInStored()
+    {
+        var pageId = await SeedPageAsync();
+        await using (var first = fixture.CreateContext())
+        {
+            await Sut(first).FollowPageAsync(Identity(), pageId);
+        }
+
+        // The person signs in again under a new organisation: the reconciler stores it.
+        await using (var signIn = fixture.CreateContext())
+        {
+            await signIn.Subscribers.Where(s => s.UserSub == _userSub).ExecuteUpdateAsync(u => u
+                .SetProperty(s => s.OrganisationName, "New Trust")
+                .SetProperty(s => s.Ukprn, "10009999"));
+        }
+
+        // The old browser session still carries the first organisation's claims.
+        await using (var older = fixture.CreateContext())
+        {
+            await Sut(older).FollowPageAsync(Identity(), await SeedPageAsync("Another page"));
+        }
+
+        await using var verify = fixture.CreateContext();
+        var row = await verify.Subscribers.SingleAsync(s => s.UserSub == _userSub);
+        Assert.Equal("New Trust", row.OrganisationName);
+        Assert.Equal("10009999", row.Ukprn);
+    }
+
     // ── Page watching ───────────────────────────────────────────────────────
 
     [Fact]
@@ -279,30 +308,6 @@ public sealed class SubscriptionServiceTests(PostgresFixture fixture) : IAsyncLi
         await using var verify = fixture.CreateContext();
         var subscriber = await verify.Subscribers.SingleAsync(s => s.UserSub == _userSub);
         Assert.Equal("Head Teacher", subscriber.DisplayName);
-    }
-
-    [Fact]
-    public async Task FollowPage_ALaterRequestWithBlankOrganisationClaims_StoresNullNotEmptyText()
-    {
-        var first = await SeedPageAsync();
-        var second = await SeedPageAsync("Second page");
-        await using (var ctx = fixture.CreateContext())
-        {
-            await Sut(ctx).FollowPageAsync(Identity(), first);
-        }
-
-        await using (var ctx = fixture.CreateContext())
-        {
-            await Sut(ctx).FollowPageAsync(
-                Identity() with { OrganisationName = " ", Ukprn = "", OrganisationUrn = "", OrganisationTypeId = "" }, second);
-        }
-
-        await using var verify = fixture.CreateContext();
-        var subscriber = await verify.Subscribers.SingleAsync(s => s.UserSub == _userSub);
-        Assert.Null(subscriber.OrganisationName);
-        Assert.Null(subscriber.Ukprn);
-        Assert.Null(subscriber.OrganisationUrn);
-        Assert.Null(subscriber.OrganisationTypeId);
     }
 
     [Fact]
@@ -755,7 +760,7 @@ public sealed class SubscriptionServiceTests(PostgresFixture fixture) : IAsyncLi
     }
 
     [Fact]
-    public async Task JoiningAgain_RefreshesTheOrganisationSegments()
+    public async Task JoiningAgain_KeepsTheOrganisationSegmentsSignInStored()
     {
         var key = await SeedListAsync();
         await using var ctx = fixture.CreateContext();
@@ -769,9 +774,10 @@ public sealed class SubscriptionServiceTests(PostgresFixture fixture) : IAsyncLi
             key);
 
         var subscriber = await ctx.Subscribers.SingleAsync(s => s.UserSub == _userSub);
-        Assert.Equal("200000", subscriber.OrganisationUrn);
-        Assert.Equal("2012222", subscriber.OrganisationLaestab);
-        Assert.Equal("28", subscriber.OrganisationTypeId);
+        // Only sign-in replaces the snapshot; a later join runs on the session's older claims.
+        Assert.Equal("100000", subscriber.OrganisationUrn);
+        Assert.Equal("9331111", subscriber.OrganisationLaestab);
+        Assert.Equal("11", subscriber.OrganisationTypeId);
     }
 
     [Fact]

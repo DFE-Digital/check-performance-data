@@ -58,6 +58,9 @@ public sealed class QueueMessageViewModel
 public sealed class DlqListViewModel
 {
     public required IReadOnlyList<DlqMessage> Messages { get; init; }
+    public bool HasAlertRecipients { get; init; }
+    public int RetentionDays { get; init; }
+    public DateTime? NextDeletionUtc { get; init; }
 }
 
 public sealed class DlqMessageViewModel

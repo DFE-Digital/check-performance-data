@@ -405,6 +405,10 @@ Lists the stored messages (newest first, filtered by query type and status), get
 
 
 **`IDeliveryStatusReconciler`** — delivery status on the email log (`Persistence/Notifications/DeliveryStatusReconciler.cs`)
+An `email_log_entries` row for a sign-up confirmation has a nullable `confirm_token_id`. It names the confirm token row the email carried. A resend from the email log renews the sign-up of that exact token. It refuses when the column is null, the token row is gone, or the subscriber's address changed.
+
+On the subscriber admin pages, erase, turn off and turn on carry the address the operator saw. If the subscriber's address changed in the meantime, nothing changes and the page shows the current address. Without the email log permission, the person page shows the kind, date and result of each email, but not its subject.
+
 Each `email_log_entries` row has a nullable `delivery_status` and `delivery_status_at_utc`. They hold what GOV.UK Notify reported: `delivered`, `permanent-failure`, `temporary-failure`, `technical-failure`, or `unknown-after-retention`. Page-change emails get the value from the send's own status loop. Every other sent email is looked up by its Notify message id, at most 50 per run, oldest first. A row is written once, only while the column is null. This information is for display only. It never suppresses an address and never re-queues a message. The email log shows it as the Delivery column.
 
 **`INotifyAcceptedLookup`** — a page-change email that may already have gone (`Infrastructure/Notify/NotifyAcceptedLookup.cs`)

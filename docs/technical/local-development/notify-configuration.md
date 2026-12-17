@@ -338,6 +338,15 @@ holds for the email-template admin area and for the plain test-email form. Copy 
 into the admin area's Email settings page. As a fallback, use `Notify:GenericEmailTemplateId` for
 that environment.
 
+### Where a link placeholder can go
+
+A link placeholder, such as `{{UnsubscribeUrl}}`, `{{ManageUrl}}` or `{{ConfirmUrl}}`, carries a
+live token. It must stand on its own: as the whole address of a Markdown link,
+`[Manage your emails]({{ManageUrl}})`, or as a word in a sentence, "Go to {{ManageUrl}}.".
+The template editor refuses a placeholder that is joined to other characters, such as
+`https://example.com/r?u={{ManageUrl}}`, because that sends the token to another site. The service
+also refuses to send a saved version that breaks the rule.
+
 ### Keep "Add an unsubscribe link" off
 
 In the Notify template settings, do not select **Add an unsubscribe link**. The service adds its

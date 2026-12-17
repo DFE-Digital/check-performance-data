@@ -57,7 +57,7 @@ For the full timeline of a window, from the supplier's files to the corrections 
 - **Set up checking windows** — name and type (e.g. Key Stage 4 June). A window holds one or more checking exercises, such as pupil data checking and results enquiries, and each exercise has its own opening and closing dates. Admins attach the supplier data files, check them, and publish them for schools to see.
 - **Edit the triage rules themselves** through a built-in editor — no software release needed. Every change is versioned, can be rolled back, and takes effect within minutes.
 - **See the whole pipeline live** on a dashboard: how many requests are flowing through, how fast, the mix of triage outcomes, and traffic-light health indicators. A read-only version can be shared as a wallboard link that exposes no pupil data.
-- **Release submitted requests to caseworkers.** The service does this by itself two hours after each exercise closes. An admin can also close an exercise early, or release its requests again, with a button.
+- **Release submitted requests to caseworkers.** The service does this by itself two hours after each pupil data checking exercise closes. An admin can also close an exercise early, or release its requests again, with a button. A results enquiry does not wait for the close: the service sends it when the school submits it.
 - **Manage website content** — guidance pages, help pages and on-page wording — through a built-in page editor with drafts, scheduled publishing and version history, and copy content safely between test and live environments.
 - **Manage who can do what** — each admin section can be granted per staff role.
 - **Investigate problems** — view system logs, inspect the processing queues, and retry or discard failed items.
@@ -70,7 +70,7 @@ Schools receive emails (via GOV.UK Notify) when they: submit a request (one requ
 
 **Working end to end today**
 - Sign-in, pupil data review and download, the amendment journeys (add / include / remove / merge, by window type), results enquiries, evidence upload, drafts, submission, withdrawal, confirmation emails.
-- Automatic rules triage of every submitted request, and Zendesk ticket creation when an exercise closes (automatically, two hours after its end).
+- Automatic rules triage of every submitted pupil data request, and Zendesk ticket creation: for a pupil data request when its exercise closes (automatically, two hours after its end), and for a results enquiry when the school submits it.
 - The admin area: windows, rules editing, content management, pipeline dashboard, queues, logs, role-based access.
 - Usage analytics feeding the Department's data platform (being switched on environment by environment).
 

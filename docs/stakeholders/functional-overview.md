@@ -9,7 +9,7 @@
 
 Check Performance Data lets schools and colleges **check the pupil information the Department for Education holds about them** before it is used to calculate published performance measures. If something is wrong — a pupil is missing, shouldn't be counted, or appears twice — the school can ask for it to be corrected, with supporting evidence, all online. If everything looks right, they can confirm that instead.
 
-Behind the scenes, every request a school submits is **automatically triaged** against a set of rules the Department controls, so straightforward cases can be pre-sorted and caseworkers can focus their attention where human judgement is genuinely needed. Requests are then turned into tickets in the Department's case-management system (Zendesk) for caseworkers to process.
+Behind the scenes, every pupil data request a school submits is **automatically triaged** against a set of rules the Department controls, so straightforward cases can be pre-sorted and caseworkers can focus their attention where human judgement is genuinely needed. Requests are then turned into tickets in the Department's case-management system (Zendesk) for caseworkers to process. The rules do not check results enquiries: each one becomes a ticket when the school submits it.
 
 ## Why it matters
 
@@ -28,10 +28,10 @@ Checking exercises previously relied on slower, more manual channels. This servi
 - **Review a summary report for their school type.** The Summary tab shows only the fields of the report for a state-funded school, an independent school, an FE college or a non-maintained special school. If the service cannot identify the type, the tab says there is no data to check.
 - **Request an amendment** for a pupil: add a missing pupil, include a pupil who is not counted, remove a pupil (choosing from reasons such as permanent exclusion, leaving England, or being educated at home), or merge duplicate records. The service asks only the questions relevant to the chosen reason.
 - **Report an issue with an exam result** (a results enquiry, for 16-19 and KS4 Autumn): an incorrect grade, a missing qualification, or a result that does not belong to the student.
-- **Upload evidence** (PDF documents) to support a request, with an explanation of how it supports the case.
+- **Upload evidence** (PDF documents) to support a pupil data request, with an explanation of how it supports the case.
 - **Check their answers before submitting**, then get an on-screen confirmation with a **reference number** and a confirmation email.
-- **Save a draft and come back later**, see all their requests — drafts and submitted — in one place, and submit several saved requests together.
-- **Withdraw a submitted request** if it's no longer needed (a withdrawal email confirms this).
+- **Save a pupil data request as a draft and come back later**, see all their requests — drafts and submitted — in one place, and submit several saved requests together.
+- **Withdraw a submitted pupil data request** if it's no longer needed (a withdrawal email confirms this).
 - **Confirm their data is correct** as a simple declaration — and still raise amendments afterwards if something comes up before the deadline.
 - **Read guidance** and search help content without signing in.
 
@@ -39,14 +39,18 @@ The service follows the GOV.UK design standards used across government, works wi
 
 ## What happens to a request
 
+The diagram shows what happens to a pupil data request.
+
 ```mermaid
 flowchart TD
-  a["School submits a request<br/>with supporting evidence"] --> b["Service stores it securely<br/>and emails a confirmation"]
+  a["School submits a pupil data request<br/>with supporting evidence"] --> b["Service stores it securely<br/>and emails a confirmation"]
   b --> c["Automatic rules suggest<br/>a triage outcome"]
-  c --> d["DfE closes the window and<br/>releases requests for processing"]
+  c --> d["The exercise closes, and the service<br/>releases its requests for processing"]
   d --> e["Each request becomes a<br/>Zendesk ticket with evidence"]
   e --> f["Caseworkers process it and<br/>the outcome is applied"]
 ```
+
+A results enquiry takes a shorter path. The rules do not check it, and it becomes a Zendesk ticket when the school submits it.
 
 The automatic triage suggests one of three outcomes: **approve**, **reject**, or **needs human scrutiny**. It is deliberately cautious — if any information is missing or uncertain, or anything unexpected happens, the request is always routed to a human rather than decided automatically. Every automated decision records which rule was applied and why, so it can be audited.
 
@@ -57,14 +61,14 @@ For the full timeline of a window, from the supplier's files to the corrections 
 - **Set up checking windows** — name and type (e.g. Key Stage 4 June). A window holds one or more checking exercises, such as pupil data checking and results enquiries, and each exercise has its own opening and closing dates. Admins attach the supplier data files, check them, and publish them for schools to see.
 - **Edit the triage rules themselves** through a built-in editor — no software release needed. Every change is versioned, can be rolled back, and takes effect within minutes.
 - **See the whole pipeline live** on a dashboard: how many requests are flowing through, how fast, the mix of triage outcomes, and traffic-light health indicators. A read-only version can be shared as a wallboard link that exposes no pupil data.
-- **Release submitted requests to caseworkers.** The service does this by itself two hours after each exercise closes. An admin can also close an exercise early, or release its requests again, with a button.
+- **Release submitted requests to caseworkers.** The service does this by itself two hours after each pupil data checking exercise closes. An admin can also close an exercise early, or release its requests again, with a button. A results enquiry does not wait for the close: the service sends it when the school submits it.
 - **Manage website content** — guidance pages, help pages and on-page wording — through a built-in page editor with drafts, scheduled publishing and version history, and copy content safely between test and live environments.
 - **Manage who can do what** — each admin section can be granted per staff role.
 - **Investigate problems** — view system logs, inspect the processing queues, and retry or discard failed items.
 
 ## Emails the service sends
 
-**Request emails.** Schools receive emails (via GOV.UK Notify) when they: submit a request (one request, or several together), submit a results enquiry, confirm their data is correct, or withdraw a request or a confirmation. Emails include the reference number and the window deadline.
+**Request emails.** Schools receive emails (via GOV.UK Notify) when they: submit a request (one request, or several together), submit a results enquiry, confirm their data is correct, or withdraw a pupil data request or a confirmation. Emails include the reference number. All of them except the results enquiry email also include the deadline of the exercise.
 
 **Page and list emails.** Anyone can ask for email about the service's content.
 
@@ -82,7 +86,7 @@ For the full timeline of a window, from the supplier's files to the corrections 
 
 **Working end to end today**
 - Sign-in, pupil data review and download, the amendment journeys (add / include / remove / merge, by window type), results enquiries, evidence upload, drafts, submission, withdrawal, confirmation emails.
-- Automatic rules triage of every submitted request, and Zendesk ticket creation when an exercise closes (automatically, two hours after its end).
+- Automatic rules triage of every submitted pupil data request, and Zendesk ticket creation: for a pupil data request when its exercise closes (automatically, two hours after its end), and for a results enquiry when the school submits it.
 - The admin area: windows, rules editing, content management, pipeline dashboard, queues, logs, role-based access.
 - Usage analytics feeding the Department's data platform (being switched on environment by environment).
 
@@ -96,7 +100,7 @@ For the full timeline of a window, from the supplier's files to the corrections 
 - **The service is in Beta.** The gaps above are known and visible in places (placeholder links).
 - **Human-in-the-loop is preserved**: automation only triages; people still make the final call on every request via Zendesk.
 - **Pupil data is handled carefully by design**: personal pupil details are kept in secure file storage rather than spread through the database; shared dashboards contain aggregate numbers only; and every change to a request is recorded in an unchangeable audit trail.
-- **Automatic hand-over depends on the service running**: requests go to caseworkers in the 24 hours after the two-hour wait. If the service is down for all of that time, an admin must press the release button.
+- **Automatic hand-over depends on the service running**: pupil data requests go to caseworkers in the 24 hours after the two-hour wait. If the service is down for all of that time, an admin must press the release button. Results enquiries do not wait for this hand-over.
 - **Content and rules changes are self-service**, which is powerful but means editorial and rules governance processes matter — the tooling versions everything and supports rollback.
 
 ## Glossary
@@ -106,7 +110,7 @@ For the full timeline of a window, from the supplier's files to the corrections 
 | Checking window | A fixed period during which schools can review and correct their data for one exercise (e.g. Key Stage 4 June) |
 | Amendment request | A school's request to add, include, remove or merge a pupil record, with evidence |
 | Results enquiry | A school's report of a problem with a student's exam result |
-| Triage rules / rules engine | The configurable automatic checks that suggest approve / reject / needs-human-review for each request |
+| Triage rules / rules engine | The configurable automatic checks that suggest approve / reject / needs-human-review for each pupil data request |
 | DfE Sign-In | The Department's standard secure sign-in used by schools |
 | Zendesk | The ticketing system DfE caseworkers use to process requests |
 | GOV.UK Notify | The government service used to send the confirmation emails |

@@ -133,7 +133,7 @@
       }
     },
     "MATCHREF": {
-      "type": "integer",
+      "type": "string",
       "description": "Unique pupil identifier created by LDS (LDS matched pupil ID). Required: the journeys and the Zendesk ticket carry it. Not in the download.",
       "x-csv": {
         "columns": {},

@@ -96,7 +96,7 @@
     },
     "MATCHREF": {
       "type": [
-        "integer",
+        "string",
         "null"
       ],
       "description": "Unique pupil identifier for NPD assigned during matching. Provided for reference only; not in the CSV output.",

@@ -134,7 +134,7 @@
     },
     "MATCHREF": {
       "type": [
-        "integer",
+        "string",
         "null"
       ],
       "description": "Unique pupil identifier created by LDS (LDS matched pupil ID). Not in the download.",

@@ -176,7 +176,7 @@ public static class SeedKs4AutumnSamples
             {
                 ["CANDNO"] = (1000 + index).ToString("D7", CultureInfo.InvariantCulture),
                 ["CYPMD_ID"] = pupil.Cypmd_Id,
-                ["MATCHREF"] = pupil.MatchRef.ToString(CultureInfo.InvariantCulture),
+                ["MATCHREF"] = pupil.MatchRef,
                 ["SURNAME"] = pupil.Surname,
                 ["FORENAME"] = pupil.Firstname,
                 ["Sex"] = pupil.Sex,

@@ -1,6 +1,7 @@
 using System.Text.Json.Serialization;
 using DfE.CheckPerformanceData.Application.Journey;
 using DfE.CheckPerformanceData.Application.CheckYourPupilData;
+using DfE.CheckPerformanceData.Application.ResultsEnquiry;
 
 namespace DfE.CheckPerformanceData.Application.RequestSubmission;
 
@@ -120,8 +121,10 @@ public sealed class PupilDetails
     public int Pincl { get; init; }
 
     /// <summary>LDS match reference (MATCHREF) for the LDS matched pupil ID ticket field.
-    /// 0 = not supplied, so older messages deserialise and the field is omitted (FR-007/FR-014).</summary>
-    public int MatchRef { get; init; }
+    /// An opaque identifier string; empty = not supplied, so the field is omitted. The converter
+    /// reads older messages that carried a number (FR-007/FR-014).</summary>
+    [JsonConverter(typeof(TolerantStringJsonConverter))]
+    public string MatchRef { get; init; } = string.Empty;
 
     /// <summary>School admission date (ENTRYDAT) from the pupil record, the source of the
     /// Admission date ticket field (FR-012). Raw string whose format is supplier-defined;

@@ -133,7 +133,7 @@
     },
     "MATCHREF": {
       "type": [
-        "integer",
+        "string",
         "null"
       ],
       "description": "Unique pupil identifier for NPD assigned during matching (Learner_Matched_ID). In the LDS ingress file, but not in the CSV a school downloads.",

@@ -75,7 +75,7 @@ public sealed class DevEgressController(
                 {
                     Id = pupilId, Firstname = forename, Surname = surname, Sex = "F", DateOfBirth = "07/09/2010", Age = 15,
                     Cypmd_Id = type == EgressOutputType.NewLearners ? "" : $"50{i:D4}", Identifier = "A860407000011",
-                    MatchRef = type == EgressOutputType.NewLearners ? 0 : 555000 + i,
+                    MatchRef = type == EgressOutputType.NewLearners ? "" : (555000 + i).ToString(CultureInfo.InvariantCulture),
                     Laestab = type == EgressOutputType.NewLearners ? "" : laestab
                 }
             };
@@ -108,7 +108,7 @@ public sealed class DevEgressController(
                 var raw = new CreateTicketRequestDto
                 {
                     Ticket = new CreateTicketDto { Subject = subject, Status = "open", Priority = "normal", Type = "task",
-                        CustomFields = TicketFields(window, type, decision, reason, laestab, urn, forename, surname, matchRef: 555000 + i) }
+                        CustomFields = TicketFields(window, type, decision, reason, laestab, urn, forename, surname, matchRef: (555000 + i).ToString(CultureInfo.InvariantCulture)) }
                 };
                 dbContext.DevZendeskTickets.Add(new DevZendeskTicket
                 {
@@ -127,7 +127,7 @@ public sealed class DevEgressController(
     // values that the journey above holds. A field whose id is not configured is left out.
     private List<CustomFieldDto> TicketFields(
         CheckingWindow window, EgressOutputType type, string decision, string? reason, string laestab, long urn,
-        string forename, string surname, int matchRef)
+        string forename, string surname, string matchRef)
     {
         var ids = configuration.GetSection(ZendeskTicketFieldSettings.SectionName).Get<ZendeskTicketFieldSettings>()
             ?? new ZendeskTicketFieldSettings();
@@ -150,7 +150,7 @@ public sealed class DevEgressController(
             [ZendeskTicketFieldConstants.CycleMonthName] = window.StartDate.Month.ToString(CultureInfo.InvariantCulture),
             [ZendeskTicketFieldConstants.SchoolUrnName] = urn.ToString(CultureInfo.InvariantCulture),
             [ZendeskTicketFieldConstants.UpnName] = "A860407000011",
-            [ZendeskTicketFieldConstants.LdsMatchedPupilIdName] = isNew ? null : matchRef.ToString(CultureInfo.InvariantCulture)
+            [ZendeskTicketFieldConstants.LdsMatchedPupilIdName] = isNew ? null : matchRef
         };
 
         var decisionFieldId = ids.DecisionStatusId is > 0 and var configured ? configured : DevOutboxEgressTicketSource.WellKnownDecisionFieldId;

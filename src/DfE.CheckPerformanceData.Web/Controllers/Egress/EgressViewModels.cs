@@ -61,7 +61,7 @@ public sealed record RunPageViewModel
         ("SEN status", r => r.Answer("sen-status") ?? ""),
         ("UPN or ULN", r => r.Answer("upn") ?? r.PupilIdentifier ?? ""),
         ("CYPMD ID", r => r.PupilCypmdId ?? ""),
-        ("LDS matched pupil ID", r => r.PupilMatchRef > 0 ? r.PupilMatchRef.ToString() : ""),
+        ("LDS matched pupil ID", r => r.PupilMatchRef),
         ("School URN", r => r.OrganisationUrn.ToString()),
         ("Submitted", r => r.SubmittedAtUtc.ToString("yyyy-MM-dd HH:mm") + " UTC")
     ];

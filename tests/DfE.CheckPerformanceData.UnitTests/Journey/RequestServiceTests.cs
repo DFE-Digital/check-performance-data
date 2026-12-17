@@ -164,6 +164,18 @@ public class RequestServiceTests
     }
 
     [Fact]
+    public async Task ConfirmRequestAsync_MapsPupilMatchRefAsAString()
+    {
+        // MATCHREF is an opaque identifier: keep leading zeros and all digits.
+        var (journey, config) = MakeSubmission();
+        journey.SelectedPupil!.MatchRef = "012345678";
+
+        var doc = await CaptureDocument(journey, config);
+
+        Assert.Equal("012345678", doc.Pupil.MatchRef);
+    }
+
+    [Fact]
     public async Task ConfirmRequestAsync_SavesChangeRequestToRepository()
     {
         var (journey, config) = MakeSubmission();

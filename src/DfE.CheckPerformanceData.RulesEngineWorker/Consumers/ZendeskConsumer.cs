@@ -835,7 +835,7 @@ public sealed class ZendeskConsumer : ConsumerBase
 
     // FR-007: LDS matched pupil ID from the selected pupil. On a Merge, the second pupil's id goes
     // in "LDS matched pupil ID 2" (AddMergeFields), as the previous system sent it (#781).
-    // 0 = not supplied, so the field is omitted (FR-014).
+    // Blank = not supplied, so the field is omitted (FR-014).
     private void MapLdsMatchedPupilIdField(CreateTicketRequestDto dto, RequestDocument message)
     {
         if (_ticketFieldService is null)
@@ -863,7 +863,7 @@ public sealed class ZendeskConsumer : ConsumerBase
     }
 
     private static string? LdsId(PupilDetails pupil) =>
-        pupil.MatchRef > 0 ? pupil.MatchRef.ToString(CultureInfo.InvariantCulture) : null;
+        string.IsNullOrWhiteSpace(pupil.MatchRef) ? null : pupil.MatchRef;
 
     // "Pupil year group (CYPMD)" is the year group that a year group change moves the pupil to,
     // as the previous system sent it (#781). The field is an integer, so a value that is not a

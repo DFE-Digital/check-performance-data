@@ -493,7 +493,9 @@ Data fields:
 | Award date, Revised/missing grade, NCN, Additional comments | The answers with roles `Enquiry.AwardDate`, `Enquiry.Grade`, `Enquiry.Ncn`, `Enquiry.AdditionalComments` |
 
 - An empty value leaves its field out. A field whose id is 0 is left out.
-- A value for an integer field (DfE number, CYPMD_ID, LDS matched pupil ID, Age, NCN) that is not
+- The LDS matched pupil ID is an identifier string. It keeps all digits, including a leading zero.
+  A blank value leaves the field out.
+- A value for an integer field (DfE number, CYPMD_ID, Age, NCN) that is not
   an integer is left out, and the worker logs a warning with the reference number. Zendesk would
   reject the whole ticket.
 - The ticket leaves out the pupil-amendment fields (decision, cycle, correction), Matchreg, and the

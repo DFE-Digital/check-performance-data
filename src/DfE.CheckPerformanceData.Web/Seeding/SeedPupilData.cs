@@ -186,7 +186,7 @@ public static class SeedPupilData
             EntryDate = "2021-09-01",
             Urn = long.Parse(school.Urn),
             Cypmd_Id = "800001",
-            MatchRef = 80001,
+            MatchRef = "80001",
             Upn = "A8604078001B"
         };
 
@@ -209,7 +209,7 @@ public static class SeedPupilData
             EntryDate = "2021-09-01",
             Urn = long.Parse(school.Urn),
             Cypmd_Id = "800002",
-            MatchRef = 80002,
+            MatchRef = "80002",
             Upn = "A8604078002B"
         };
     }
@@ -256,7 +256,7 @@ public static class SeedPupilData
                 EntryDate = new DateOnly(2021, 9, (i % 20) + 1).ToString("yyyy-MM-dd"),
                 Urn = long.Parse(school.Urn),
                 Cypmd_Id = $"{(n + 1):D6}",
-                MatchRef = 10000 + n,
+                MatchRef = (10000 + n).ToString(System.Globalization.CultureInfo.InvariantCulture),
                 Upn = $"A8604070{(n + 1):D4}B"
             };
         });

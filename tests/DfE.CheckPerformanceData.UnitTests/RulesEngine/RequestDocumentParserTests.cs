@@ -130,6 +130,61 @@ public sealed class RequestDocumentParserTests
     }
 
     [Fact]
+    public void Parse_RoundTripsMatchRefAsAnIdentifierString()
+    {
+        var doc = new RequestDocument
+        {
+            ChangeRequestId = Guid.Parse("99999999-8888-7777-6666-555555555555"),
+            ReferenceNumber = "REF-RT",
+            SubmittedBy = new UserDetails { UserId = "u1", DisplayName = "Alice" },
+            CheckingWindowId = Guid.Parse("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"),
+            CheckingWindowType = "KS4June",
+            RequestTypeCode = "Merge",
+            School = new SchoolDetails { Urn = "123456", Name = "Test School" },
+            Pupil = new PupilDetails
+            {
+                Id = "p1", CypmdId = "c1", Firstname = "Bob", Surname = "Smith",
+                DateOfBirth = "01/01/2010", Sex = "M", Age = 15, Upn = "UPN1", MatchRef = "012345678"
+            },
+            MatchedPupil = new PupilDetails
+            {
+                Id = "p2", CypmdId = "c2", Firstname = "Rob", Surname = "Smith",
+                DateOfBirth = "01/01/2010", Sex = "M", Age = 15, Upn = "UPN2", MatchRef = "912345678"
+            },
+            Answers = []
+        };
+
+        var parsed = RequestDocumentParser.Parse(JsonSerializer.Serialize(doc));
+
+        Assert.NotNull(parsed);
+        Assert.Equal("012345678", parsed!.Pupil.MatchRef);
+        Assert.Equal("912345678", parsed.MatchedPupil!.MatchRef);
+    }
+
+    [Fact]
+    public void Parse_ReadsLegacyNumericMatchRef()
+    {
+        const string json = """
+            {
+              "ChangeRequestId": "11111111-2222-3333-4444-555555555555",
+              "CheckingWindowId": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+              "CheckingWindowType": "KS4June",
+              "RequestTypeCode": "Deceased",
+              "ReferenceNumber": "REF-001",
+              "School": { "Urn": "123456", "Name": "Test School" },
+              "SubmittedBy": { "UserId": "u1", "DisplayName": "Alice" },
+              "Pupil": { "Id": "p1", "CypmdId": "c1", "Firstname": "Bob", "Surname": "Smith", "DateOfBirth": "01/01/2010", "Sex": "M", "Age": 15, "Upn": "UPN1", "MatchRef": 29601694 },
+              "Answers": []
+            }
+            """;
+
+        var parsed = RequestDocumentParser.Parse(json);
+
+        Assert.NotNull(parsed);
+        Assert.Equal("29601694", parsed!.Pupil.MatchRef);
+    }
+
+    [Fact]
     public void Parse_MissingChangeRequestId_ReturnsNull()
     {
         // Pre-release contract: ChangeRequestId is required; a document without it

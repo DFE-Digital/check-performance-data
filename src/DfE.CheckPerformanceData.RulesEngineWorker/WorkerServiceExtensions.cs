@@ -44,6 +44,7 @@ public static class WorkerServiceExtensions
 
         services.AddScoped<ISettingRepository, SettingRepository>();
         services.AddScoped<ISettingService, SettingService>();
+        services.AddScoped<IDeadLetterAlertThrottle, DeadLetterAlertThrottle>();
 
         services.AddScoped<IMetricsSink, DbMetricsSink>();
         services.AddScoped<IAppLogRepository, AppLogRepository>();

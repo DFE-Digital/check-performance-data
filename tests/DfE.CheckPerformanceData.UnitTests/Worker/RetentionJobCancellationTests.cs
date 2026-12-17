@@ -232,7 +232,7 @@ public class RetentionJobCancellationTests
         var job = new DlqRetentionJob(Scopes, new TestLogger<DlqRetentionJob>(_logger));
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
-            () => job.RunOnceAsync(_settings, queue, notify, _cts.Token));
+            () => job.RunOnceAsync(_settings, queue, notify, ClaimingThrottle(), _cts.Token));
 
         AssertStoppedBetweenBatches(rows);
         await queue.DidNotReceiveWithAnyArgs().GetDlqCountAsync(default);
@@ -256,12 +256,12 @@ public class RetentionJobCancellationTests
             {
                 sent.Add(call.Arg<string>());
                 _cts.Cancel();
-                return Task.CompletedTask;
+                return Task.FromResult(true);
             });
         var job = new DlqRetentionJob(Scopes, new TestLogger<DlqRetentionJob>(_logger));
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
-            () => job.RunOnceAsync(_settings, queue, notify, _cts.Token));
+            () => job.RunOnceAsync(_settings, queue, notify, ClaimingThrottle(), _cts.Token));
 
         Assert.Equal(["a@example.test"], sent);
     }
@@ -286,9 +286,17 @@ public class RetentionJobCancellationTests
         var job = new DlqRetentionJob(Scopes, new TestLogger<DlqRetentionJob>(_logger));
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
-            () => job.RunOnceAsync(_settings, queue, notify, _cts.Token));
+            () => job.RunOnceAsync(_settings, queue, notify, ClaimingThrottle(), _cts.Token));
 
         Assert.DoesNotContain(_logger.Messages, m => m.Contains("Failed to send the dead-letter alert"));
+    }
+
+    // A throttle that always lets the alert go, so these tests reach the send loop.
+    private static IDeadLetterAlertThrottle ClaimingThrottle()
+    {
+        var throttle = Substitute.For<IDeadLetterAlertThrottle>();
+        throttle.TryClaimAsync(Arg.Any<DateTime>(), Arg.Any<TimeSpan>(), Arg.Any<CancellationToken>()).Returns(true);
+        return throttle;
     }
 
     // Deletes in whole batches and checks the token before each one, like the real purges. The

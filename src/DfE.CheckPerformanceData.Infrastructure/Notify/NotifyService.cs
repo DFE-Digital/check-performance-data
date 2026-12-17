@@ -139,7 +139,7 @@ public class NotifyService : INotifyService
         }
     }
 
-    public async Task SendDlqThresholdEmailAsync(string toEmail, int dlqDepth, int threshold)
+    public async Task<bool> SendDlqThresholdEmailAsync(string toEmail, int dlqDepth, int threshold)
     {
         const string subject = DlqThresholdSubject;
         var personalisation = new Dictionary<string, object>
@@ -160,6 +160,7 @@ public class NotifyService : INotifyService
                 personalisation: personalisation);
             await RecordAttemptAsync(
                 DlqThresholdTemplateKey, toEmail, subject, _settings.DlqThresholdTemplateId, personalisation, result);
+            return true;
         }
         catch (Exception ex)
         {
@@ -169,6 +170,7 @@ public class NotifyService : INotifyService
             await RecordAsync(
                 DlqThresholdTemplateKey, toEmail, subject, _settings.DlqThresholdTemplateId, personalisation,
                 EmailLogOutcome.Failed, EmailLogRecording.FailureDetail(ex), messageId: null);
+            return false;
         }
     }
 

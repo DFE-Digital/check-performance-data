@@ -4,6 +4,10 @@ import {
     Trend,
 } from "k6/metrics";
 
+import {
+    pagePauseMsInJourney,
+} from "./page-pause.ts";
+
 /*
  * One sample per journey iteration. True when the journey
  * completed and, for amendment journeys, the request was
@@ -79,18 +83,23 @@ export const downloadBytes =
 
 /*
  * Runs fn and adds its elapsed time, in milliseconds, to the
- * trend. A sample is recorded only when fn returns, so a
- * failed step adds no sample.
+ * trend. The page pauses inside fn are not counted, so the
+ * value does not change with PAGE_PAUSE_SECONDS. A sample is
+ * recorded only when fn returns, so a failed step adds no sample.
  */
 export function timed<T>(
     trend: Trend,
     fn: () => T
 ): T {
+    const pausedBefore = pagePauseMsInJourney();
     const started = Date.now();
 
     const result = fn();
 
-    trend.add(Date.now() - started);
+    const elapsed = Date.now() - started;
+    const paused = pagePauseMsInJourney() - pausedBefore;
+
+    trend.add(Math.max(0, elapsed - paused));
 
     return result;
 }

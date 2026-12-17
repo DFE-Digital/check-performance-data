@@ -878,7 +878,7 @@ The HTML report records:
 - `journey_pause_duration`: time spent in page pauses;
 - `journey_active_duration`: wall-clock journey time without page pauses.
 
-`pupil_search_duration`, `evidence_upload_duration` and `submission_duration` include the page pauses in those steps. Compare them only with runs that use the same `PAGE_PAUSE_SECONDS`.
+`pupil_search_duration`, `evidence_upload_duration` and `submission_duration` exclude the page pauses. You can compare them between runs with different `PAGE_PAUSE_SECONDS` values.
 
 Page pauses increase journey duration and the number of concurrent journeys.
 The load profile estimates the minimum journey VUs from the selected schedule and maximum page pause.

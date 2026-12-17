@@ -134,13 +134,13 @@ public sealed class NotificationSuppressionsControllerTests
     public async Task Lift_Post_CallsUnsuppressWithTheCurrentUser_SetsTheBanner_AndRedirects()
     {
         var id = Guid.NewGuid();
-        _suppressions.UnsuppressAsync(id, "admin-sub", Arg.Any<CancellationToken>())
+        _suppressions.UnsuppressAsync(id, "admin-sub", null, Arg.Any<CancellationToken>())
             .Returns(new UnsuppressResult(UnsuppressOutcome.Lifted, "lifted@school.test"));
 
         var controller = Sut();
         var result = await controller.Lift(id, CancellationToken.None);
 
-        await _suppressions.Received(1).UnsuppressAsync(id, "admin-sub", Arg.Any<CancellationToken>());
+        await _suppressions.Received(1).UnsuppressAsync(id, "admin-sub", null, Arg.Any<CancellationToken>());
         var redirect = Assert.IsType<RedirectToActionResult>(result);
         Assert.Equal(nameof(NotificationSuppressionsController.Index), redirect.ActionName);
         Assert.Contains("lifted@school.test", (string)controller.TempData["SuppressionsResult"]!);
@@ -150,7 +150,7 @@ public sealed class NotificationSuppressionsControllerTests
     public async Task Lift_Post_WhenNothingToLift_Returns404()
     {
         var id = Guid.NewGuid();
-        _suppressions.UnsuppressAsync(id, Arg.Any<string?>(), Arg.Any<CancellationToken>())
+        _suppressions.UnsuppressAsync(id, Arg.Any<string?>(), null, Arg.Any<CancellationToken>())
             .Returns(new UnsuppressResult(UnsuppressOutcome.NothingToLift, null));
 
         var result = await Sut().Lift(id, CancellationToken.None);
@@ -162,7 +162,7 @@ public sealed class NotificationSuppressionsControllerTests
     public async Task Lift_Post_WhenBlocked_SetsARefusalBanner_AndDoesNot404()
     {
         var id = Guid.NewGuid();
-        _suppressions.UnsuppressAsync(id, "admin-sub", Arg.Any<CancellationToken>())
+        _suppressions.UnsuppressAsync(id, "admin-sub", null, Arg.Any<CancellationToken>())
             .Returns(new UnsuppressResult(UnsuppressOutcome.RefusedBlocked, "blocked@school.test"));
 
         var controller = Sut();

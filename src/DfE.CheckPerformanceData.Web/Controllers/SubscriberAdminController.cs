@@ -143,12 +143,29 @@ public sealed class SubscriberAdminController(
     [HttpPost("/admin/notifications/subscribers/{id:guid}/turn-off")]
     [ValidateAntiForgeryToken]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-    public async Task<IActionResult> TurnOff([FromRoute] Guid id, CancellationToken cancellationToken)
+    [RequiresNoStore]
+    public async Task<IActionResult> TurnOff(
+        [FromRoute] Guid id, [FromForm] string? email, CancellationToken cancellationToken)
     {
+        // The page shows a subscriber's email address, so it must not stay in a shared cache.
+        Response.NoStore();
+
         var person = await directory.GetPersonAsync(id, cancellationToken);
         if (person is null) return NotFound();
 
-        await suppressions.SuppressAsync(id, currentUser.UserId, cancellationToken);
+        // Bound to the address the operator saw: a missing or different one is "review again".
+        var outcome = SameAddress(person.Email, email)
+            ? await suppressions.SuppressAsync(id, currentUser.UserId, email, cancellationToken)
+            : SuppressOutcome.AddressChanged;
+        if (outcome == SuppressOutcome.AddressChanged)
+        {
+            var current = await directory.GetPersonAsync(id, cancellationToken);
+            if (current is null) return NotFound();
+            return View("TurnOff", new SubscriberSuppressionActionViewModel
+            {
+                Id = id, Email = current.Email, ChangedNotice = AddressChangedNotice
+            });
+        }
 
         TempData[ResultBannerKey] = "Emails to this address have been turned off";
         return RedirectToAction(nameof(Person), new { id });
@@ -176,12 +193,28 @@ public sealed class SubscriberAdminController(
     [ValidateAntiForgeryToken]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     [RequiresNoStore]
-    public async Task<IActionResult> TurnOn([FromRoute] Guid id, CancellationToken cancellationToken)
+    public async Task<IActionResult> TurnOn(
+        [FromRoute] Guid id, [FromForm] string? email, CancellationToken cancellationToken)
     {
         // The page shows a subscriber's email address, so it must not stay in a shared cache.
         Response.NoStore();
 
-        var result = await suppressions.UnsuppressAsync(id, currentUser.UserId, cancellationToken);
+        var shown = await directory.GetPersonAsync(id, cancellationToken);
+        if (shown is null) return NotFound();
+
+        // Bound to the address the operator saw: a missing or different one is "review again".
+        var result = SameAddress(shown.Email, email)
+            ? await suppressions.UnsuppressAsync(id, currentUser.UserId, email, cancellationToken)
+            : new UnsuppressResult(UnsuppressOutcome.AddressChanged, shown.Email);
+
+        if (result.Outcome == UnsuppressOutcome.AddressChanged)
+        {
+            return View("TurnOn", new SubscriberSuppressionActionViewModel
+            {
+                Id = id, Email = shown.Email, SuppressionReason = shown.SuppressionReason,
+                Blocked = shown.Accounts.Any(a => a.Blocked), ChangedNotice = AddressChangedNotice
+            });
+        }
 
         if (result.Outcome == UnsuppressOutcome.RefusedBlocked)
         {
@@ -235,13 +268,19 @@ public sealed class SubscriberAdminController(
     [RequiresNoStore]
     public async Task<IActionResult> Erase(
         [FromRoute] Guid id, [FromForm] string? choice, [FromForm] bool confirmed,
-        CancellationToken cancellationToken)
+        [FromForm] string? email, CancellationToken cancellationToken)
     {
         // The page shows a subscriber's email address, so it must not stay in a shared cache.
         Response.NoStore();
 
         var preview = await erasure.PreviewAsync(id, cancellationToken);
         if (preview is null) return NotFound();
+
+        // Bound to the address the operator saw: a missing or different one is "review again".
+        if (!SameAddress(preview.Email, email))
+        {
+            return AddressChangedErase(id, preview);
+        }
 
         var choiceError = choice is "forget" or "keep" ? null : "Select what should happen to the email address";
         var confirmError = confirmed ? null : "Confirm that you understand this cannot be undone";
@@ -257,10 +296,30 @@ public sealed class SubscriberAdminController(
             });
         }
 
-        var result = await erasure.EraseAsync(id, choice == "keep", currentUser.UserId, cancellationToken);
+        var result = await erasure.EraseAsync(id, choice == "keep", currentUser.UserId, email, cancellationToken);
         if (result == ErasureResult.NotFound) return NotFound();
+        if (result == ErasureResult.AddressChanged)
+        {
+            // Changed between the preview above and the lock: show what is there now.
+            var current = await erasure.PreviewAsync(id, cancellationToken);
+            return current is null ? NotFound() : AddressChangedErase(id, current);
+        }
 
         TempData[ResultBannerKey] = "Data for that person has been erased";
         return Redirect("/admin/notifications/subscribers");
     }
+
+    private const string AddressChangedNotice =
+        "The email address for this person has changed since you opened this page. Nothing has been done. Check the address below and confirm again.";
+
+    private static bool SameAddress(string shown, string? posted) =>
+        !string.IsNullOrWhiteSpace(posted) && string.Equals(shown, posted, StringComparison.OrdinalIgnoreCase);
+
+    private ViewResult AddressChangedErase(Guid id, ErasurePreview preview) =>
+        View("Erase", new SubscriberEraseViewModel
+        {
+            Id = id, Email = preview.Email, AccountCount = preview.AccountCount,
+            ListCount = preview.ListCount, PageCount = preview.PageCount,
+            SentEmailCount = preview.SentEmailCount, ChangedNotice = AddressChangedNotice
+        });
 }

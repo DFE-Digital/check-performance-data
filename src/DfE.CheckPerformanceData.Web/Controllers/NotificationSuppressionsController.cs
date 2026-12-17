@@ -71,7 +71,8 @@ public sealed class NotificationSuppressionsController(
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> Lift(Guid subscriberId, CancellationToken cancellationToken)
     {
-        var result = await suppressions.UnsuppressAsync(subscriberId, currentUser.UserId, cancellationToken);
+        var result = await suppressions.UnsuppressAsync(
+            subscriberId, currentUser.UserId, cancellationToken: cancellationToken);
 
         if (result.Outcome == UnsuppressOutcome.RefusedBlocked)
         {

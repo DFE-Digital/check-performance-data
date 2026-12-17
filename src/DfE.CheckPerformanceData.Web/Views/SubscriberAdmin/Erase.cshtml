@@ -26,6 +26,18 @@
     </div>
 }
 
+@if (Model.ChangedNotice is not null)
+{
+    <div class="govuk-notification-banner" role="alert" data-module="govuk-notification-banner">
+        <div class="govuk-notification-banner__header">
+            <h2 class="govuk-notification-banner__title">Important</h2>
+        </div>
+        <div class="govuk-notification-banner__content">
+            <p class="govuk-notification-banner__heading">@Model.ChangedNotice</p>
+        </div>
+    </div>
+}
+
 <h1 class="govuk-heading-l">Erase all data about @Model.Email?</h1>
 
 <div class="govuk-warning-text">
@@ -56,6 +68,7 @@
 
 <form method="post" action="/admin/notifications/subscribers/@Model.Id/erase">
     @Html.AntiForgeryToken()
+    <input type="hidden" name="email" value="@Model.Email" />
 
     <div class="govuk-form-group @(Model.ChoiceError is not null ? "govuk-form-group--error" : "")">
         <fieldset class="govuk-fieldset">

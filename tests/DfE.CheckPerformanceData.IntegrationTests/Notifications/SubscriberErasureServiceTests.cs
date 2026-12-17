@@ -211,6 +211,42 @@ public sealed class SubscriberErasureServiceTests(PostgresFixture fixture) : IAs
     }
 
     [Fact]
+    public async Task Erase_WhenTheRowMovedToAnotherAddressSinceTheOperatorLookedAtIt_ErasesNothing()
+    {
+        // The operator confirmed the old mailbox. Before they clicked, the row signed in under a
+        // new address that another account also holds. Erasing "this row's address" would now wipe
+        // the other account too — it must refuse instead.
+        var (id, oldEmail) = await SeedSubscriberAsync();
+        var (otherId, newEmail) = await SeedSubscriberAsync();
+        await using (var move = fixture.CreateContext())
+        {
+            await move.Subscribers.Where(x => x.Id == id)
+                .ExecuteUpdateAsync(u => u.SetProperty(x => x.EmailNormalised, newEmail));
+        }
+
+        await using var runCtx = fixture.CreateContext();
+        var result = await Sut(runCtx).EraseAsync(id, keepBlocked: false, "admin-sub", expectedEmail: oldEmail);
+
+        Assert.Equal(ErasureResult.AddressChanged, result);
+        await using var verify = fixture.CreateContext();
+        Assert.True(await verify.Subscribers.AnyAsync(x => x.Id == id));
+        Assert.True(await verify.Subscribers.AnyAsync(x => x.Id == otherId));
+    }
+
+    [Fact]
+    public async Task Erase_WhenTheExpectedAddressMatches_Erases()
+    {
+        var (id, email) = await SeedSubscriberAsync();
+
+        await using var runCtx = fixture.CreateContext();
+        var result = await Sut(runCtx).EraseAsync(id, keepBlocked: false, "admin-sub", expectedEmail: email.ToUpperInvariant());
+
+        Assert.Equal(ErasureResult.Erased, result);
+        await using var verify = fixture.CreateContext();
+        Assert.False(await verify.Subscribers.AnyAsync(x => x.Id == id));
+    }
+
+    [Fact]
     public async Task Erase_RemovesEveryRowOnTheAddress_AndTheirSubscriptionsAndTokens()
     {
         var listId = await SeedListAsync();

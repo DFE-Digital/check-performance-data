@@ -14,4 +14,8 @@ public sealed record SubscriberEraseViewModel
     public bool Confirmed { get; init; }
     public string? ChoiceError { get; init; }
     public string? ConfirmError { get; init; }
+
+    /// <summary>Set when the address changed after the operator opened the page; the page is
+    /// re-shown with the current address and nothing was erased.</summary>
+    public string? ChangedNotice { get; init; }
 }

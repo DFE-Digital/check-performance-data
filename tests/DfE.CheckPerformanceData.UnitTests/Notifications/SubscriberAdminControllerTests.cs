@@ -212,9 +212,9 @@ public sealed class SubscriberAdminControllerTests
         _directory.GetPersonAsync(SubscriberId, Arg.Any<CancellationToken>()).Returns(Person());
         var controller = Build();
 
-        var result = await controller.TurnOff(SubscriberId, CancellationToken.None);
+        var result = await controller.TurnOff(SubscriberId, "person@example.test", CancellationToken.None);
 
-        await _suppressions.Received(1).SuppressAsync(SubscriberId, "admin-sub", Arg.Any<CancellationToken>());
+        await _suppressions.Received(1).SuppressAsync(SubscriberId, "admin-sub", "person@example.test", Arg.Any<CancellationToken>());
         var redirect = Assert.IsType<RedirectToActionResult>(result);
         Assert.Equal(nameof(SubscriberAdminController.Person), redirect.ActionName);
     }
@@ -250,11 +250,12 @@ public sealed class SubscriberAdminControllerTests
     [Fact]
     public async Task TurnOn_Post_WhenLifted_SetsTheBanner_AndRedirectsToThePerson()
     {
-        _suppressions.UnsuppressAsync(SubscriberId, "admin-sub", Arg.Any<CancellationToken>())
+        _suppressions.UnsuppressAsync(SubscriberId, "admin-sub", "person@example.test", Arg.Any<CancellationToken>())
             .Returns(new UnsuppressResult(UnsuppressOutcome.Lifted, "person@example.test"));
+        _directory.GetPersonAsync(SubscriberId, Arg.Any<CancellationToken>()).Returns(Person());
         var controller = Build();
 
-        var result = await controller.TurnOn(SubscriberId, CancellationToken.None);
+        var result = await controller.TurnOn(SubscriberId, "person@example.test", CancellationToken.None);
 
         var redirect = Assert.IsType<RedirectToActionResult>(result);
         Assert.Equal(nameof(SubscriberAdminController.Person), redirect.ActionName);
@@ -268,12 +269,12 @@ public sealed class SubscriberAdminControllerTests
     {
         // A partly-suppressed address routed to the person's non-suppressed row would otherwise
         // report success while doing nothing — the caller must be able to tell the two apart.
-        _suppressions.UnsuppressAsync(SubscriberId, "admin-sub", Arg.Any<CancellationToken>())
+        _suppressions.UnsuppressAsync(SubscriberId, "admin-sub", "person@example.test", Arg.Any<CancellationToken>())
             .Returns(new UnsuppressResult(UnsuppressOutcome.NothingToLift, "person@example.test"));
         _directory.GetPersonAsync(SubscriberId, Arg.Any<CancellationToken>()).Returns(Person());
         var controller = Build();
 
-        var result = await controller.TurnOn(SubscriberId, CancellationToken.None);
+        var result = await controller.TurnOn(SubscriberId, "person@example.test", CancellationToken.None);
 
         var redirect = Assert.IsType<RedirectToActionResult>(result);
         Assert.Equal(nameof(SubscriberAdminController.Person), redirect.ActionName);
@@ -283,12 +284,13 @@ public sealed class SubscriberAdminControllerTests
     [Fact]
     public async Task TurnOn_Post_WhenNothingWasLifted_AndThePersonIsGone_Is404()
     {
-        _suppressions.UnsuppressAsync(SubscriberId, "admin-sub", Arg.Any<CancellationToken>())
+        _suppressions.UnsuppressAsync(SubscriberId, "admin-sub", "person@example.test", Arg.Any<CancellationToken>())
             .Returns(new UnsuppressResult(UnsuppressOutcome.NothingToLift, null));
-        _directory.GetPersonAsync(SubscriberId, Arg.Any<CancellationToken>()).Returns((SubscriberPerson?)null);
+        _directory.GetPersonAsync(SubscriberId, Arg.Any<CancellationToken>())
+            .Returns(Person(), (SubscriberPerson?)null);
         var controller = Build();
 
-        var result = await controller.TurnOn(SubscriberId, CancellationToken.None);
+        var result = await controller.TurnOn(SubscriberId, "person@example.test", CancellationToken.None);
 
         Assert.IsType<NotFoundResult>(result);
     }
@@ -296,13 +298,13 @@ public sealed class SubscriberAdminControllerTests
     [Fact]
     public async Task TurnOn_Post_RefusedBlocked_ReRendersTheWarning_SetsNoBanner_AndLeavesTheAddressSuppressed()
     {
-        _suppressions.UnsuppressAsync(SubscriberId, "admin-sub", Arg.Any<CancellationToken>())
+        _suppressions.UnsuppressAsync(SubscriberId, "admin-sub", "person@example.test", Arg.Any<CancellationToken>())
             .Returns(new UnsuppressResult(UnsuppressOutcome.RefusedBlocked, "person@example.test"));
         _directory.GetPersonAsync(SubscriberId, Arg.Any<CancellationToken>())
             .Returns(Person() with { SuppressionReason = "manual" });
         var controller = Build();
 
-        var result = await controller.TurnOn(SubscriberId, CancellationToken.None);
+        var result = await controller.TurnOn(SubscriberId, "person@example.test", CancellationToken.None);
 
         var view = Assert.IsType<ViewResult>(result);
         Assert.Equal("TurnOn", view.ViewName);
@@ -337,12 +339,12 @@ public sealed class SubscriberAdminControllerTests
             .Returns(new ErasurePreview("person@example.test", 1, 0, 0, 0));
         var controller = Build();
 
-        var result = await controller.Erase(SubscriberId, null, true, CancellationToken.None);
+        var result = await controller.Erase(SubscriberId, null, true, "person@example.test", CancellationToken.None);
 
         var view = Assert.IsType<ViewResult>(result);
         var model = Assert.IsType<DfE.CheckPerformanceData.Web.Models.Notifications.SubscriberEraseViewModel>(view.Model);
         Assert.NotNull(model.ChoiceError);
-        await _erasure.DidNotReceiveWithAnyArgs().EraseAsync(default, default, default);
+        await _erasure.DidNotReceiveWithAnyArgs().EraseAsync(default, default, default, default);
     }
 
     [Fact]
@@ -352,12 +354,12 @@ public sealed class SubscriberAdminControllerTests
             .Returns(new ErasurePreview("person@example.test", 1, 0, 0, 0));
         var controller = Build();
 
-        var result = await controller.Erase(SubscriberId, "forget", false, CancellationToken.None);
+        var result = await controller.Erase(SubscriberId, "forget", false, "person@example.test", CancellationToken.None);
 
         var view = Assert.IsType<ViewResult>(result);
         var model = Assert.IsType<DfE.CheckPerformanceData.Web.Models.Notifications.SubscriberEraseViewModel>(view.Model);
         Assert.NotNull(model.ConfirmError);
-        await _erasure.DidNotReceiveWithAnyArgs().EraseAsync(default, default, default);
+        await _erasure.DidNotReceiveWithAnyArgs().EraseAsync(default, default, default, default);
     }
 
     [Fact]
@@ -365,13 +367,13 @@ public sealed class SubscriberAdminControllerTests
     {
         _erasure.PreviewAsync(SubscriberId, Arg.Any<CancellationToken>())
             .Returns(new ErasurePreview("person@example.test", 1, 0, 0, 0));
-        _erasure.EraseAsync(SubscriberId, true, "admin-sub", Arg.Any<CancellationToken>())
+        _erasure.EraseAsync(SubscriberId, true, "admin-sub", "person@example.test", Arg.Any<CancellationToken>())
             .Returns(ErasureResult.Erased);
         var controller = Build();
 
-        await controller.Erase(SubscriberId, "keep", true, CancellationToken.None);
+        await controller.Erase(SubscriberId, "keep", true, "person@example.test", CancellationToken.None);
 
-        await _erasure.Received(1).EraseAsync(SubscriberId, true, "admin-sub", Arg.Any<CancellationToken>());
+        await _erasure.Received(1).EraseAsync(SubscriberId, true, "admin-sub", "person@example.test", Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -379,11 +381,11 @@ public sealed class SubscriberAdminControllerTests
     {
         _erasure.PreviewAsync(SubscriberId, Arg.Any<CancellationToken>())
             .Returns(new ErasurePreview("person@example.test", 1, 0, 0, 0));
-        _erasure.EraseAsync(SubscriberId, false, "admin-sub", Arg.Any<CancellationToken>())
+        _erasure.EraseAsync(SubscriberId, false, "admin-sub", "person@example.test", Arg.Any<CancellationToken>())
             .Returns(ErasureResult.Erased);
         var controller = Build();
 
-        var result = await controller.Erase(SubscriberId, "forget", true, CancellationToken.None);
+        var result = await controller.Erase(SubscriberId, "forget", true, "person@example.test", CancellationToken.None);
 
         var redirect = Assert.IsType<RedirectResult>(result);
         Assert.Equal("/admin/notifications/subscribers", redirect.Url);
@@ -397,9 +399,126 @@ public sealed class SubscriberAdminControllerTests
         _erasure.PreviewAsync(SubscriberId, Arg.Any<CancellationToken>()).Returns((ErasurePreview?)null);
         var controller = Build();
 
-        var result = await controller.Erase(SubscriberId, "forget", true, CancellationToken.None);
+        var result = await controller.Erase(SubscriberId, "forget", true, "person@example.test", CancellationToken.None);
 
         Assert.IsType<NotFoundResult>(result);
+    }
+
+    // ── The address the operator saw ────────────────────────────────────────
+
+    private const string ChangedAddress = "someone-else@example.test";
+
+    [Fact]
+    public async Task Erase_Post_WhenThePostedAddressIsNotTheCurrentOne_ErasesNothing_AndShowsTheCurrentAddress()
+    {
+        _erasure.PreviewAsync(SubscriberId, Arg.Any<CancellationToken>())
+            .Returns(new ErasurePreview(ChangedAddress, 2, 0, 0, 0));
+        var controller = Build();
+
+        var result = await controller.Erase(SubscriberId, "forget", true, "person@example.test", CancellationToken.None);
+
+        var view = Assert.IsType<ViewResult>(result);
+        var model = Assert.IsType<DfE.CheckPerformanceData.Web.Models.Notifications.SubscriberEraseViewModel>(view.Model);
+        Assert.Equal(ChangedAddress, model.Email);
+        Assert.NotNull(model.ChangedNotice);
+        await _erasure.DidNotReceiveWithAnyArgs().EraseAsync(default, default, default, default);
+    }
+
+    [Fact]
+    public async Task Erase_Post_WithNoPostedAddress_ErasesNothing()
+    {
+        _erasure.PreviewAsync(SubscriberId, Arg.Any<CancellationToken>())
+            .Returns(new ErasurePreview("person@example.test", 1, 0, 0, 0));
+        var controller = Build();
+
+        var result = await controller.Erase(SubscriberId, "forget", true, null, CancellationToken.None);
+
+        var view = Assert.IsType<ViewResult>(result);
+        Assert.NotNull(Assert.IsType<DfE.CheckPerformanceData.Web.Models.Notifications.SubscriberEraseViewModel>(view.Model).ChangedNotice);
+        await _erasure.DidNotReceiveWithAnyArgs().EraseAsync(default, default, default, default);
+    }
+
+    [Fact]
+    public async Task Erase_Post_WhenTheServiceFindsTheAddressChangedAtTheLock_ReShowsThePage()
+    {
+        _erasure.PreviewAsync(SubscriberId, Arg.Any<CancellationToken>())
+            .Returns(new ErasurePreview("person@example.test", 1, 0, 0, 0), new ErasurePreview(ChangedAddress, 2, 0, 0, 0));
+        _erasure.EraseAsync(SubscriberId, false, "admin-sub", "person@example.test", Arg.Any<CancellationToken>())
+            .Returns(ErasureResult.AddressChanged);
+        var controller = Build();
+
+        var result = await controller.Erase(SubscriberId, "forget", true, "person@example.test", CancellationToken.None);
+
+        var view = Assert.IsType<ViewResult>(result);
+        var model = Assert.IsType<DfE.CheckPerformanceData.Web.Models.Notifications.SubscriberEraseViewModel>(view.Model);
+        Assert.Equal(ChangedAddress, model.Email);
+        Assert.NotNull(model.ChangedNotice);
+        Assert.Null(controller.TempData["SubscriberAdminResult"]);
+    }
+
+    [Fact]
+    public async Task TurnOff_Post_WhenThePostedAddressIsNotTheCurrentOne_WritesNothing_AndReShowsThePage()
+    {
+        _directory.GetPersonAsync(SubscriberId, Arg.Any<CancellationToken>()).Returns(Person(ChangedAddress));
+        var controller = Build();
+
+        var result = await controller.TurnOff(SubscriberId, "person@example.test", CancellationToken.None);
+
+        var view = Assert.IsType<ViewResult>(result);
+        Assert.Equal("TurnOff", view.ViewName);
+        var model = Assert.IsType<DfE.CheckPerformanceData.Web.Models.Notifications.SubscriberSuppressionActionViewModel>(view.Model);
+        Assert.Equal(ChangedAddress, model.Email);
+        Assert.NotNull(model.ChangedNotice);
+        await _suppressions.DidNotReceiveWithAnyArgs().SuppressAsync(default, default, default, default);
+    }
+
+    [Fact]
+    public async Task TurnOff_Post_WhenTheServiceFindsTheAddressChangedAtTheLock_ReShowsThePage()
+    {
+        _directory.GetPersonAsync(SubscriberId, Arg.Any<CancellationToken>())
+            .Returns(Person(), Person(ChangedAddress));
+        _suppressions.SuppressAsync(SubscriberId, "admin-sub", "person@example.test", Arg.Any<CancellationToken>())
+            .Returns(SuppressOutcome.AddressChanged);
+        var controller = Build();
+
+        var result = await controller.TurnOff(SubscriberId, "person@example.test", CancellationToken.None);
+
+        var view = Assert.IsType<ViewResult>(result);
+        var model = Assert.IsType<DfE.CheckPerformanceData.Web.Models.Notifications.SubscriberSuppressionActionViewModel>(view.Model);
+        Assert.Equal(ChangedAddress, model.Email);
+        Assert.NotNull(model.ChangedNotice);
+        Assert.Null(controller.TempData["SubscriberAdminResult"]);
+    }
+
+    [Fact]
+    public async Task TurnOn_Post_WhenThePostedAddressIsNotTheCurrentOne_WritesNothing_AndReShowsThePage()
+    {
+        _directory.GetPersonAsync(SubscriberId, Arg.Any<CancellationToken>()).Returns(Person(ChangedAddress));
+        var controller = Build();
+
+        var result = await controller.TurnOn(SubscriberId, null, CancellationToken.None);
+
+        var view = Assert.IsType<ViewResult>(result);
+        Assert.Equal("TurnOn", view.ViewName);
+        var model = Assert.IsType<DfE.CheckPerformanceData.Web.Models.Notifications.SubscriberSuppressionActionViewModel>(view.Model);
+        Assert.Equal(ChangedAddress, model.Email);
+        Assert.NotNull(model.ChangedNotice);
+        await _suppressions.DidNotReceiveWithAnyArgs().UnsuppressAsync(default, default, default, default);
+    }
+
+    [Fact]
+    public async Task TurnOn_Post_WhenTheServiceFindsTheAddressChangedAtTheLock_ReShowsThePage()
+    {
+        _directory.GetPersonAsync(SubscriberId, Arg.Any<CancellationToken>()).Returns(Person());
+        _suppressions.UnsuppressAsync(SubscriberId, "admin-sub", "person@example.test", Arg.Any<CancellationToken>())
+            .Returns(new UnsuppressResult(UnsuppressOutcome.AddressChanged, ChangedAddress));
+        var controller = Build();
+
+        var result = await controller.TurnOn(SubscriberId, "person@example.test", CancellationToken.None);
+
+        var view = Assert.IsType<ViewResult>(result);
+        Assert.NotNull(Assert.IsType<DfE.CheckPerformanceData.Web.Models.Notifications.SubscriberSuppressionActionViewModel>(view.Model).ChangedNotice);
+        Assert.Null(controller.TempData["SubscriberAdminResult"]);
     }
 
     // ── Removing a subscription ─────────────────────────────────────────────

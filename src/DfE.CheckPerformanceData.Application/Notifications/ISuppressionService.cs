@@ -24,16 +24,23 @@ public interface ISuppressionService
     /// Lifts suppression for every subscriber row sharing this one's address, unless one of them is
     /// a "keep, never contact" row — see <see cref="UnsuppressOutcome.RefusedBlocked"/>. Nothing is
     /// written or audited unless the outcome is <see cref="UnsuppressOutcome.Lifted"/>.
+    /// <paramref name="expectedEmail"/>, when given, is the address the operator was shown; if the
+    /// row now holds a different one nothing is written (<see cref="UnsuppressOutcome.AddressChanged"/>).
     /// </summary>
     Task<UnsuppressResult> UnsuppressAsync(
-        Guid subscriberId, string? userId, CancellationToken cancellationToken = default);
+        Guid subscriberId, string? userId, string? expectedEmail = null,
+        CancellationToken cancellationToken = default);
 
     /// <summary>
     /// An administrator turning emails to this address off — every subscriber row sharing it,
     /// suppressed with reason "manual" and one audit row each carrying no address. False when the
     /// subscriber is unknown or the address is already suppressed for any reason.
+    /// <paramref name="expectedEmail"/>, when given, is the address the operator was shown; if the
+    /// row now holds a different one nothing is written (<see cref="SuppressOutcome.AddressChanged"/>).
     /// </summary>
-    Task<bool> SuppressAsync(Guid subscriberId, string? userId, CancellationToken cancellationToken = default);
+    Task<SuppressOutcome> SuppressAsync(
+        Guid subscriberId, string? userId, string? expectedEmail = null,
+        CancellationToken cancellationToken = default);
 
     /// <summary>Distinct addresses currently suppressed for reason "manual" — the count shown as a
     /// hint on the suppressed-addresses tile.</summary>

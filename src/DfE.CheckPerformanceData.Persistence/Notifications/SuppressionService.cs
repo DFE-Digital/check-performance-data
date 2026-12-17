@@ -54,7 +54,8 @@ public sealed class SuppressionService : ISuppressionService
             .SingleOrDefaultAsync(cancellationToken);
 
     public async Task<UnsuppressResult> UnsuppressAsync(
-        Guid subscriberId, string? userId, CancellationToken cancellationToken = default) =>
+        Guid subscriberId, string? userId, string? expectedEmail = null,
+        CancellationToken cancellationToken = default) =>
         await _dbContext.ExecuteInTransactionAsync(async () =>
         {
             // Cleared first: EnableRetryOnFailure re-runs this whole delegate on a transient fault.
@@ -72,6 +73,11 @@ public sealed class SuppressionService : ISuppressionService
                 .SingleOrDefaultAsync(cancellationToken);
 
             if (email is null) return new UnsuppressResult(UnsuppressOutcome.NothingToLift, null);
+
+            if (!MatchesExpected(email, expectedEmail))
+            {
+                return new UnsuppressResult(UnsuppressOutcome.AddressChanged, email);
+            }
 
             // Locked and snapshotted in one statement, inside the transaction: a second admin
             // lifting the same address, or the reconciler suppressing another row for it, is
@@ -93,6 +99,13 @@ public sealed class SuppressionService : ISuppressionService
                     FOR UPDATE
                     """)
                 .ToListAsync(cancellationToken);
+
+            // The row must still be on the address once locked; if it moved, what the operator saw
+            // is stale.
+            if (rows.All(r => r.Id != subscriberId))
+            {
+                return new UnsuppressResult(UnsuppressOutcome.AddressChanged, email);
+            }
 
             // A "Blocked" row is left by an erasure request that chose to keep the address blocked
             // rather than forgotten — the person explicitly asked never to be contacted again.
@@ -137,8 +150,12 @@ public sealed class SuppressionService : ISuppressionService
             return new UnsuppressResult(UnsuppressOutcome.Lifted, email);
         }, cancellationToken);
 
-    public async Task<bool> SuppressAsync(
-        Guid subscriberId, string? userId, CancellationToken cancellationToken = default) =>
+    private static bool MatchesExpected(string email, string? expectedEmail) =>
+        expectedEmail is null || string.Equals(email, expectedEmail, StringComparison.OrdinalIgnoreCase);
+
+    public async Task<SuppressOutcome> SuppressAsync(
+        Guid subscriberId, string? userId, string? expectedEmail = null,
+        CancellationToken cancellationToken = default) =>
         await _dbContext.ExecuteInTransactionAsync(async () =>
         {
             _dbContext.ChangeTracker.Clear();
@@ -148,7 +165,9 @@ public sealed class SuppressionService : ISuppressionService
                 .Select(s => s.EmailNormalised)
                 .SingleOrDefaultAsync(cancellationToken);
 
-            if (email is null) return false;
+            if (email is null) return SuppressOutcome.NothingToDo;
+
+            if (!MatchesExpected(email, expectedEmail)) return SuppressOutcome.AddressChanged;
 
             // Same writer, same lock order, as UnsuppressAsync's lift above and the reconciler's
             // own automatic suppression — every row on the address, in id order.
@@ -157,7 +176,7 @@ public sealed class SuppressionService : ISuppressionService
                 AddressSuppressionWriter.Payload(new { reason = SuppressionReasons.Manual }),
                 userId, DateTime.UtcNow, cancellationToken);
 
-            return suppressed.Count > 0;
+            return suppressed.Count > 0 ? SuppressOutcome.Suppressed : SuppressOutcome.NothingToDo;
         }, cancellationToken);
 
     public Task<int> CountManualAsync(CancellationToken cancellationToken = default) =>

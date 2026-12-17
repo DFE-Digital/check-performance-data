@@ -14,5 +14,9 @@ public enum UnsuppressOutcome
     /// erasure request. Lifting it would undo that request without the person asking again, so
     /// nothing is written — the address has to be erased before it can be mailed again.
     /// </summary>
-    RefusedBlocked
+    RefusedBlocked,
+
+    /// <summary>The row's address is no longer the one the operator was shown; nothing was
+    /// written. The operator must review the current address and confirm again.</summary>
+    AddressChanged
 }

@@ -519,7 +519,7 @@ public sealed class SuppressionServiceTests(PostgresFixture fixture) : IAsyncLif
 
         var suppressed = await Sut(ctx).SuppressAsync(first, "admin-sub");
 
-        Assert.True(suppressed);
+        Assert.Equal(SuppressOutcome.Suppressed, suppressed);
         await using var verify = fixture.CreateContext();
         var firstRow = await verify.Subscribers.SingleAsync(s => s.Id == first);
         var secondRow = await verify.Subscribers.SingleAsync(s => s.Id == second);
@@ -543,9 +543,47 @@ public sealed class SuppressionServiceTests(PostgresFixture fixture) : IAsyncLif
 
         var result = await Sut(ctx).SuppressAsync(id, "admin-sub");
 
-        Assert.False(result);
+        Assert.Equal(SuppressOutcome.NothingToDo, result);
         await using var verify = fixture.CreateContext();
         Assert.Equal(auditsBefore, await verify.AuditEntries.CountAsync(a => a.Action == "Suppress"));
+    }
+
+    [Fact]
+    public async Task Suppress_WhenTheAddressIsNotTheOneTheOperatorSaw_WritesNothing()
+    {
+        await using var ctx = fixture.CreateContext();
+        var id = await SeedMailableAsync(ctx);
+
+        var result = await Sut(ctx).SuppressAsync(id, "admin-sub", expectedEmail: "someone-else@school.test");
+
+        Assert.Equal(SuppressOutcome.AddressChanged, result);
+        await using var verify = fixture.CreateContext();
+        Assert.Null((await verify.Subscribers.SingleAsync(s => s.Id == id)).SuppressedAtUtc);
+    }
+
+    [Fact]
+    public async Task Unsuppress_WhenTheAddressIsNotTheOneTheOperatorSaw_WritesNothing()
+    {
+        await using var ctx = fixture.CreateContext();
+        var id = await SeedSuppressedAsync(ctx, reason: "manual");
+
+        var result = await Sut(ctx).UnsuppressAsync(id, "admin-sub", expectedEmail: "someone-else@school.test");
+
+        Assert.Equal(UnsuppressOutcome.AddressChanged, result.Outcome);
+        await using var verify = fixture.CreateContext();
+        Assert.NotNull((await verify.Subscribers.SingleAsync(s => s.Id == id)).SuppressedAtUtc);
+    }
+
+    [Fact]
+    public async Task Unsuppress_WhenTheExpectedAddressMatches_Lifts()
+    {
+        await using var ctx = fixture.CreateContext();
+        var id = await SeedSuppressedAsync(ctx, reason: "manual");
+        var email = await ctx.Subscribers.Where(s => s.Id == id).Select(s => s.EmailNormalised).SingleAsync();
+
+        var result = await Sut(ctx).UnsuppressAsync(id, "admin-sub", expectedEmail: email);
+
+        Assert.Equal(UnsuppressOutcome.Lifted, result.Outcome);
     }
 
     [Fact]

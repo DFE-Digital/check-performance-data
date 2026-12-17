@@ -62,11 +62,12 @@ public sealed class SubscriberErasureService : ISubscriberErasureService
     }
 
     public async Task<ErasureResult> EraseAsync(
-        Guid id, bool keepBlocked, string? userId, CancellationToken cancellationToken = default)
+        Guid id, bool keepBlocked, string? userId, string? expectedEmail = null,
+        CancellationToken cancellationToken = default)
     {
         for (var attempt = 1; attempt <= MaxAttempts; attempt++)
         {
-            var outcome = await TryEraseAsync(id, keepBlocked, userId, cancellationToken);
+            var outcome = await TryEraseAsync(id, keepBlocked, userId, expectedEmail, cancellationToken);
             if (outcome is { } result) return result;
 
             // The address gained or lost a row between the unlocked snapshot and the lock below —
@@ -79,7 +80,7 @@ public sealed class SubscriberErasureService : ISubscriberErasureService
     }
 
     private async Task<ErasureResult?> TryEraseAsync(
-        Guid id, bool keepBlocked, string? userId, CancellationToken cancellationToken) =>
+        Guid id, bool keepBlocked, string? userId, string? expectedEmail, CancellationToken cancellationToken) =>
         await _dbContext.ExecuteInTransactionAsync<ErasureResult?>(async () =>
         {
             _dbContext.ChangeTracker.Clear();
@@ -90,6 +91,13 @@ public sealed class SubscriberErasureService : ISubscriberErasureService
                 .SingleOrDefaultAsync(cancellationToken);
 
             if (email is null) return ErasureResult.NotFound;
+
+            // The operator confirmed a specific address. If this row has moved to another one since
+            // (a sign-in changed it), erasing "this row's address" would wipe people they never saw.
+            if (expectedEmail is not null && !string.Equals(email, expectedEmail, StringComparison.OrdinalIgnoreCase))
+            {
+                return ErasureResult.AddressChanged;
+            }
 
             // Ledger triggers (record_page_subscription_event / record_list_subscription_event)
             // read this to tag the Removed rows the cascade delete below fires as an erasure, not
@@ -122,7 +130,9 @@ public sealed class SubscriberErasureService : ISubscriberErasureService
                     """)
                 .ToListAsync(cancellationToken);
 
-            if (!lockedIds.SequenceEqual(snapshotIds))
+            // The row itself must still be on this address once locked, or the address read above
+            // was stale and the confirmation no longer describes what would be erased.
+            if (!lockedIds.SequenceEqual(snapshotIds) || !lockedIds.Contains(id))
             {
                 // A row appeared or vanished between the unlocked snapshot and the lock. Never
                 // erase a partial set — signal the caller to retry against the now-current rows.

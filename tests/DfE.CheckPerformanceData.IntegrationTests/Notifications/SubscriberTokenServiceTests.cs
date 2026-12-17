@@ -658,6 +658,59 @@ public sealed class SubscriberTokenServiceTests(PostgresFixture fixture) : IAsyn
         Assert.True(await sut.RedeemAsync(token));
     }
 
+    // A used link reports success again, but removes nothing again. The person may have followed
+    // the page again since. A mail client that re-fires List-Unsubscribe on the old email, or
+    // somebody the email was forwarded to, must not end that new follow.
+    [Fact]
+    public async Task Redeem_AUsedPageLink_AfterTheFollowIsMadeAgain_KeepsTheNewFollow()
+    {
+        var pageId = await SeedFollowedPageAsync();
+        string token;
+        await using (var first = fixture.CreateContext())
+        {
+            token = await Sut(first).MintAsync(_subscriberId, SubscriberTokenScope.UnsubscribePage, pageNodeId: pageId);
+            Assert.True(await Sut(first).RedeemAsync(token));
+        }
+        await using (var refollow = fixture.CreateContext())
+        {
+            refollow.PageSubscriptions.Add(new PageSubscription
+            {
+                Id = Guid.NewGuid(), SubscriberId = _subscriberId, PageNodeId = pageId, CreatedAtUtc = DateTime.UtcNow
+            });
+            await refollow.SaveChangesAsync();
+        }
+
+        await using var again = fixture.CreateContext();
+        Assert.True(await Sut(again).RedeemAsync(token));
+
+        Assert.True(await again.PageSubscriptions.AnyAsync(s => s.PageNodeId == pageId && s.SubscriberId == _subscriberId));
+    }
+
+    [Fact]
+    public async Task Redeem_AUsedAllLink_AfterTheListIsJoinedAgain_KeepsTheNewMembership()
+    {
+        var listId = await SeedJoinedListAsync();
+        string token;
+        await using (var first = fixture.CreateContext())
+        {
+            token = await Sut(first).MintAsync(_subscriberId, SubscriberTokenScope.UnsubscribeAll);
+            Assert.True(await Sut(first).RedeemAsync(token));
+        }
+        await using (var rejoin = fixture.CreateContext())
+        {
+            rejoin.ListSubscriptions.Add(new ListSubscription
+            {
+                Id = Guid.NewGuid(), SubscriberId = _subscriberId, MailingListId = listId, CreatedAtUtc = DateTime.UtcNow
+            });
+            await rejoin.SaveChangesAsync();
+        }
+
+        await using var again = fixture.CreateContext();
+        Assert.True(await Sut(again).RedeemAsync(token));
+
+        Assert.True(await again.ListSubscriptions.AnyAsync(s => s.MailingListId == listId && s.SubscriberId == _subscriberId));
+    }
+
     [Fact]
     public async Task Redeem_StampsUsedAtOnce_AndDescribeThenSaysAlreadyUnsubscribed()
     {

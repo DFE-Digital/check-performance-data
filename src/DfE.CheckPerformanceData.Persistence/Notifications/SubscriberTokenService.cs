@@ -20,7 +20,7 @@ namespace DfE.CheckPerformanceData.Persistence.Notifications;
 //
 // One deliberate difference from share tokens: an unsubscribe token is not single-use. A mail client
 // acting on List-Unsubscribe may fire the request more than once, and the second attempt has to
-// report success. The page a person sees for a used link says it "has already been used or is no longer
+// report success. It acts only once: a later firing removes nothing. The page a person sees for a used link says it "has already been used or is no longer
 // valid", so it does not read as a failure after they used it. Telling somebody their link is invalid
 // immediately after they used it is the failure mode GOV.UK Notify's terms exist to prevent.
 public sealed class SubscriberTokenService(
@@ -144,6 +144,12 @@ public sealed class SubscriberTokenService(
     {
         var row = await FindUnsubscribeAsync(token, cancellationToken);
         if (row is null) return false;
+
+        // A used link reports success again but removes nothing again. The first use removed
+        // everything it names, and the stamp is saved with that removal, so a repeat firing has
+        // nothing left to do. Acting again would end a follow or a membership the person has made
+        // since, for the whole life of the link, on a request that needs no sign-in.
+        if (row.UsedAtUtc is not null) return true;
 
         // Every scope acts on every row on the address the link was sent to, not just the row the
         // token was minted for. Two DfE Sign-in accounts on one mailbox can both follow a page or

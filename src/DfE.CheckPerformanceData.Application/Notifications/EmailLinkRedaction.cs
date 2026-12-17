@@ -55,6 +55,15 @@ public static partial class EmailLinkRedaction
     public static string Fill(string text, string prefix, string token) =>
         text.Replace(prefix + Marker, prefix + token, StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>The tokens in the preferences links that <paramref name="text"/> holds.</summary>
+    public static IReadOnlyList<string> PreferencesTokensIn(string? text) =>
+        string.IsNullOrEmpty(text)
+            ? []
+            : PreferencesLink().Matches(text).Select(m => m.Groups["token"].Value).Distinct().ToList();
+
+    [GeneratedRegex("/notifications/preferences/(?<token>[A-Za-z0-9_-]{32,})", RegexOptions.CultureInvariant)]
+    private static partial Regex PreferencesLink();
+
     [GeneratedRegex(
         "(?<prefix>/notifications/(?:confirm|preferences|unsubscribe)/)(?:[A-Za-z0-9_-]|%[0-9A-Fa-f]{2}){32,}",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]

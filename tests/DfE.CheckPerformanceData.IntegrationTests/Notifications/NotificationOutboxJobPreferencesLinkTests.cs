@@ -157,6 +157,46 @@ public sealed partial class NotificationOutboxJobTests
         Assert.True(await PreferencesLinkWorksAsync(yesterday));
     }
 
+    // A worker lost the answer to a send that Notify had accepted. Notify is asked, finds the
+    // email, and the row is recorded as sent. The email carries a preferences link, so the
+    // earlier links end as they do when the answer arrives.
+    [Fact]
+    public async Task ARecoveredEmail_EndsTheEarlierPreferencesLink_AndKeepsTheOneItCarries()
+    {
+        var sendId = await SeedSendAsync(watchers: 1, signedIn: false, body: ManageBody);
+        await BackdateSendAsync(sendId, TimeSpan.FromHours(1));
+        var yesterday = await MintPreferencesLinkAsync(_subscriberIds[0], TimeSpan.FromDays(1));
+        var delivered = await MintPreferencesLinkAsync(_subscriberIds[0], TimeSpan.FromMinutes(30));
+        _lookup.FindAcceptedAsync(sendId.ToString(), await EmailOfAsync(sendId), Arg.Any<CancellationToken>())
+            .Returns(new NotifyAcceptedMessage(
+                "notify-found", "delivered", $"Manage: https://cpd.test/notifications/preferences/{delivered} Stop: x"));
+        await LeaveAtTheCeilingByADeadWorkerAsync(sendId);
+        await using var services = BuildServices();
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        Assert.Equal("Sent", (await OnlyRecipientAsync(sendId)).Status);
+        Assert.False(await PreferencesLinkWorksAsync(yesterday));
+        Assert.True(await PreferencesLinkWorksAsync(delivered));
+    }
+
+    [Fact]
+    public async Task ARecoveredEmailWithNoPreferencesLink_LeavesTheEarlierPreferencesLinkWorking()
+    {
+        var sendId = await SeedSendAsync(watchers: 1, signedIn: false, body: ManageBody);
+        await BackdateSendAsync(sendId, TimeSpan.FromHours(1));
+        var yesterday = await MintPreferencesLinkAsync(_subscriberIds[0], TimeSpan.FromDays(1));
+        _lookup.FindAcceptedAsync(sendId.ToString(), await EmailOfAsync(sendId), Arg.Any<CancellationToken>())
+            .Returns(new NotifyAcceptedMessage("notify-found", "delivered", "Stop: https://cpd.test/x"));
+        await LeaveAtTheCeilingByADeadWorkerAsync(sendId);
+        await using var services = BuildServices();
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        Assert.Equal("Sent", (await OnlyRecipientAsync(sendId)).Status);
+        Assert.True(await PreferencesLinkWorksAsync(yesterday));
+    }
+
     // Notify took the email, but the claim ran out before the row could be marked sent, so another
     // worker holds the row. This worker ends no link. A second drain does not send the email again
     // while that claim is held. The third drain is the control: once the claim is old enough to

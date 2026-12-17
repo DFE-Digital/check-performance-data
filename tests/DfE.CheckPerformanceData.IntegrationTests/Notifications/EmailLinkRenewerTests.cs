@@ -888,4 +888,82 @@ public sealed class EmailLinkRenewerTests(PostgresFixture fixture) : IAsyncLifet
         Assert.Null(await Sut(ctx).RefuseAsync(entry));
         Assert.Same(entry, await Sut(ctx).RenewAsync(entry));
     }
+
+    private async Task<bool> IsRevokedAsync(string token)
+    {
+        await using var ctx = fixture.CreateContext();
+        var hash = SubscriberTokenService.HashForLookup(token);
+        return await ctx.SubscriberTokens.Where(t => t.TokenHash == hash)
+            .Select(t => t.RevokedAtUtc != null).SingleAsync();
+    }
+
+    [Fact]
+    public async Task AResentPageChangeEmail_ThatWent_EndsTheEarlierPreferencesLinks_ButNotANewerOne()
+    {
+        var email = NewAddress();
+        var subscriberId = await AddSubscriberAsync(email);
+        var sendId = await AddSendAsync();
+        var oldManage = await MintAsync(subscriberId, SubscriberTokenScope.ManagePreferences);
+        var entry = Stored(email, sendId.ToString(),
+            $"[Manage]({Host}/notifications/preferences/{oldManage}).", unsubscribeUrl: null);
+
+        await using var ctx = fixture.CreateContext();
+        await Task.Delay(30);
+        var renewed = await Sut(ctx).RenewAsync(entry);
+        Assert.NotNull(renewed);
+        var fresh = TokenAfter(renewed.Personalisation["body"]!, EmailLinkRedaction.PreferencesPrefix);
+        await Task.Delay(30);
+        var newer = await MintAsync(subscriberId, SubscriberTokenScope.ManagePreferences);
+
+        await Sut(ctx).RecordResendOutcomeAsync(renewed, EmailLogOutcome.Sent);
+
+        Assert.True(await IsRevokedAsync(oldManage));
+        Assert.False(await IsRevokedAsync(fresh));
+        Assert.False(await IsRevokedAsync(newer));
+    }
+
+    [Theory]
+    [InlineData(EmailLogOutcome.NotSent)]
+    [InlineData(EmailLogOutcome.Failed)]
+    public async Task AResentPageChangeEmail_ThatDidNotGo_LeavesTheEarlierPreferencesLinksWorking(
+        EmailLogOutcome outcome)
+    {
+        var email = NewAddress();
+        var subscriberId = await AddSubscriberAsync(email);
+        var sendId = await AddSendAsync();
+        var oldManage = await MintAsync(subscriberId, SubscriberTokenScope.ManagePreferences);
+        var entry = Stored(email, sendId.ToString(),
+            $"[Manage]({Host}/notifications/preferences/{oldManage}).", unsubscribeUrl: null);
+
+        await using var ctx = fixture.CreateContext();
+        await Task.Delay(30);
+        var renewed = await Sut(ctx).RenewAsync(entry);
+        Assert.NotNull(renewed);
+
+        await Sut(ctx).RecordResendOutcomeAsync(renewed, outcome);
+
+        Assert.False(await IsRevokedAsync(oldManage));
+    }
+
+    [Fact]
+    public async Task AResentPageChangeEmail_WithNoPreferencesLink_EndsNoEarlierLink()
+    {
+        var email = NewAddress();
+        var subscriberId = await AddSubscriberAsync(email);
+        var sendId = await AddSendAsync();
+        var earlier = await MintAsync(subscriberId, SubscriberTokenScope.ManagePreferences);
+        var oldUnsubscribe = await MintAsync(subscriberId, SubscriberTokenScope.UnsubscribePage, _pageId);
+        var entry = Stored(email, sendId.ToString(),
+            $"[stop]({Host}/notifications/unsubscribe/{oldUnsubscribe}).",
+            $"{Host}/notifications/unsubscribe/{oldUnsubscribe}");
+
+        await using var ctx = fixture.CreateContext();
+        await Task.Delay(30);
+        var renewed = await Sut(ctx).RenewAsync(entry);
+        Assert.NotNull(renewed);
+
+        await Sut(ctx).RecordResendOutcomeAsync(renewed, EmailLogOutcome.Sent);
+
+        Assert.False(await IsRevokedAsync(earlier));
+    }
 }

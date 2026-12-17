@@ -49,4 +49,13 @@ public interface ISubscriberTokenService
     /// </summary>
     Task RevokeEarlierPreferencesLinksAsync(
         IReadOnlyCollection<string> sentTokens, Guid sendId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// As <see cref="RevokeEarlierPreferencesLinksAsync"/> for an email that no send queued, such as
+    /// a resend from the email log. It ends the preferences links that were made before the
+    /// oldest sent link, and never one in <paramref name="sentTokens"/>. A link made after the sent
+    /// link stays live.
+    /// </summary>
+    Task RevokePreferencesLinksBeforeAsync(
+        IReadOnlyCollection<string> sentTokens, CancellationToken cancellationToken = default);
 }

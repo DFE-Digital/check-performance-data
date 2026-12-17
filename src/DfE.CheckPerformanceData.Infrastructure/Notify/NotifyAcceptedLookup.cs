@@ -46,7 +46,7 @@ public sealed class NotifyAcceptedLookup : INotifyAcceptedLookup
             && m.EmailAddress is { } address
             && string.Equals(address.Trim(), email.Trim(), StringComparison.OrdinalIgnoreCase));
 
-        return match is null ? null : new NotifyAcceptedMessage(match.Id, match.Status);
+        return match is null ? null : new NotifyAcceptedMessage(match.Id, match.Status, match.Body);
     }
 
     // "Not found" is true only when every page was read. Anything less throws.

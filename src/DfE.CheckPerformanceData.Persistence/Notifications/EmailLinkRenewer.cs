@@ -366,6 +366,14 @@ public sealed partial class EmailLinkRenewer(
     public async Task RecordResendOutcomeAsync(
         EmailLogEntryView renewed, EmailLogOutcome outcome, CancellationToken ct = default)
     {
+        // A resend that went carries a new preferences link, so the earlier links end as they do
+        // after a first send. One that did not go ends none.
+        if (outcome == EmailLogOutcome.Sent)
+        {
+            var preferences = TextsOf(renewed).SelectMany(EmailLinkRedaction.PreferencesTokensIn).Distinct().ToList();
+            await tokens.RevokePreferencesLinksBeforeAsync(preferences, ct);
+        }
+
         var hashes = TextsOf(renewed)
             .Where(t => t is not null)
             .SelectMany(t => ConfirmToken().Matches(t!).Select(m => m.Groups["token"].Value))

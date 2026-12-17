@@ -92,8 +92,16 @@ public sealed class SubscriberTokenService(
             .ExecuteUpdateAsync(s => s.SetProperty(t => t.RevokedAtUtc, now), cancellationToken);
     }
 
-    public async Task RevokeEarlierPreferencesLinksAsync(
-        IReadOnlyCollection<string> sentTokens, Guid sendId, CancellationToken cancellationToken = default)
+    public Task RevokePreferencesLinksBeforeAsync(
+        IReadOnlyCollection<string> sentTokens, CancellationToken cancellationToken = default) =>
+        RevokeEarlierPreferencesLinksCoreAsync(sentTokens, null, cancellationToken);
+
+    public Task RevokeEarlierPreferencesLinksAsync(
+        IReadOnlyCollection<string> sentTokens, Guid sendId, CancellationToken cancellationToken = default) =>
+        RevokeEarlierPreferencesLinksCoreAsync(sentTokens, sendId, cancellationToken);
+
+    private async Task RevokeEarlierPreferencesLinksCoreAsync(
+        IReadOnlyCollection<string> sentTokens, Guid? sendId, CancellationToken cancellationToken)
     {
         if (sentTokens.Count == 0) return;
 
@@ -107,10 +115,12 @@ public sealed class SubscriberTokenService(
 
         // The limit is the time the send was queued. A link made after that, such as the one on
         // a confirmed sign-up page, is newer than this email and stays live.
-        var queuedAtUtc = await dbContext.NotificationSends
-            .Where(s => s.Id == sendId)
-            .Select(s => (DateTime?)s.CreatedAtUtc)
-            .SingleOrDefaultAsync(cancellationToken);
+        var queuedAtUtc = sendId is { } id
+            ? await dbContext.NotificationSends
+                .Where(s => s.Id == id)
+                .Select(s => (DateTime?)s.CreatedAtUtc)
+                .SingleOrDefaultAsync(cancellationToken)
+            : null;
 
         var now = Now;
         var sentIds = sent.Select(t => t.Id).ToList();

@@ -305,7 +305,7 @@ public sealed class NotificationOutboxJob(
             if (reference is not null)
             {
                 var lookup = await AlreadyAcceptedAsync(
-                    recipient, reference, outbox, notifyLookup, emailLog, logger, cancellationToken);
+                    recipient, reference, outbox, notifyLookup, tokens, emailLog, logger, cancellationToken);
                 switch (lookup)
                 {
                     case LookupResult.Found:
@@ -383,6 +383,7 @@ public sealed class NotificationOutboxJob(
         string reference,
         INotificationOutbox outbox,
         INotifyAcceptedLookup lookup,
+        ISubscriberTokenService tokens,
         IEmailLog emailLog,
         ILogger logger,
         CancellationToken cancellationToken)
@@ -420,8 +421,13 @@ public sealed class NotificationOutboxJob(
         if (accepted is null) return LookupResult.NotFound;
 
         // The status stays for the delivery status reconciler, which also suppresses a bad address.
-        await RecordSentAsync(
-            recipient, outbox, new NotifySendOutcome { Succeeded = true, MessageId = accepted.Id }, logger);
+        // The email Notify holds can carry a new preferences link, so the earlier links end as they
+        // do when the answer arrives. A lost claim means another worker holds the row.
+        if (await RecordSentAsync(
+                recipient, outbox, new NotifySendOutcome { Succeeded = true, MessageId = accepted.Id }, logger))
+        {
+            await RevokeEarlierPreferencesLinksAsync(recipient, tokens, accepted.Body, logger);
+        }
 
         try
         {
@@ -674,12 +680,24 @@ public sealed class NotificationOutboxJob(
     // now. A template need not use {{ManageUrl}}, and no footer adds it, so a link that the body
     // does not carry ends nothing: the person keeps the link they already have.
     // The email has gone, so a failure here is logged and changes nothing else.
+    private static Task RevokeEarlierPreferencesLinksAsync(
+        ClaimedRecipient recipient, ISubscriberTokenService tokens, MintedLinks minted, string body, ILogger logger) =>
+        RevokeEarlierPreferencesLinksAsync(
+            recipient, tokens,
+            minted.Tokens.Where(token =>
+                body.Contains(EmailLinkRedaction.PreferencesPath(token), StringComparison.Ordinal)).ToList(),
+            logger);
+
+    // The email Notify already holds: its links were minted by an earlier attempt, so they are read
+    // from the text Notify gives back. The text is never logged.
+    private static Task RevokeEarlierPreferencesLinksAsync(
+        ClaimedRecipient recipient, ISubscriberTokenService tokens, string? notifyBody, ILogger logger) =>
+        RevokeEarlierPreferencesLinksAsync(
+            recipient, tokens, EmailLinkRedaction.PreferencesTokensIn(notifyBody), logger);
+
     private static async Task RevokeEarlierPreferencesLinksAsync(
-        ClaimedRecipient recipient, ISubscriberTokenService tokens, MintedLinks minted, string body, ILogger logger)
+        ClaimedRecipient recipient, ISubscriberTokenService tokens, IReadOnlyCollection<string> sent, ILogger logger)
     {
-        var sent = minted.Tokens
-            .Where(token => body.Contains(EmailLinkRedaction.PreferencesPath(token), StringComparison.Ordinal))
-            .ToList();
         if (sent.Count == 0) return;
 
         try

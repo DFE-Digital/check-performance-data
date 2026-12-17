@@ -133,6 +133,7 @@ public static class WorkerServiceExtensions
         services.AddScoped<IRateLimitPurgeService, RateLimitPurgeService>();
         services.AddScoped<ISubscriberTokenPurgeService, SubscriberTokenPurgeService>();
         services.AddScoped<ISendRecipientPurgeService, SendRecipientPurgeService>();
+        services.AddScoped<INotificationHistoryPurgeService, NotificationHistoryPurgeService>();
         services.AddScoped<ILapsedSubscriberPurgeService, LapsedSubscriberPurgeService>();
         services.Configure<NotificationAbuseSettings>(
             configuration.GetSection(NotificationAbuseSettings.SectionName));
@@ -203,6 +204,10 @@ public static class WorkerServiceExtensions
             new SendRecipientPurgeJob(
                 sp.GetRequiredService<IServiceScopeFactory>(),
                 sp.GetRequiredService<ILogger<SendRecipientPurgeJob>>()));
+        services.AddHostedService(sp =>
+            new NotificationHistoryPurgeJob(
+                sp.GetRequiredService<IServiceScopeFactory>(),
+                sp.GetRequiredService<ILogger<NotificationHistoryPurgeJob>>()));
         services.AddHostedService(sp =>
             new LapsedSubscriberPurgeJob(
                 sp.GetRequiredService<IServiceScopeFactory>(),

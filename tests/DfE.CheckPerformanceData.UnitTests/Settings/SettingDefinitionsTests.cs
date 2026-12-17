@@ -151,6 +151,18 @@ public sealed class SettingDefinitionsTests
         Assert.False(definition.ManagedElsewhere);
     }
 
+    [Fact]
+    public void HistoryRetentionDays_IsDeclared_AsInt_WithADefaultOf730()
+    {
+        var definition = SettingDefinitions.Find(SettingKeys.NotificationsHistoryRetentionDays);
+
+        Assert.NotNull(definition);
+        Assert.Equal("Notifications:HistoryRetentionDays", definition!.Key);
+        Assert.Equal(SettingKind.Int, definition.Kind);
+        Assert.Equal("730", definition.DefaultValue);
+        Assert.False(definition.ManagedElsewhere);
+    }
+
     [Theory]
     [InlineData("AppLogs:RetentionDays", "14")]
     [InlineData("AppLogs:RetentionIntervalMinutes", "60")]

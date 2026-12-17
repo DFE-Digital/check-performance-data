@@ -122,6 +122,11 @@ public sealed class SettingService(ISettingRepository repository) : ISettingServ
             throw new SettingValueException(key,
                 $"Enter a whole number of days, {NotificationRetention.SendRecipientLeastDays} or more");
 
+        if (key == SettingKeys.NotificationsHistoryRetentionDays
+            && !(int.TryParse(trimmed, out var historyDays) && historyDays >= NotificationRetention.HistoryLeastDays))
+            throw new SettingValueException(key,
+                $"Enter a whole number of days, {NotificationRetention.HistoryLeastDays} or more");
+
         if (key == SettingKeys.NotificationsEmailLogRetentionDays
             && !(int.TryParse(trimmed, out var logDays) && logDays >= NotificationRetention.EmailLogLeastDays))
             throw new SettingValueException(key,

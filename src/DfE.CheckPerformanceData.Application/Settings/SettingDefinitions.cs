@@ -44,6 +44,7 @@ public static class SettingKeys
     public const string NotificationsSendsPerMinute = "Notifications:SendsPerMinute";
     public const string NotificationsEmailLogRetentionDays = "Notifications:EmailLogRetentionDays";
     public const string NotificationsSendRecipientRetentionDays = "Notifications:SendRecipientRetentionDays";
+    public const string NotificationsHistoryRetentionDays = "Notifications:HistoryRetentionDays";
     public const string NotificationsLinkLifetimeMonths = "Notifications:LinkLifetimeMonths";
     public const string NotificationsUnconfirmedSignupPurgeEnabled = "Notifications:UnconfirmedSignupPurgeEnabled";
     public const string NotificationsDigestHour = "Notifications:DigestHour";
@@ -201,6 +202,10 @@ public static class SettingDefinitions
         new(SettingKeys.NotificationsSendRecipientRetentionDays,
             "Number of days after a notification send finishes that the service keeps a row for each person it emailed. The send history and statistics read these rows. The send itself stays. The least it can be is 30.",
             "400",
+            SettingKind.Int),
+        new(SettingKeys.NotificationsHistoryRetentionDays,
+            "Number of days after a notification send finishes that the service keeps its record (subject, date and recipient count), and the number of days it keeps each sign-up and unsubscribe event. The send history and statistics read these records. A send record stays while it has a row for any person. The least it can be is 400.",
+            "730",
             SettingKind.Int),
         new(SettingKeys.NotificationsLinkLifetimeMonths,
             "Number of months the unsubscribe and preferences links in a sent email keep working. A link in an older email then shows a page that says it has expired. Applies to links in emails sent after the change.",

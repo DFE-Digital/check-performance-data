@@ -72,11 +72,18 @@ Every table that grows has a retention job in the worker (`RulesEngineWorker/Mai
 | `notification_rate_limits` | their window | `RateLimitPurgeJob` |
 | Unconfirmed anonymous `subscribers` | `Notifications:UnconfirmedSignupPurgeDays`, when the admin turns it on | `UnconfirmedSignupPurgeJob` |
 | Other `subscribers` with nothing left to receive | 30 days after the last activity (`LapsedSubscriberPurgeJob.RetentionDays`, stated in the privacy notice) | `LapsedSubscriberPurgeJob` |
-| `notification_sends` (headers) | for the life of the service | none |
-| `subscription_events` (ledger) | for the life of the service | none |
+| `notification_sends` (headers) | `Notifications:HistoryRetentionDays` (730 days) after the send finishes or stops, and only once no recipient row or digest item points at it | `NotificationHistoryPurgeJob` |
+| `subscription_events` (ledger) | `Notifications:HistoryRetentionDays` (730 days) after the event | `NotificationHistoryPurgeJob` |
 
-The send headers and the ledger are kept on purpose: they are the send history and the
-subscription statistics. They hold no personal data once the subscriber row is gone. An erasure or
+The send headers and the ledger are the send history and the subscription statistics, so they
+stay longer than the recipient rows. The default of 730 days keeps a send in the history for about
+a year after its recipient rows go. The least value is 400 days, longer than the widest range of
+the statistics page (365 days). So the page never shows a period whose headers or events are
+deleted, and its "Data no longer held" note still covers only the recipient rows. The purge
+deletes in batches, one transaction for each batch, and writes a `PurgeHistory` audit entry with
+the count for each batch. `notification_digest_runs` keeps the id of a deleted send. Nothing reads
+that id, and the table grows by two rows a day at most. The headers and the ledger hold no
+personal data once the subscriber row is gone. An erasure or
 the lapsed purge clears `subscriber_id` on ledger rows and on recipient rows. It also clears
 `sent_to_email`, the address a recipient row was sent to, except on a row that a worker holds. The
 settle pass clears that one when the worker records the result, or once the lease has passed. A

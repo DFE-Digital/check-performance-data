@@ -66,8 +66,33 @@ public sealed class SettingServiceRetentionValueTests
     }
 
     [Theory]
+    [InlineData("0")]
+    [InlineData("365")]
+    [InlineData("399")]
+    [InlineData("two years")]
+    public async Task Save_HistoryRetentionBelowTheLeast_IsRefused_AndNothingIsWritten(string value)
+    {
+        var ex = await Assert.ThrowsAsync<SettingValueException>(
+            () => _sut.SaveAsync(SettingKeys.NotificationsHistoryRetentionDays, value));
+
+        Assert.Equal("Enter a whole number of days, 400 or more", ex.Message);
+        await _repository.DidNotReceiveWithAnyArgs().UpsertAsync(default!, default!);
+    }
+
+    [Theory]
+    [InlineData("400")]
+    [InlineData("730")]
+    public async Task Save_HistoryRetentionAtOrAboveTheLeast_IsSaved(string value)
+    {
+        await _sut.SaveAsync(SettingKeys.NotificationsHistoryRetentionDays, value);
+
+        await _repository.Received(1).UpsertAsync(SettingKeys.NotificationsHistoryRetentionDays, value);
+    }
+
+    [Theory]
     [InlineData(SettingKeys.NotificationsSendRecipientRetentionDays)]
     [InlineData(SettingKeys.NotificationsEmailLogRetentionDays)]
+    [InlineData(SettingKeys.NotificationsHistoryRetentionDays)]
     public async Task Save_ABlankRetention_StillRestoresTheDefault(string key)
     {
         await _sut.SaveAsync(key, " ");

@@ -128,6 +128,23 @@ public class RetentionJobCancellationTests
     }
 
     [Fact]
+    public async Task NotificationHistoryPurge_CancelledBetweenBatches_StopsAndLeavesTheRest()
+    {
+        var rows = NewRows();
+        var purge = Substitute.For<INotificationHistoryPurgeService>();
+        _settings.GetIntAsync(SettingKeys.NotificationsHistoryRetentionDays).Returns(730);
+        purge.PurgeAsync(Arg.Any<DateTime>(), Arg.Any<CancellationToken>())
+            .Returns(async call => new NotificationHistoryPurgeResult(0, await rows.PurgeAsync(call.Arg<CancellationToken>())));
+
+        var job = new NotificationHistoryPurgeJob(Scopes, new TestLogger<NotificationHistoryPurgeJob>(_logger));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => job.RunOnceAsync(_settings, purge, _clock, _cts.Token));
+
+        AssertStoppedBetweenBatches(rows);
+    }
+
+    [Fact]
     public async Task ContentStagingSessionRetention_CancelledBetweenBatches_StopsAndLeavesTheRest()
     {
         var rows = NewRows();

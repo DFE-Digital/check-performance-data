@@ -270,6 +270,10 @@ The recipient rows of a notification send are deleted by a daily worker job when
 finished more than `Notifications:SendRecipientRetentionDays` ago (default 400, at least 30). The
 send stays in the send history, which then says that the recipient details were deleted.
 
+The send itself, and each sign-up and unsubscribe event, is deleted by another daily worker job
+after `Notifications:HistoryRetentionDays` (default 730, at least 400). A send stays while any
+recipient row or digest item points at it.
+
 Erasing a subscriber also deletes every email log row for their address in
 the same transaction as the rest of the erasure. The erasure's audit entry records how many rows
 went, never the address. The erasure also forgets the sign-up rate limits of the address. Sign-up

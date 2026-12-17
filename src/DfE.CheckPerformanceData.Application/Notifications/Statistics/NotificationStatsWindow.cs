@@ -16,8 +16,8 @@ public sealed record NotificationStatsWindow(
     /// <summary>A custom range cannot reach further back than this, however far back it is asked
     /// for. Recipient rows live 13 months and subscriber growth is a slow signal, so this is wider
     /// than the search dashboard's 90-day clamp (which exists because search events are purged at
-    /// 90 days).</summary>
-    private const int MaxCustomSpanDays = 365;
+    /// 90 days). The history purge keeps its rows longer than this.</summary>
+    public const int MaxCustomSpanDays = 365;
 
     /// <summary>
     /// Resolves a range key plus optional custom bounds into a concrete window. <paramref name="from"/>

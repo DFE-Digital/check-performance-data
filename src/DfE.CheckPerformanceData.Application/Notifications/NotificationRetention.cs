@@ -12,6 +12,13 @@ public static class NotificationRetention
     /// </summary>
     public const int SendRecipientLeastDays = 30;
 
+    /// <summary>
+    /// The send headers and subscription events stay longer than the widest range of the
+    /// statistics page (<see cref="Statistics.NotificationStatsWindow.MaxCustomSpanDays"/>), so
+    /// that page never shows a period whose data is deleted.
+    /// </summary>
+    public const int HistoryLeastDays = 400;
+
     /// <summary>A cutoff of now or later would empty the whole email log.</summary>
     public const int EmailLogLeastDays = 1;
 }

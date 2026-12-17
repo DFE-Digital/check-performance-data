@@ -81,7 +81,7 @@ gets a reference number on screen and by email.
 Soon after each submission, the service's rules suggest an outcome: **approve**, **reject** or
 **needs a caseworker to look at it**. When information is missing or uncertain, the rules always
 choose "needs a caseworker". The rules make a suggestion only. A caseworker makes each final
-decision.
+decision. The rules do not check a results enquiry: a caseworker looks at each one.
 
 ### 5. New data can arrive during the window
 
@@ -110,9 +110,13 @@ The window stays on the school's start page while any of its exercises is open, 
 
 ### 7. Requests go to caseworkers
 
-Two hours after an exercise closes, the service sends its submitted requests to Zendesk, the
-caseworkers' ticket system. It does this by itself. Each request becomes a ticket, with the
-school's evidence and the suggested outcome. Drafts that were never submitted are cancelled.
+Two hours after a pupil data checking exercise closes, the service sends its submitted requests to
+Zendesk, the caseworkers' ticket system. It does this by itself. Each request becomes a ticket, with
+the school's evidence and the suggested outcome. Drafts that were never submitted are cancelled.
+
+A results enquiry does not wait for the close. The service sends it to Zendesk when the school
+submits it. Drafts of results enquiries that were never submitted are still cancelled after the
+close.
 
 The service checks every five minutes for exercises that are due, for 24 hours after the two-hour
 wait. If the service is down for all of that time, an admin sends the requests with a button. An
@@ -142,8 +146,8 @@ Include and merge requests, and results enquiries, are not in these files.
 | 16-19 | Pupil data checking, and results enquiries | Include, merge or remove a student; report a problem with an exam result |
 
 In a window with two exercises, the dates of the two can differ. For example, pupil data checking
-can close in October while results enquiries stay open until March. Each exercise closes and hands
-over its requests on its own date.
+can close in October while results enquiries stay open until March. Each exercise closes on its
+own date.
 
 ## More information
 

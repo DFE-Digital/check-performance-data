@@ -107,7 +107,7 @@ slot is created, and no update changes it:
 
 | Exercise | Slots it starts with | A slot the admin adds with "Add data file" |
 |---|---|---|
-| Pupil data checking | KS4 June: one `pupils` slot, which feeds the journey. Other window types: none | Feeds the journey: merged into the pupils data (one file for KS4, two for 16-19), unless the admin adds it as a data share |
+| Pupil data checking | KS4 June: one `pupils` slot, which feeds the journey. Other window types: none | Feeds the journey: merged into the pupils data (one file for KS4 Autumn, two for 16-19), unless the admin adds it as a data share |
 | Results enquiry | One supplier slot per results file, which feeds the journey | Feeds the journey: merged into the results that schools search, unless the admin adds it as a data share |
 | Data share (no kind) | None | Display only (there is no journey) |
 
@@ -280,8 +280,8 @@ LAESTAB, the ticket gets the tag `cpd_sample_data` and the subject prefix `[SAMP
 | `CheckingExerciseReleaseTests` (unit) | `CurrentRelease`, `PublishedDatasets`, and the make-live service rules |
 | `CheckingExerciseIngressTests` | A clean run publishes one release, under the same id it wrote to; each run has a new id; legacy rows are stamped with no release; a failed run publishes nothing |
 | `ExerciseTabBuilderTests` | The tab reads the schema of the release, not a newer slot upload; each dataset shows only its own rows; an older release is read from its merged file; the exercise decides the layout and a schema cannot; the raw download holds each dataset under its name |
-| `WindowDatasetDefaultsTests`, `WindowDatasetsTests`, `ExerciseDataControllerTests` | Pupil data and shares start empty; results supplier slots feed the journey; an added pupil-data file feeds it and an added results or share file does not |
+| `WindowDatasetDefaultsTests`, `WindowDatasetsTests`, `ExerciseDataControllerTests` | Pupil data (except KS4 June) and shares start empty; supplier slots feed the journey; a file added to pupil data or to a results enquiry feeds it, unless it is added as a data share |
 | `WindowExercisesTests` | Saving a window keeps every added slot and replaces only stale supplier slots |
 | `ExerciseReleaseControllerTests`, `ValidateWindowControllerTests` | Confirm and make live; the kind route on a new row goes through the ingress |
 | `ChangeRequestReleaseStampTests` | A request records the live release |
-| `CheckingExerciseReleaseTests` (integration, Postgres + Azurite) | A full replacement goes live at once through the real results reader and cache; the first release's output and files are kept; make live again with no re-run; a failed run changes nothing; an admin-added slot gets its own file and never reaches the journey's file |
+| `CheckingExerciseReleaseTests` (integration, Postgres + Azurite) | A full replacement goes live at once through the real results reader and cache; the first release's output and files are kept; make live again with no re-run; a failed run changes nothing; a slot added as a data share gets its own file and never reaches the journey's file |

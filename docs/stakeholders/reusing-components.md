@@ -111,8 +111,9 @@ built no new screens. The rules for these requests already applied to every wind
 
 A 16-19 window gets late results, then revised results, during the year. Each set comes with its own
 file description. An admin adds the file to the exercise. Schools then see the new data in the same
-tabs and tables. When an admin adds a file to a results enquiry, schools see the name that the
-admin gave it as the source of each result, so a new supplier file needs no code change.
+tabs and tables. A results enquiry already has a place for each file that the supplier normally
+sends. If the supplier sends a different results file, an admin adds it and gives it a name. Schools
+see that name as the source of each result, so a new supplier file needs no code change.
 
 ## How the service stays safe when it reuses parts
 

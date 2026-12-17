@@ -19,6 +19,11 @@ import type {
     SubmittedRequest,
 } from "../types/submit-request.ts";
 
+import {
+    PAGE_PAUSE,
+    pauseForPage,
+} from "../lib/page-pause.ts";
+
 /*
  * Summary and confirmation headings for each journey
  * type. Results enquiries use their own pages.
@@ -47,6 +52,8 @@ export function submitRequest({
         );
     }
 
+    pauseForPage(PAGE_PAUSE);
+
     const summaryPage =
         getPage(
             baseUrl,
@@ -66,6 +73,8 @@ export function submitRequest({
         getAntiforgeryToken(
             summaryPage
         );
+
+    pauseForPage(PAGE_PAUSE);
 
     const summaryPost =
         postForm(

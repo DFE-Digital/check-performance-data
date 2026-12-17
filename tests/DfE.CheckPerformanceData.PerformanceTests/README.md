@@ -682,6 +682,8 @@ Business metrics show the journey outcome and timing. The HTML report shows them
 
 ```text
 journey_duration
+journey_pause_duration
+journey_active_duration
 pupil_search_duration
 evidence_upload_duration
 submission_duration
@@ -751,6 +753,7 @@ This allows new journeys to reuse the same HTTP and flow implementation where th
 | `PROFILE` | all | `smoke`, `single`, `regression`, `sequential`, `concurrent` or `load` |
 | `JOURNEY` | single/regression | Journey ID. `all` is accepted with regression |
 | `JOURNEY_WINDOWS` | load/sequential/concurrent/regression | Comma-separated windows: `ks2`, `ks4`, `post16`. Default: all |
+| `PAGE_PAUSE_SECONDS` | all journey profiles | Fixed or random pause between page actions. For example `5` or `3-8`. Default `0`; maximum `300` |
 | `RUN_ID` | Add Pupil | Optional run identifier. Generated in `setup()` when unset |
 | `SEQUENTIAL_ITERATIONS` | sequential | Required positive whole number of journeys to run |
 | `SEQUENTIAL_PAUSE_SECONDS` | sequential | Required pause after each journey; finite number of at least 0, including fractions |
@@ -848,6 +851,44 @@ The selected windows also determine the pupil and results blobs loaded in setup.
 
 `JOURNEY_WEIGHTS` applies inside the selected windows. A listed journey outside `JOURNEY_WINDOWS` fails at init.
 The run stops instead of silently ignoring the journey.
+
+# PAGE_PAUSE_SECONDS
+
+`PAGE_PAUSE_SECONDS` adds think time before user actions in journey tests.
+It does not add pauses to setup, authentication, redirect follow, cleanup or the download scenario.
+
+Set a fixed number of seconds:
+
+```bash
+k6 run -e PROFILE=single -e JOURNEY=ks4-remove-pupil-died -e PAGE_PAUSE_SECONDS=5 tests/journey.ts
+```
+
+Set a range for a random pause on each page:
+
+```bash
+k6 run -e PROFILE=single -e JOURNEY=ks4-remove-pupil-died -e PAGE_PAUSE_SECONDS=3-8 tests/journey.ts
+```
+
+The value defaults to `0`. It accepts fractions, such as `2.5`, and a range must have a smaller first value.
+Each value must stay between `0` and `300` seconds. Invalid values fail at init.
+
+The HTML report records:
+
+- `journey_duration`: wall-clock journey time, including page pauses;
+- `journey_pause_duration`: time spent in page pauses;
+- `journey_active_duration`: wall-clock journey time without page pauses.
+
+`pupil_search_duration`, `evidence_upload_duration` and `submission_duration` include the page pauses in those steps. Compare them only with runs that use the same `PAGE_PAUSE_SECONDS`.
+
+Page pauses increase journey duration and the number of concurrent journeys.
+The load profile estimates the minimum journey VUs from the selected schedule and maximum page pause.
+Increase `LOAD_MAX_VUS` when k6 reports dropped iterations.
+
+The run checks the pauses against the profile's time limit at init. The check uses the maximum pause for each page:
+
+- `smoke` and `single` stop after 30 minutes. `regression` and `sequential` stop after 2 hours. One VU runs the journeys one after another, so their pauses add up.
+- `concurrent` stops after 2 hours. Its journeys run at the same time, so only the longest journey counts.
+- `load` runs for `LOAD_DURATION`. When it ends, k6 stops journeys that are still running. A stopped journey skips its cleanup and leaves its request behind. With page pauses, the run gives these journeys more time to finish. The time is the pauses of the longest journey plus 60 seconds. The run prints this time at setup.
 
 # JOURNEY_WEIGHTS
 
@@ -986,6 +1027,16 @@ The ZIP checks read the entry sizes from the ZIP central directory. They do not 
 The `csv` kind takes the links from the page, so it does not need exercise ids. Each pass over the targets moves on to the next link, so a long run reaches every link.
 
 The tests never log a response body or the names of the files in a ZIP. The files hold pupil data.
+
+Setup opens the page of each selected window once, and fails when the page has no link for a selected kind. The run then stops before its iterations. This applies to `tests/downloads.ts` and to the downloads in a mixed load. It does not apply in baseline record mode, which downloads every file in setup.
+
+A link can also go away during a run. The download then fails with "The page has no single-file download link" or "no ZIP link". The message describes what the page showed:
+
+- `tabs`: the number of tabs on the page;
+- `tables`: the number of tables;
+- `sections with no data`: the number of sections that show "No data to check" or a similar message in place of a table.
+
+The message holds counts only, never table content. Sections with no data while the run continues mean the service read no pupils for the school.
 
 ## Run the download profiles
 

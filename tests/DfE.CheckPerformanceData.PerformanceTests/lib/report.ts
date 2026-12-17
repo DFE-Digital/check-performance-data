@@ -214,6 +214,8 @@ interface BusinessDuration {
 
 const BUSINESS_DURATIONS: BusinessDuration[] = [
     { label: "Journey duration", metric: "journey_duration", runMetric: JOURNEY_RUN_METRIC },
+    { label: "Journey page pause duration", metric: "journey_pause_duration", runMetric: JOURNEY_RUN_METRIC },
+    { label: "Journey active duration", metric: "journey_active_duration", runMetric: JOURNEY_RUN_METRIC },
     { label: "Pupil search duration", metric: "pupil_search_duration", runMetric: JOURNEY_RUN_METRIC },
     { label: "Evidence upload duration", metric: "evidence_upload_duration", runMetric: JOURNEY_RUN_METRIC },
     { label: "Submission duration", metric: "submission_duration", runMetric: JOURNEY_RUN_METRIC },
@@ -401,7 +403,7 @@ export function buildHtmlReport(context: ReportContext): string {
 ${durationRowsHtml(summary, context.downloadKinds)}
 </tbody>
 </table>
-<p class="note">Durations use successful steps only. Journey duration covers the journey from its start to submission. It excludes authentication and cleanup. Download durations cover the file request only. They exclude sign-in and the Check your pupil data page.</p>
+<p class="note">Durations use successful steps only. Journey duration covers the journey from its start to submission. It excludes authentication and cleanup. Journey page pause duration is the time that the journey waits on pages, set by PAGE_PAUSE_SECONDS. Journey active duration is journey duration less the page pauses. Pupil search, evidence upload and submission durations include the page pauses in those steps. Download durations cover the file request only. They exclude sign-in and the Check your pupil data page.</p>
 
 <h2>Run settings</h2>
 <ul>

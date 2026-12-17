@@ -17,6 +17,11 @@ import type {
     WindowProfile,
 } from "../types/window.ts";
 
+import {
+    PAGE_PAUSE,
+    pauseForPage,
+} from "../lib/page-pause.ts";
+
 /**
  * Starts a results enquiry.
  *
@@ -33,6 +38,8 @@ export function startResultsEnquiry(
 
     const windowId =
         profile.windowId;
+
+    pauseForPage(PAGE_PAUSE);
 
     const pupilDataPage =
         getPage(
@@ -51,6 +58,8 @@ export function startResultsEnquiry(
         pupilDataPage,
         profile.checkPupilDataHeading
     );
+
+    pauseForPage(PAGE_PAUSE);
 
     const nextStepPost =
         postForm(

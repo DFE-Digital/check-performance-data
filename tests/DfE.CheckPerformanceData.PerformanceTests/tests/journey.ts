@@ -54,8 +54,15 @@ import {
 import {
     journeyCompletion,
     journeyDuration,
+    journeyPauseDuration,
+    journeyActiveDuration,
     journeysCompleted,
 } from "../lib/metrics.ts";
+
+import {
+    pagePauseMsInJourney,
+    resetPagePauseTracking,
+} from "../lib/page-pause.ts";
 
 import {
     chooseRunId,
@@ -83,6 +90,7 @@ import {
     downloadFor,
     runDownload,
     selectedDownloadKinds,
+    validateDownloadTargets,
 } from "../lib/downloads.ts";
 
 import type {
@@ -253,6 +261,14 @@ export function setup(): TestData {
         pupilsByWindow[key] = pupils;
     }
 
+    /*
+     * After the pupil data: this signs in as the editor, and the
+     * pupil data needs the admin storage endpoint.
+     */
+    if (workload.downloadTargets !== undefined) {
+        validateDownloadTargets(workload.downloadTargets);
+    }
+
     console.log(
         `Setup complete in ${secondsSince(setupStarted)} s. Starting journeys.`
     );
@@ -267,6 +283,7 @@ export default function (
     data: TestData
 ): void {
     setRunId(data.runId);
+    resetPagePauseTracking();
 
     const iteration =
         exec.scenario.iterationInTest;
@@ -447,7 +464,14 @@ export default function (
             `Cleaned up request ${result.referenceNumber}`
         );
 
+        const pauseMs =
+            pagePauseMsInJourney();
+
         journeyDuration.add(journeyElapsedMs);
+        journeyPauseDuration.add(pauseMs);
+        journeyActiveDuration.add(
+            Math.max(0, journeyElapsedMs - pauseMs)
+        );
         journeysCompleted.add(1);
         journeyCompletion.add(true);
     } catch (error) {

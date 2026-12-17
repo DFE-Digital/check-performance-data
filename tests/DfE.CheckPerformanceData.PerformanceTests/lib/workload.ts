@@ -56,6 +56,18 @@ import {
     resolveWindowKeys,
 } from "./window-selection.ts";
 
+import {
+    resolvePagePause,
+} from "./page-pause.ts";
+
+import {
+    windowProfileFor,
+} from "./windows.ts";
+
+import type {
+    PagePause,
+} from "./page-pause.ts";
+
 /*
  * Profiles and their execution model. The profile is
  * chosen with PROFILE. All checks run at init, before
@@ -140,6 +152,8 @@ export interface Workload {
     profile: ProfileName;
 
     pauseSeconds: number;
+
+    pagePause: PagePause;
 
     /* Windows the run uses. setup() loads pupils only for these. */
     windows: WindowKey[];
@@ -361,15 +375,91 @@ function windowsOf(
     return [...new Set(journeys.map(windowOf))];
 }
 
+/* k6 gives running iterations this long to finish after a scenario ends. */
+const DEFAULT_GRACEFUL_STOP_SECONDS = 30;
+
+/* Time allowed for the requests of one journey and its cleanup. */
+const JOURNEY_REQUEST_ALLOWANCE_SECONDS = 60;
+
+/**
+ * Counts the page pauses in one journey. Each count matches
+ * a pauseForPage() call in journeys/. Update both together.
+ */
+function pagePausesIn(
+    journey: JourneyConfig
+): number {
+    let pauses: number;
+
+    if (journey.journeyType === "ResultsEnquiry") {
+        pauses = 2;
+    } else {
+        /* A window without a What to change page skips its POST. */
+        pauses = windowProfileFor(journey.window).whatToChangeHeading
+            ? 3
+            : 2;
+    }
+
+    for (const step of [...(journey.preSteps ?? []), ...journey.steps]) {
+        pauses += step.uploadEvidence ? 3 : 2;
+    }
+
+    if (journey.pupilSearch) {
+        pauses += 2;
+    }
+
+    if (journey.secondPupilSearch) {
+        pauses += 1;
+    }
+
+    pauses += journey.completion === "submit" ? 2 : 3;
+
+    return pauses;
+}
+
+function longestPauseSeconds(
+    journeys: readonly JourneyConfig[],
+    pagePause: PagePause
+): number {
+    return Math.max(0, ...journeys.map(pagePausesIn)) *
+        pagePause.maxSeconds;
+}
+
+/**
+ * Fails at init when the page pauses alone would pass the
+ * profile's maxDuration, so k6 would stop the run early.
+ */
+function checkPausesFit(
+    pauseSeconds: number,
+    limitSeconds: number,
+    profile: ProfileName
+): void {
+    if (pauseSeconds > limitSeconds) {
+        throw new Error(
+            `PAGE_PAUSE_SECONDS adds about ${Math.ceil(pauseSeconds / 60)} minutes ` +
+            `of page pauses, but PROFILE=${profile} stops after ${limitSeconds / 60} minutes. ` +
+            "Lower PAGE_PAUSE_SECONDS or run fewer journeys."
+        );
+    }
+}
+
 /**
  * Builds a fixed profile: smoke, regression or single.
  * Each iteration runs the journey at its index, once.
  */
 function fixedWorkload(
     profile: FixedProfile,
-    journeys: JourneyConfig[]
+    journeys: JourneyConfig[],
+    pagePause: PagePause
 ): Workload {
     const iterations = journeys.length;
+
+    /* One VU runs the journeys one after another, so the pauses add up. */
+    checkPausesFit(
+        journeys.reduce((total, journey) => total + pagePausesIn(journey), 0) *
+            pagePause.maxSeconds,
+        profile === "regression" ? 2 * 60 * 60 : 30 * 60,
+        profile
+    );
 
     const expectedScenarios: Record<string, ScenarioFields> = {
         [profile]: {
@@ -397,6 +487,7 @@ function fixedWorkload(
         profile,
 
         pauseSeconds: 1,
+        pagePause,
 
         windows: windowsOf(journeys),
 
@@ -434,12 +525,15 @@ function fixedWorkload(
                 `Iterations: ${iterations}`,
                 `Expected completions: ${iterations}`,
                 `Journey windows: ${windowsOf(journeys).join(", ")}`,
+                `Page pause: ${pagePause.text}s`,
             ];
         },
     };
 }
 
-function sequentialWorkload(): Workload {
+function sequentialWorkload(
+    pagePause: PagePause
+): Workload {
     const iterations = positiveInteger("SEQUENTIAL_ITERATIONS", "sequential");
     const pauseText = env("SEQUENTIAL_PAUSE_SECONDS");
     const pauseSeconds = Number(pauseText);
@@ -458,6 +552,18 @@ function sequentialWorkload(): Workload {
         (journey) => (weights[journey.id] ?? 0) > 0
     );
 
+    let sequentialPauses = 0;
+
+    for (let iteration = 0; iteration < iterations; iteration++) {
+        sequentialPauses += pagePausesIn(schedule[iteration % schedule.length]!);
+    }
+
+    checkPausesFit(
+        sequentialPauses * pagePause.maxSeconds,
+        2 * 60 * 60,
+        "sequential"
+    );
+
     if (mix.some(isAddPupil) && iterations > ADD_PUPIL_ITERATIONS_PER_RUN) {
         throw new Error(`Add Pupil allows at most ${ADD_PUPIL_ITERATIONS_PER_RUN} iterations per RUN_ID`);
     }
@@ -474,6 +580,7 @@ function sequentialWorkload(): Workload {
     return {
         profile: "sequential",
         pauseSeconds,
+        pagePause,
         windows: windowsOf(schedule),
         options: {
             scenarios: expectedScenarios as unknown as NonNullable<Options["scenarios"]>,
@@ -497,6 +604,7 @@ function sequentialWorkload(): Workload {
                 `Pause between journeys: ${pauseSeconds}s`,
                 "Maximum duration: 2h (including pauses)",
                 `Journey windows: ${windows.join(", ")}`,
+                `Page pause: ${pagePause.text}s`,
                 ...mix.map((journey) => `  ${journey.id}: weight ${weights[journey.id] ?? 0}`),
                 "Default mix is PROVISIONAL unless JOURNEY_WEIGHTS is set.",
             ];
@@ -508,7 +616,9 @@ function sequentialWorkload(): Workload {
  * Builds PROFILE=concurrent. Each VU runs one journey
  * iteration, so the configured journeys start together.
  */
-function concurrentWorkload(): Workload {
+function concurrentWorkload(
+    pagePause: PagePause
+): Workload {
     const iterations =
         positiveInteger("CONCURRENT_ITERATIONS", "concurrent");
 
@@ -520,6 +630,16 @@ function concurrentWorkload(): Workload {
     const schedule = buildSchedule(weights, windows);
     const mix = journeysInWindows(windows).filter(
         (journey) => (weights[journey.id] ?? 0) > 0
+    );
+
+    /* Every VU runs one journey at the same time, so the longest one sets the time. */
+    checkPausesFit(
+        longestPauseSeconds(
+            schedule.slice(0, Math.min(iterations, schedule.length)),
+            pagePause
+        ),
+        2 * 60 * 60,
+        "concurrent"
     );
 
     if (mix.some(isAddPupil) && iterations > ADD_PUPIL_ITERATIONS_PER_RUN) {
@@ -551,6 +671,7 @@ function concurrentWorkload(): Workload {
     return {
         profile: "concurrent",
         pauseSeconds: 1,
+        pagePause,
         windows: windowsOf(schedule),
         options: {
             scenarios: expectedScenarios as unknown as NonNullable<Options["scenarios"]>,
@@ -573,6 +694,7 @@ function concurrentWorkload(): Workload {
                 `Expected completions: ${iterations}`,
                 "Maximum duration: 2h",
                 `Journey windows: ${windows.join(", ")}`,
+                `Page pause: ${pagePause.text}s`,
                 `Journey mix (${schedule.length} schedule slots):`,
                 ...mixLines,
                 `Expected ks4-add-pupil iterations: about ${Math.round(iterations * addPupilShare)}`,
@@ -631,7 +753,9 @@ function mixedDownloads(duration: string): {
  * Builds PROFILE=load. It runs a weighted, deterministic
  * schedule at a constant arrival rate.
  */
-function loadWorkload(): Workload {
+function loadWorkload(
+    pagePause: PagePause
+): Workload {
     const ratePerMinute =
         positiveInteger("LOAD_RATE_PER_MINUTE");
 
@@ -667,6 +791,23 @@ function loadWorkload(): Workload {
     const expectedIterations =
         expectedArrivalCount(ratePerMinute, duration.seconds);
 
+    /*
+     * When LOAD_DURATION ends, k6 stops a running journey after
+     * gracefulStop. A stopped journey skips its cleanup and leaves
+     * its request behind. Page pauses make journeys longer than the
+     * 30s default, so give the longest journey time to finish.
+     */
+    const gracefulStopSeconds =
+        pagePause.maxSeconds === 0
+            ? DEFAULT_GRACEFUL_STOP_SECONDS
+            : Math.max(
+                DEFAULT_GRACEFUL_STOP_SECONDS,
+                Math.ceil(
+                    longestPauseSeconds(schedule, pagePause) +
+                    JOURNEY_REQUEST_ALLOWANCE_SECONDS
+                )
+            );
+
     if (
         mix.some(isAddPupil) &&
         expectedIterations > ADD_PUPIL_ITERATIONS_PER_RUN
@@ -694,6 +835,9 @@ function loadWorkload(): Workload {
             duration: duration.text,
             preAllocatedVUs,
             maxVUs,
+            ...(pagePause.maxSeconds === 0
+                ? {}
+                : { gracefulStop: `${gracefulStopSeconds}s` }),
         },
         ...(downloads ? { downloads: downloads.scenario } : {}),
     };
@@ -727,10 +871,27 @@ function loadWorkload(): Workload {
             `  ${journey.id}: weight ${weights[journey.id] ?? 0}`
     );
 
+    const averagePauses =
+        schedule.reduce(
+            (total, journey) => total + pagePausesIn(journey),
+            0
+        ) / schedule.length;
+
+    const estimatedMinimumVUs =
+        pagePause.maxSeconds === 0
+            ? 0
+            : Math.ceil(
+                ratePerMinute *
+                averagePauses *
+                pagePause.maxSeconds /
+                60
+            );
+
     return {
         profile: "load",
 
         pauseSeconds: 1,
+        pagePause,
 
         windows: windowsOf(schedule),
 
@@ -767,6 +928,11 @@ function loadWorkload(): Workload {
                 `Expected iterations: about ${expectedIterations}`,
                 `Virtual users: pre-allocated ${preAllocatedVUs}, max ${maxVUs}`,
                 `Journey windows: ${windows.join(", ")}`,
+                `Page pause: ${pagePause.text}s`,
+                estimatedMinimumVUs === 0
+                    ? "Estimated minimum journey VUs: no page pause"
+                    : `Estimated minimum journey VUs: ${estimatedMinimumVUs} (page pause only)`,
+                `Journeys running at the end get ${gracefulStopSeconds}s to finish and clean up`,
                 `Journey mix (${schedule.length} schedule slots):`,
                 ...mixLines,
                 `Expected ks4-add-pupil iterations: about ${Math.round(expectedIterations * addPupilShare)}`,
@@ -792,6 +958,7 @@ export function resolveWorkload(): Workload {
 
     const profile = resolveProfile();
     const journey = env("JOURNEY");
+    const pagePause = resolvePagePause();
 
     checkJourneyVariable(profile, journey);
     rejectProfileVariables(profile);
@@ -800,30 +967,33 @@ export function resolveWorkload(): Workload {
         case "smoke":
             return fixedWorkload(
                 "smoke",
-                [findJourney(SMOKE_JOURNEY_ID)]
+                [findJourney(SMOKE_JOURNEY_ID)],
+                pagePause
             );
 
         case "single":
             return fixedWorkload(
                 "single",
-                [findJourney(journey ?? "")]
+                [findJourney(journey ?? "")],
+                pagePause
             );
 
         case "regression": {
             const windows = resolveWindowKeys("JOURNEY_WINDOWS");
             return fixedWorkload(
                 "regression",
-                journeysInWindows(windows)
+                journeysInWindows(windows),
+                pagePause
             );
         }
 
         case "sequential":
-            return sequentialWorkload();
+            return sequentialWorkload(pagePause);
 
         case "concurrent":
-            return concurrentWorkload();
+            return concurrentWorkload(pagePause);
 
         case "load":
-            return loadWorkload();
+            return loadWorkload(pagePause);
     }
 }

@@ -25,6 +25,11 @@ import type {
     WindowProfile,
 } from "../types/window.ts";
 
+import {
+    PAGE_PAUSE,
+    pauseForPage,
+} from "../lib/page-pause.ts";
+
 /**
  * Starts a pupil-data amendment journey.
  *
@@ -52,6 +57,8 @@ export function startAmendment(
     const windowId =
         profile.windowId;
 
+    pauseForPage(PAGE_PAUSE);
+
     const pupilDataPage =
         getPage(
             baseUrl,
@@ -74,6 +81,8 @@ export function startAmendment(
         getAntiforgeryToken(
             pupilDataPage
         );
+
+    pauseForPage(PAGE_PAUSE);
 
     const nextStepPost =
         postForm(
@@ -136,6 +145,8 @@ export function startAmendment(
         getAntiforgeryToken(
             whatToChangePage
         );
+
+    pauseForPage(PAGE_PAUSE);
 
     const whatToChangePost =
         postForm(

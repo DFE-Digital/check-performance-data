@@ -33,6 +33,12 @@ export const journeysCompleted =
 export const journeyDuration =
     new Trend("journey_duration");
 
+export const journeyPauseDuration =
+    new Trend("journey_pause_duration");
+
+export const journeyActiveDuration =
+    new Trend("journey_active_duration");
+
 /*
  * Incremented once for each request that is submitted.
  */

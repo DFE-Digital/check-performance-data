@@ -398,7 +398,7 @@ public sealed class NotifySettingsControllerTests
         Assert.IsType<RedirectResult>(result);
         var body = sut.TempData["NotifySettingsBannerBody"] as string;
         Assert.NotNull(body);
-        Assert.Contains(key[^4..], body);
+        Assert.Contains($"ending in '{key[^4..]}'", body);
         Assert.DoesNotContain(key[..^4], body, StringComparison.Ordinal);
     }
 
@@ -552,7 +552,7 @@ public sealed class NotifySettingsControllerTests
         var body = sut.TempData["NotifySettingsBannerBody"] as string;
         Assert.NotNull(body);
         Assert.Contains("configuration", body);
-        Assert.Contains("beef", body);
+        Assert.Contains("ending in 'beef'", body);
     }
 
     // ── IDs ────────────────────────────────────────────────────────────────

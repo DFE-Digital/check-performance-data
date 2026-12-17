@@ -103,7 +103,7 @@
         <dd class="govuk-summary-list__value">
             @if (Model.HasApiKey)
             {
-                <text>@Model.ApiKeyName, ending @Model.ApiKeyLast4</text>
+                <text>@Model.ApiKeyName, ending in '@Model.ApiKeyLast4'</text>
                 <br />
                 <span class="govuk-hint">@SourceHint(Model.ApiKeySource)</span>
             }

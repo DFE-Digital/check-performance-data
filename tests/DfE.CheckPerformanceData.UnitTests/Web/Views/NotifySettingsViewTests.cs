@@ -86,4 +86,18 @@ public sealed class NotifySettingsViewTests
         Assert.Contains("@if (Model.HasStoredApiKey)", view);
         Assert.DoesNotContain("@if (Model.ApiKeySource == ValueSource.Admin)", view);
     }
+
+    // "ending beef" reads as a sentence when the last 4 characters happen to make a word, so the
+    // characters always go in quotes after "ending in".
+    [Theory]
+    [InlineData("ApiKey.cshtml")]
+    [InlineData("Index.cshtml")]
+    [InlineData("RemoveApiKey.cshtml")]
+    public void KeyLast4_IsQuotedAfterEndingIn(string viewName)
+    {
+        var view = ReadView(viewName);
+
+        Assert.Contains("ending in '@Model.", view);
+        Assert.DoesNotMatch(@"ending @Model\.", view);
+    }
 }

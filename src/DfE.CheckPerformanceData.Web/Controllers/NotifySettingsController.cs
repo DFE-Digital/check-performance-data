@@ -112,7 +112,7 @@ public sealed class NotifySettingsController(
 
         var last4 = apiKey.Trim()[^4..];
         TempData[BannerHeadingKey] = "API key saved";
-        TempData[BannerBodyKey] = $"Emails will use the key ending {last4}.";
+        TempData[BannerBodyKey] = $"Emails will use the key ending in '{last4}'.";
         TempData[BannerIsSuccessKey] = true;
         return Redirect("/admin/notifications/settings");
     }
@@ -157,7 +157,7 @@ public sealed class NotifySettingsController(
         if (state.ConfiguredKey is { } configured)
         {
             TempData[BannerBodyKey] =
-                $"Emails will use the key from this environment's configuration, ending {configured.Last4}.";
+                $"Emails will use the key from this environment's configuration, ending in '{configured.Last4}'.";
         }
         TempData[BannerIsSuccessKey] = true;
         return Redirect("/admin/notifications/settings");

@@ -38,17 +38,17 @@
         @if (Model.StoredKeyUnreadable)
         {
             <p class="govuk-body">
-                The key entered on this page, ending @Model.StoredKeyLast4, cannot be read. Enter the key again.
+                The key entered on this page, ending in '@Model.StoredKeyLast4', cannot be read. Enter the key again.
             </p>
         }
         else
         {
-            <p class="govuk-body">Emails use the key entered on this page, ending @Model.StoredKeyLast4.</p>
+            <p class="govuk-body">Emails use the key entered on this page, ending in '@Model.StoredKeyLast4'.</p>
         }
         @if (Model.ConfiguredKeyLast4 is not null)
         {
             <p class="govuk-body">
-                This environment's configuration also has a key, ending @Model.ConfiguredKeyLast4.
+                This environment's configuration also has a key, ending in '@Model.ConfiguredKeyLast4'.
                 A key entered on this page overrides it.
             </p>
             <p class="govuk-body">
@@ -69,7 +69,7 @@ else if (Model.ConfiguredKeyLast4 is not null)
 {
     <div class="govuk-inset-text">
         <p class="govuk-body">
-            Emails use the key from this environment's configuration, ending @Model.ConfiguredKeyLast4.
+            Emails use the key from this environment's configuration, ending in '@Model.ConfiguredKeyLast4'.
         </p>
         <p class="govuk-body">
             A key you save here overrides it. To use the key from this environment's configuration

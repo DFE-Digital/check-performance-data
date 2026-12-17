@@ -366,7 +366,7 @@ public sealed class EmailTemplateValidatorTests
     {
         var errors = EmailTemplateValidator.Validate(
             EmailTemplateTriggers.ListSignupConfirmation, "Confirm",
-            "Hello {{FirstName|there}} {{LastName|there}} {{ConfirmUrl}}", forPublish: true);
+            "Hello {{FirstName|there}} {{LastName|there}} [Confirm]({{ConfirmUrl}})", forPublish: true);
 
         Assert.Empty(errors);
     }

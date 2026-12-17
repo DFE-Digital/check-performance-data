@@ -213,7 +213,7 @@ public sealed class EmailTemplateRendererTests
     {
         const string baseUrl = "https://cpd.example.gov.uk/";
         var rendered = EmailTemplateRenderer.Render(
-            EmailTemplateTriggers.PagePublished, "x", "{{PageUrl}} {{UnsubscribeUrl}}",
+            EmailTemplateTriggers.PagePublished, "x", "[a]({{PageUrl}}) [b]({{UnsubscribeUrl}})",
             Values(("PageUrl", url), ("UnsubscribeUrl", UnsubscribeLink)), baseUrl);
 
         Assert.Equal(["PageUrl"], rendered.RejectedLinks);
@@ -225,13 +225,13 @@ public sealed class EmailTemplateRendererTests
     public void WithNoBaseConfigured_OnlyRootRelativePathsAreAllowed()
     {
         var relative = EmailTemplateRenderer.Render(
-            EmailTemplateTriggers.PagePublished, "x", "{{PageUrl}} {{UnsubscribeUrl}}",
+            EmailTemplateTriggers.PagePublished, "x", "[a]({{PageUrl}}) [b]({{UnsubscribeUrl}})",
             Values(("PageUrl", "/guidance/ks4-results"), ("UnsubscribeUrl", "/notifications/unsubscribe/tok")), null);
         Assert.True(relative.IsSendable);
-        Assert.Equal("/guidance/ks4-results /notifications/unsubscribe/tok", relative.Body);
+        Assert.Equal("[a](/guidance/ks4-results) [b](/notifications/unsubscribe/tok)", relative.Body);
 
         var absolute = EmailTemplateRenderer.Render(
-            EmailTemplateTriggers.PagePublished, "x", "{{PageUrl}} {{UnsubscribeUrl}}",
+            EmailTemplateTriggers.PagePublished, "x", "[a]({{PageUrl}}) [b]({{UnsubscribeUrl}})",
             Values(("PageUrl", "https://cpd.example.gov.uk/guidance/ks4-results"), ("UnsubscribeUrl", "/notifications/unsubscribe/tok")), null);
         Assert.False(absolute.IsSendable);
     }
@@ -325,7 +325,7 @@ public sealed class EmailTemplateRendererTests
     public void ATriggerWithNoFooter_StaysSendableWithNoUnsubscribeValue()
     {
         var rendered = EmailTemplateRenderer.Render(
-            EmailTemplateTriggers.ListSignupConfirmation, "x", "Go {{ConfirmUrl}}",
+            EmailTemplateTriggers.ListSignupConfirmation, "x", "[Go]({{ConfirmUrl}})",
             Values(("ConfirmUrl", "https://cpd.example.gov.uk/c")), "https://cpd.example.gov.uk");
 
         Assert.True(rendered.IsSendable);

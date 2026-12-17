@@ -15,7 +15,7 @@ namespace DfE.CheckPerformanceData.IntegrationTests.Notifications;
 [Collection(nameof(PostgresCollection))]
 public sealed class EmailTemplateHistoryTests(PostgresFixture fixture) : IAsyncLifetime
 {
-    private const string Body = "Body {{UnsubscribeUrl}}";
+    private const string Body = "Body [link]({{UnsubscribeUrl}})";
 
     private readonly List<Guid> _templateIds = [];
 

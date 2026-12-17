@@ -93,7 +93,7 @@ public sealed partial class NotificationRuleServiceTests(PostgresFixture fixture
         await ctx.SaveChangesAsync();
         var templates = new EmailTemplateService(ctx);
         await templates.GetOrCreateDraftAsync(id, "admin");
-        await templates.SaveDraftAsync(id, "Draft {{PageTitle}}", "Never published {{UnsubscribeUrl}}", "admin");
+        await templates.SaveDraftAsync(id, "Draft {{PageTitle}}", "Never published [link]({{UnsubscribeUrl}})", "admin");
         return key;
     }
 
@@ -1031,7 +1031,7 @@ public sealed partial class NotificationRuleServiceTests(PostgresFixture fixture
 
         var templates = new EmailTemplateService(ctx);
         await templates.GetOrCreateDraftAsync(templateId, "admin");
-        await templates.SaveDraftAsync(templateId, "V2 {{PageTitle}}", "V2 body {{UnsubscribeUrl}}", "admin");
+        await templates.SaveDraftAsync(templateId, "V2 {{PageTitle}}", "V2 body [link]({{UnsubscribeUrl}})", "admin");
         await templates.PublishDraftAsync(templateId, "admin");
 
         var resolved = await sut.ResolveForPagePublishAsync(scope);
@@ -1054,7 +1054,7 @@ public sealed partial class NotificationRuleServiceTests(PostgresFixture fixture
 
         var templates = new EmailTemplateService(ctx);
         await templates.GetOrCreateDraftAsync(templateId, "admin");
-        await templates.SaveDraftAsync(templateId, "Draft {{PageTitle}}", "Draft body {{UnsubscribeUrl}}", "admin");
+        await templates.SaveDraftAsync(templateId, "Draft {{PageTitle}}", "Draft body [link]({{UnsubscribeUrl}})", "admin");
 
         var resolved = await sut.ResolveForPagePublishAsync(scope);
         Assert.Equal(1, resolved!.TemplateVersion);
@@ -1083,7 +1083,7 @@ public sealed partial class NotificationRuleServiceTests(PostgresFixture fixture
         await TemplateWindowTestHelper.EndWindowAsync(templates, templateId, v1.VersionId, v1.PublishFromUtc);
 
         await templates.GetOrCreateDraftAsync(templateId, "admin");
-        await templates.SaveDraftAsync(templateId, "S2 {{PageTitle}}", "B2 {{UnsubscribeUrl}}", "admin");
+        await templates.SaveDraftAsync(templateId, "S2 {{PageTitle}}", "B2 [link]({{UnsubscribeUrl}})", "admin");
         var scheduleOutcome = await templates.ScheduleVersionAsync(templateId, 2, from, null, "admin");
 
         var view = await sut.GetAsync(rule.Id!.Value);

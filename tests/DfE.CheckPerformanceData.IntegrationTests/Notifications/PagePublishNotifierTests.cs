@@ -159,7 +159,7 @@ public sealed partial class PagePublishNotifierTests(PostgresFixture fixture) : 
         var templates = new EmailTemplateService(ctx);
         await templates.GetOrCreateDraftAsync(_templateId, "admin");
         await templates.SaveDraftAsync(
-            _templateId, subject, "We updated {{PageTitle}}. {{UnsubscribeUrl}}", "admin");
+            _templateId, subject, "We updated {{PageTitle}}. [link]({{UnsubscribeUrl}})", "admin");
         await templates.PublishDraftAsync(_templateId, "admin");
     }
 
@@ -770,7 +770,7 @@ public sealed partial class PagePublishNotifierTests(PostgresFixture fixture) : 
             var seedTemplates = new EmailTemplateService(seed);
             await seedTemplates.GetOrCreateDraftAsync(_templateId, "admin");
             await seedTemplates.SaveDraftAsync(
-                _templateId, "V2 {{PageTitle}}", "V2 body {{UnsubscribeUrl}}", "admin");
+                _templateId, "V2 {{PageTitle}}", "V2 body [link]({{UnsubscribeUrl}})", "admin");
             await seedTemplates.PublishDraftAsync(_templateId, "admin");
         }
 
@@ -865,7 +865,7 @@ public sealed partial class PagePublishNotifierTests(PostgresFixture fixture) : 
             var seedTemplates = new EmailTemplateService(seed);
             await seedTemplates.GetOrCreateDraftAsync(brokenTemplateId, "admin");
             await seedTemplates.SaveDraftAsync(
-                brokenTemplateId, "Draft {{PageTitle}}", "Draft body {{UnsubscribeUrl}}", "admin");
+                brokenTemplateId, "Draft {{PageTitle}}", "Draft body [link]({{UnsubscribeUrl}})", "admin");
             var brokenKey = (await seedTemplates.GetDetailAsync(brokenTemplateId))!.Summary.Key;
 
             // Inserted directly rather than through the service: CreateAsync refuses to point a new
@@ -1304,7 +1304,7 @@ public sealed partial class PagePublishNotifierTests(PostgresFixture fixture) : 
         var templates = new EmailTemplateService(ctx);
         await templates.GetOrCreateDraftAsync(_templateId, "admin");
         await templates.SaveDraftAsync(
-            _templateId, "Newer subject {{PageTitle}}", "Newer body {{UnsubscribeUrl}}", "admin");
+            _templateId, "Newer subject {{PageTitle}}", "Newer body [link]({{UnsubscribeUrl}})", "admin");
         await templates.ScheduleVersionAsync(_templateId, 2, DateTime.UtcNow.AddMinutes(5), null, "admin");
 
         // The moment between the confirm page loading and the button being pressed, simulated

@@ -454,7 +454,7 @@ public sealed class EmailTemplatesAdminControllerTests
 
         var result = await Sut().Publish(id, new EmailTemplateEditForm
         {
-            Subject = "S", Body = "B {{UnsubscribeUrl}}", RevisionVersion = 2, RevisionMinor = 5
+            Subject = "S", Body = "B [stop]({{UnsubscribeUrl}})", RevisionVersion = 2, RevisionMinor = 5
         }, CancellationToken.None);
 
         var model = Assert.IsType<EmailTemplateEditViewModel>(Assert.IsType<ViewResult>(result).Model);
@@ -480,7 +480,7 @@ public sealed class EmailTemplatesAdminControllerTests
 
         var result = await Sut().Publish(id, new EmailTemplateEditForm
         {
-            Subject = "S", Body = "B {{UnsubscribeUrl}}", RevisionVersion = 2, RevisionMinor = 5
+            Subject = "S", Body = "B [stop]({{UnsubscribeUrl}})", RevisionVersion = 2, RevisionMinor = 5
         }, CancellationToken.None);
 
         var model = Assert.IsType<EmailTemplateEditViewModel>(Assert.IsType<ViewResult>(result).Model);
@@ -519,11 +519,11 @@ public sealed class EmailTemplatesAdminControllerTests
 
         await Sut().Publish(id, new EmailTemplateEditForm
         {
-            Subject = "S", Body = "B {{UnsubscribeUrl}}", RevisionVersion = 1, RevisionMinor = 2
+            Subject = "S", Body = "B [stop]({{UnsubscribeUrl}})", RevisionVersion = 1, RevisionMinor = 2
         }, CancellationToken.None);
 
         await _templates.Received(1).SaveAndPublishAsync(
-            id, "S", "B {{UnsubscribeUrl}}", "admin-1", new TemplateRevision(1, 2), Arg.Any<CancellationToken>());
+            id, "S", "B [stop]({{UnsubscribeUrl}})", "admin-1", new TemplateRevision(1, 2), Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -612,9 +612,9 @@ public sealed class EmailTemplatesAdminControllerTests
             .Returns(new EmailTemplateDetail
             {
                 Summary = Summary(id, published: 1), Draft = null,
-                Published = Published(subject: "S", body: "B {{UnsubscribeUrl}}")
+                Published = Published(subject: "S", body: "B [stop]({{UnsubscribeUrl}})")
             });
-        var form = new EmailTemplateEditForm { Subject = "S", Body = "B {{UnsubscribeUrl}}" };
+        var form = new EmailTemplateEditForm { Subject = "S", Body = "B [stop]({{UnsubscribeUrl}})" };
         var sut = Sut();
         var result = await sut.Publish(id, form, CancellationToken.None);
 
@@ -634,9 +634,9 @@ public sealed class EmailTemplatesAdminControllerTests
             .Returns(new EmailTemplateDetail
             {
                 Summary = Summary(id, published: 1), Draft = null,
-                Published = Published(subject: "S", body: "Line 1\nLine 2 {{UnsubscribeUrl}}")
+                Published = Published(subject: "S", body: "Line 1\nLine 2 [stop]({{UnsubscribeUrl}})")
             });
-        var form = new EmailTemplateEditForm { Subject = "S", Body = "Line 1\r\nLine 2 {{UnsubscribeUrl}}" };
+        var form = new EmailTemplateEditForm { Subject = "S", Body = "Line 1\r\nLine 2 [stop]({{UnsubscribeUrl}})" };
         await Sut().Publish(id, form, CancellationToken.None);
 
         await _templates.DidNotReceiveWithAnyArgs().SaveDraftAtRevisionAsync(default, default!, default!, default, default, default);
@@ -666,14 +666,14 @@ public sealed class EmailTemplatesAdminControllerTests
         var id = Guid.NewGuid();
         _templates.GetDetailAsync(id, Arg.Any<CancellationToken>())
             .Returns(new EmailTemplateDetail { Summary = Summary(id), Draft = Draft() });
-        _templates.SaveAndPublishAsync(id, "S", "B {{UnsubscribeUrl}}", "admin-1", Arg.Any<TemplateRevision?>(), Arg.Any<CancellationToken>())
+        _templates.SaveAndPublishAsync(id, "S", "B [stop]({{UnsubscribeUrl}})", "admin-1", Arg.Any<TemplateRevision?>(), Arg.Any<CancellationToken>())
             .Returns(new TemplatePublishOutcome { Status = TemplatePublishStatus.Published, VersionId = 1 });
-        var form = new EmailTemplateEditForm { Subject = "S", Body = "B {{UnsubscribeUrl}}" };
+        var form = new EmailTemplateEditForm { Subject = "S", Body = "B [stop]({{UnsubscribeUrl}})" };
 
         var result = await Sut().Publish(id, form, CancellationToken.None);
 
         Assert.IsType<RedirectResult>(result);
-        await _templates.Received(1).SaveAndPublishAsync(id, "S", "B {{UnsubscribeUrl}}", "admin-1", Arg.Any<TemplateRevision?>(), Arg.Any<CancellationToken>());
+        await _templates.Received(1).SaveAndPublishAsync(id, "S", "B [stop]({{UnsubscribeUrl}})", "admin-1", Arg.Any<TemplateRevision?>(), Arg.Any<CancellationToken>());
         await _templates.DidNotReceiveWithAnyArgs().SaveDraftAtRevisionAsync(default, default!, default!, default, default, default);
         await _templates.DidNotReceiveWithAnyArgs().PublishDraftAsync(default, default, default);
     }
@@ -690,7 +690,7 @@ public sealed class EmailTemplatesAdminControllerTests
                 Status = TemplatePublishStatus.Invalid,
                 Errors = [new TemplateValidationError("Body", "Service-level refusal")]
             });
-        var form = new EmailTemplateEditForm { Subject = "S", Body = "B {{UnsubscribeUrl}}" };
+        var form = new EmailTemplateEditForm { Subject = "S", Body = "B [stop]({{UnsubscribeUrl}})" };
 
         var result = await Sut().Publish(id, form, CancellationToken.None);
 
@@ -812,13 +812,13 @@ public sealed class EmailTemplatesAdminControllerTests
         _templates.GetDetailAsync(id, Arg.Any<CancellationToken>())
             .Returns(new EmailTemplateDetail
             {
-                Summary = Summary(id, published: 1), Draft = Draft(versionId: 2, body: "B {{UnsubscribeUrl}}")
+                Summary = Summary(id, published: 1), Draft = Draft(versionId: 2, body: "B [stop]({{UnsubscribeUrl}})")
             });
         _templates.SaveAndPublishAsync(id, Arg.Any<string>(), Arg.Any<string>(), "admin-1", Arg.Any<TemplateRevision?>(), Arg.Any<CancellationToken>())
             .Returns(new TemplatePublishOutcome { Status = TemplatePublishStatus.Published, VersionId = 2 });
 
         var sut = Sut();
-        await sut.Publish(id, new EmailTemplateEditForm { Subject = "S", Body = "B {{UnsubscribeUrl}}" }, CancellationToken.None);
+        await sut.Publish(id, new EmailTemplateEditForm { Subject = "S", Body = "B [stop]({{UnsubscribeUrl}})" }, CancellationToken.None);
 
         Assert.Equal("Version 2 is now in use. It replaces version 1.", sut.TempData["EmailTemplateResult"]);
     }
@@ -830,13 +830,13 @@ public sealed class EmailTemplatesAdminControllerTests
         _templates.GetDetailAsync(id, Arg.Any<CancellationToken>())
             .Returns(new EmailTemplateDetail
             {
-                Summary = Summary(id, published: null), Draft = Draft(versionId: 1, body: "B {{UnsubscribeUrl}}")
+                Summary = Summary(id, published: null), Draft = Draft(versionId: 1, body: "B [stop]({{UnsubscribeUrl}})")
             });
         _templates.SaveAndPublishAsync(id, Arg.Any<string>(), Arg.Any<string>(), "admin-1", Arg.Any<TemplateRevision?>(), Arg.Any<CancellationToken>())
             .Returns(new TemplatePublishOutcome { Status = TemplatePublishStatus.Published, VersionId = 1 });
 
         var sut = Sut();
-        await sut.Publish(id, new EmailTemplateEditForm { Subject = "S", Body = "B {{UnsubscribeUrl}}" }, CancellationToken.None);
+        await sut.Publish(id, new EmailTemplateEditForm { Subject = "S", Body = "B [stop]({{UnsubscribeUrl}})" }, CancellationToken.None);
 
         Assert.Equal("Version 1 is now in use.", sut.TempData["EmailTemplateResult"]);
     }
@@ -849,13 +849,13 @@ public sealed class EmailTemplatesAdminControllerTests
         var id = Guid.NewGuid();
         _templates.GetDetailAsync(id, Arg.Any<CancellationToken>())
             .Returns(
-                new EmailTemplateDetail { Summary = Summary(id), Draft = null, Published = Published(subject: "Old", body: "Old {{UnsubscribeUrl}}") },
-                new EmailTemplateDetail { Summary = Summary(id), Draft = Draft(versionId: 2, body: "New {{UnsubscribeUrl}}") });
+                new EmailTemplateDetail { Summary = Summary(id), Draft = null, Published = Published(subject: "Old", body: "Old [stop]({{UnsubscribeUrl}})") },
+                new EmailTemplateDetail { Summary = Summary(id), Draft = Draft(versionId: 2, body: "New [stop]({{UnsubscribeUrl}})") });
 
         var result = await Sut().SaveAndSchedule(
-            id, new EmailTemplateEditForm { Subject = "New", Body = "New {{UnsubscribeUrl}}" }, CancellationToken.None);
+            id, new EmailTemplateEditForm { Subject = "New", Body = "New [stop]({{UnsubscribeUrl}})" }, CancellationToken.None);
 
-        await _templates.Received(1).SaveDraftAtRevisionAsync(id, "New", "New {{UnsubscribeUrl}}", "admin-1", Arg.Any<TemplateRevision?>(), Arg.Any<CancellationToken>());
+        await _templates.Received(1).SaveDraftAtRevisionAsync(id, "New", "New [stop]({{UnsubscribeUrl}})", "admin-1", Arg.Any<TemplateRevision?>(), Arg.Any<CancellationToken>());
         var redirect = Assert.IsType<RedirectResult>(result);
         Assert.Equal($"/admin/notifications/templates/{id}/versions/2/schedule", redirect.Url);
     }
@@ -938,7 +938,7 @@ public sealed class EmailTemplatesAdminControllerTests
     {
         var id = Guid.NewGuid();
         _templates.GetDetailAsync(id, Arg.Any<CancellationToken>()).Returns(new EmailTemplateDetail { Summary = Summary(id) });
-        _templates.GetVersionAsync(id, 1, Arg.Any<CancellationToken>()).Returns(Draft(versionId: 1, body: "B {{UnsubscribeUrl}}"));
+        _templates.GetVersionAsync(id, 1, Arg.Any<CancellationToken>()).Returns(Draft(versionId: 1, body: "B [stop]({{UnsubscribeUrl}})"));
         _templates.ScheduleVersionAsync(id, 1, Arg.Any<DateTime?>(), Arg.Any<DateTime?>(), "admin-1", Arg.Any<CancellationToken>())
             .Returns(new TemplateScheduleOutcome { Status = TemplateScheduleStatus.Scheduled });
 
@@ -961,7 +961,7 @@ public sealed class EmailTemplatesAdminControllerTests
     {
         var id = Guid.NewGuid();
         _templates.GetDetailAsync(id, Arg.Any<CancellationToken>()).Returns(new EmailTemplateDetail { Summary = Summary(id) });
-        _templates.GetVersionAsync(id, 1, Arg.Any<CancellationToken>()).Returns(Draft(versionId: 1, body: "B {{UnsubscribeUrl}}"));
+        _templates.GetVersionAsync(id, 1, Arg.Any<CancellationToken>()).Returns(Draft(versionId: 1, body: "B [stop]({{UnsubscribeUrl}})"));
         _templates.ScheduleVersionAsync(id, 1, Arg.Any<DateTime?>(), Arg.Any<DateTime?>(), "admin-1", Arg.Any<CancellationToken>())
             .Returns(new TemplateScheduleOutcome { Status = TemplateScheduleStatus.Scheduled });
         var sut = Sut();
@@ -977,7 +977,7 @@ public sealed class EmailTemplatesAdminControllerTests
     {
         var id = Guid.NewGuid();
         _templates.GetDetailAsync(id, Arg.Any<CancellationToken>()).Returns(new EmailTemplateDetail { Summary = Summary(id) });
-        _templates.GetVersionAsync(id, 1, Arg.Any<CancellationToken>()).Returns(Draft(versionId: 1, body: "B {{UnsubscribeUrl}}"));
+        _templates.GetVersionAsync(id, 1, Arg.Any<CancellationToken>()).Returns(Draft(versionId: 1, body: "B [stop]({{UnsubscribeUrl}})"));
 
         var form = new EmailTemplateScheduleForm { StartOption = "at", StartAt = "not a date" };
         var result = await Sut().SaveSchedule(id, 1, form, CancellationToken.None);
@@ -992,7 +992,7 @@ public sealed class EmailTemplatesAdminControllerTests
     {
         var id = Guid.NewGuid();
         _templates.GetDetailAsync(id, Arg.Any<CancellationToken>()).Returns(new EmailTemplateDetail { Summary = Summary(id) });
-        _templates.GetVersionAsync(id, 1, Arg.Any<CancellationToken>()).Returns(Draft(versionId: 1, body: "B {{UnsubscribeUrl}}"));
+        _templates.GetVersionAsync(id, 1, Arg.Any<CancellationToken>()).Returns(Draft(versionId: 1, body: "B [stop]({{UnsubscribeUrl}})"));
         _templates.ScheduleVersionAsync(id, 1, Arg.Any<DateTime?>(), Arg.Any<DateTime?>(), "admin-1", Arg.Any<CancellationToken>())
             .Returns(new TemplateScheduleOutcome
             {
@@ -1011,7 +1011,7 @@ public sealed class EmailTemplatesAdminControllerTests
     {
         var id = Guid.NewGuid();
         _templates.GetDetailAsync(id, Arg.Any<CancellationToken>()).Returns(new EmailTemplateDetail { Summary = Summary(id) });
-        _templates.GetVersionAsync(id, 1, Arg.Any<CancellationToken>()).Returns(Draft(versionId: 1, body: "B {{UnsubscribeUrl}}"));
+        _templates.GetVersionAsync(id, 1, Arg.Any<CancellationToken>()).Returns(Draft(versionId: 1, body: "B [stop]({{UnsubscribeUrl}})"));
         _templates.ScheduleVersionAsync(id, 1, null, null, "admin-1", Arg.Any<CancellationToken>())
             .Returns(new TemplateScheduleOutcome { Status = TemplateScheduleStatus.Scheduled });
 
@@ -1030,7 +1030,7 @@ public sealed class EmailTemplatesAdminControllerTests
         // was typed there earlier. It must not produce an error or leak into the start time.
         var id = Guid.NewGuid();
         _templates.GetDetailAsync(id, Arg.Any<CancellationToken>()).Returns(new EmailTemplateDetail { Summary = Summary(id) });
-        _templates.GetVersionAsync(id, 1, Arg.Any<CancellationToken>()).Returns(Draft(versionId: 1, body: "B {{UnsubscribeUrl}}"));
+        _templates.GetVersionAsync(id, 1, Arg.Any<CancellationToken>()).Returns(Draft(versionId: 1, body: "B [stop]({{UnsubscribeUrl}})"));
         _templates.ScheduleVersionAsync(id, 1, null, null, "admin-1", Arg.Any<CancellationToken>())
             .Returns(new TemplateScheduleOutcome { Status = TemplateScheduleStatus.Scheduled });
 
@@ -1049,7 +1049,7 @@ public sealed class EmailTemplatesAdminControllerTests
     {
         var id = Guid.NewGuid();
         _templates.GetDetailAsync(id, Arg.Any<CancellationToken>()).Returns(new EmailTemplateDetail { Summary = Summary(id) });
-        _templates.GetVersionAsync(id, 1, Arg.Any<CancellationToken>()).Returns(Draft(versionId: 1, body: "B {{UnsubscribeUrl}}"));
+        _templates.GetVersionAsync(id, 1, Arg.Any<CancellationToken>()).Returns(Draft(versionId: 1, body: "B [stop]({{UnsubscribeUrl}})"));
 
         var result = await Sut().SaveSchedule(
             id, 1, new EmailTemplateScheduleForm { StartOption = option, StartAt = "" }, CancellationToken.None);
@@ -1068,7 +1068,7 @@ public sealed class EmailTemplatesAdminControllerTests
         // successful outcome from the admin's point of view — not an error page with no message.
         var id = Guid.NewGuid();
         _templates.GetDetailAsync(id, Arg.Any<CancellationToken>()).Returns(new EmailTemplateDetail { Summary = Summary(id) });
-        _templates.GetVersionAsync(id, 1, Arg.Any<CancellationToken>()).Returns(Draft(versionId: 1, body: "B {{UnsubscribeUrl}}"));
+        _templates.GetVersionAsync(id, 1, Arg.Any<CancellationToken>()).Returns(Draft(versionId: 1, body: "B [stop]({{UnsubscribeUrl}})"));
         _templates.ScheduleVersionAsync(id, 1, null, null, "admin-1", Arg.Any<CancellationToken>())
             .Returns(new TemplateScheduleOutcome { Status = TemplateScheduleStatus.NoChange });
 
@@ -1396,7 +1396,7 @@ public sealed class EmailTemplatesAdminControllerTests
     {
         var id = Guid.NewGuid();
         GivenArchivedTemplate(id);
-        var form = new EmailTemplateEditForm { Subject = "S", Body = "B {{UnsubscribeUrl}}" };
+        var form = new EmailTemplateEditForm { Subject = "S", Body = "B [stop]({{UnsubscribeUrl}})" };
         var sut = Sut();
 
         await AssertRefusedBackToTheReadOnlyPage(id, sut, await sut.Publish(id, form, CancellationToken.None));

@@ -154,6 +154,16 @@ public static class EmailTemplateValidator
             }
         }
 
+        // A link in the subject already has its own, clearer error above.
+        foreach (var name in field == "Subject" ? [] : EmailTemplateRenderer.MisplacedLinkPlaceholders(text, definition))
+        {
+            errors.Add(new TemplateValidationError(
+                field,
+                $"{{{{{name}}}}} must be the whole address of a link, like [words for the link]({{{{{name}}}}}), " +
+                "or sit on its own line. Do not put it inside another web address or among other text, " +
+                "because it is a private link for the person who gets the email"));
+        }
+
         ValidateFallbacks(field, text, definition, errors);
     }
 

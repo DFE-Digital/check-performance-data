@@ -200,7 +200,7 @@ public sealed partial class NotificationOutboxJobTests(PostgresFixture fixture) 
     }
 
     private async Task<Guid> SeedSendAsync(
-        int watchers = 2, bool signedIn = true, string body = "We updated {{PageTitle}}. {{UnsubscribeUrl}}")
+        int watchers = 2, bool signedIn = true, string body = "We updated {{PageTitle}}. [link]({{UnsubscribeUrl}})")
     {
         await using var ctx = fixture.CreateContext();
         var templates = new EmailTemplateService(ctx);
@@ -2020,7 +2020,7 @@ public sealed partial class NotificationOutboxJobTests(PostgresFixture fixture) 
         await using var ctx = fixture.CreateContext();
         var templates = new EmailTemplateService(ctx);
         await templates.GetOrCreateDraftAsync(_templateId, "admin");
-        await templates.SaveDraftAsync(_templateId, "V1 subject", "V1 body {{UnsubscribeUrl}}", "admin");
+        await templates.SaveDraftAsync(_templateId, "V1 subject", "V1 body [link]({{UnsubscribeUrl}})", "admin");
         await templates.PublishDraftAsync(_templateId, "admin");
         var v1 = await ctx.EmailTemplateVersions.SingleAsync(v => v.EmailTemplateId == _templateId);
 
@@ -2044,7 +2044,7 @@ public sealed partial class NotificationOutboxJobTests(PostgresFixture fixture) 
         // v1.Id, and that must be what gets rendered whatever the window says by drain time.
         await TemplateWindowTestHelper.EndWindowAsync(templates, _templateId, v1.VersionId, v1.PublishFromUtc);
         await templates.GetOrCreateDraftAsync(_templateId, "admin");
-        await templates.SaveDraftAsync(_templateId, "V2 subject", "V2 body {{UnsubscribeUrl}}", "admin");
+        await templates.SaveDraftAsync(_templateId, "V2 subject", "V2 body [link]({{UnsubscribeUrl}})", "admin");
         await templates.PublishDraftAsync(_templateId, "admin");
 
         await using var services = BuildServices();

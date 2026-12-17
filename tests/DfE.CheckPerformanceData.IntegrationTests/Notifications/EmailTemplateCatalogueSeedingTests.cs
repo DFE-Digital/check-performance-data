@@ -39,7 +39,7 @@ public sealed class EmailTemplateCatalogueSeedingTests(PostgresFixture fixture) 
     }
 
     private static SystemEmailTemplate SystemTemplate(string key, string trigger = "PagePublished") =>
-        new(key, "Test template", "Test description", trigger, "Subject {{PageTitle}}", "Body {{UnsubscribeUrl}}");
+        new(key, "Test template", "Test description", trigger, "Subject {{PageTitle}}", "Body [link]({{UnsubscribeUrl}})");
 
     // ── EnsureSystemTemplatesAsync ────────────────────────────────────────────
 
@@ -108,7 +108,7 @@ public sealed class EmailTemplateCatalogueSeedingTests(PostgresFixture fixture) 
 
         // A second run, even with different words, leaves the live version alone.
         await using var ctx2 = fixture.CreateContext();
-        var changed = shipped with { DefaultSubject = "Changed {{ListName}}", DefaultBody = "Changed {{UnsubscribeUrl}}" };
+        var changed = shipped with { DefaultSubject = "Changed {{ListName}}", DefaultBody = "Changed [link]({{UnsubscribeUrl}})" };
         Assert.Equal(0, await new EmailTemplateService(ctx2).EnsureSystemTemplatesAsync(new[] { changed }));
         var again = await new EmailTemplateService(ctx2).GetByKeyAsync(shipped.Key);
         Assert.Equal(1, again!.LatestVersion);
@@ -300,7 +300,7 @@ public sealed class EmailTemplateCatalogueSeedingTests(PostgresFixture fixture) 
         _templateIds.Add(id);
 
         await sut.GetOrCreateDraftAsync(id, "admin");
-        await sut.SaveDraftAsync(id, "S", "B {{UnsubscribeUrl}}", "admin");
+        await sut.SaveDraftAsync(id, "S", "B [link]({{UnsubscribeUrl}})", "admin");
         await sut.PublishDraftAsync(id, "admin");
         await sut.GetOrCreateDraftAsync(id, "admin");
         await sut.SaveDraftAsync(id, "S2", "B2", "admin");

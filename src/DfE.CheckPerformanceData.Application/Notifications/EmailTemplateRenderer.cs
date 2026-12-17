@@ -123,6 +123,44 @@ public static partial class EmailTemplateRenderer
         return (name, fallback);
     }
 
+    /// <summary>Names of link placeholders in <paramref name="text"/> that are not the whole
+    /// destination of a Markdown link (<c>](</c>, the placeholder, then <c>)</c>) and do not stand
+    /// alone on a line. Such a placeholder could be built into another site's address.</summary>
+    public static IReadOnlyList<string> MisplacedLinkPlaceholders(string text, EmailTriggerDefinition? definition)
+    {
+        if (string.IsNullOrEmpty(text) || definition is null) return [];
+
+        var found = new List<string>();
+        foreach (Match match in Placeholder().Matches(text))
+        {
+            var name = SplitToken(match.Groups[1].Value).Name;
+            var placeholder = definition.Placeholders
+                .FirstOrDefault(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase));
+            if (placeholder is not { Kind: PlaceholderKind.Url }) continue;
+            if (IsWellPlacedLink(text, match)) continue;
+            if (!found.Contains(placeholder.Name, StringComparer.OrdinalIgnoreCase)) found.Add(placeholder.Name);
+        }
+
+        return found;
+    }
+
+    // The whole destination of a Markdown link, or the only thing on its line.
+    private static bool IsWellPlacedLink(string text, Match match)
+    {
+        var start = match.Index;
+        var end = match.Index + match.Length;
+
+        if (start >= 2 && text[start - 2] == ']' && text[start - 1] == '(' && end < text.Length && text[end] == ')')
+        {
+            return true;
+        }
+
+        var lineStart = start == 0 ? 0 : text.LastIndexOf('\n', start - 1) + 1;
+        var lineEnd = text.IndexOf('\n', end);
+        if (lineEnd < 0) lineEnd = text.Length;
+        return string.IsNullOrWhiteSpace(text[lineStart..start]) && string.IsNullOrWhiteSpace(text[end..lineEnd]);
+    }
+
     /// <summary>True when <paramref name="text"/> holds a curly bracket that is not part of a whole
     /// <c>{{Name}}</c> token, such as <c>{{{Name}}}</c>, <c>{{Name}</c> or <c>{Name}}</c>.</summary>
     public static bool HasStrayBraces(string text) =>
@@ -184,6 +222,15 @@ public static partial class EmailTemplateRenderer
 
             if (placeholder.Kind == PlaceholderKind.Url)
             {
+                // Defence in depth: the validator refuses a link placeholder inside other text, but
+                // a version saved before that rule, or written past the validator, must not send a
+                // private link to another site.
+                if (!IsWellPlacedLink(text, match))
+                {
+                    rejected.Add(placeholder.Name);
+                    return string.Empty;
+                }
+
                 if (EmailLinkGuard.TryCheck(value, linkBaseUrl, out var normalised)) return normalised;
 
                 rejected.Add(placeholder.Name);

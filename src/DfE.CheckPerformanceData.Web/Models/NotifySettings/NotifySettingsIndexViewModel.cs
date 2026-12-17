@@ -14,6 +14,7 @@ public sealed class NotifySettingsIndexViewModel
     public required int Version { get; init; }
 
     public required bool HasApiKey { get; init; }
+    public bool HasStoredApiKey { get; init; }
     public string? ApiKeyName { get; init; }
     public string? ApiKeyLast4 { get; init; }
     public required ValueSource ApiKeySource { get; init; }

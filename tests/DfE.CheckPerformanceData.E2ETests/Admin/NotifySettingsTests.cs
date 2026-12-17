@@ -113,6 +113,23 @@ public sealed class NotifySettingsTests(PlaywrightFixture fixture) : PageTest
     }
 
     [SkippableFact]
+    public async Task TheApiKeyPage_WithNoKeyAnywhere_OffersToAddOne_AndClaimsNoKeyIsInUse()
+    {
+        // The test stack uses the fake Notify client, so it has no configured key, and no test
+        // saves a key on this page.
+        await SignInAsAdminAsync();
+
+        await Page.GotoAsync(Url("/admin/notifications/settings"));
+        await Expect(Page.GetByRole(AriaRole.Link, new() { Name = "Add API key" })).ToBeVisibleAsync();
+        await Expect(Page.GetByRole(AriaRole.Link, new() { Name = "Remove API key" })).ToHaveCountAsync(0);
+
+        await Page.GotoAsync(Url("/admin/notifications/settings/api-key"));
+        await Expect(Page.Locator("h1")).ToHaveTextAsync("Add a GOV.UK Notify API key");
+        await Expect(Page.Locator("main .govuk-inset-text")).ToHaveCountAsync(0);
+        await Expect(Page.Locator("#ApiKey")).ToHaveValueAsync("");
+    }
+
+    [SkippableFact]
     public async Task AMalformedApiKey_IsRefusedWithAnErrorSummary_AndNothingIsSaved()
     {
         await SignInAsAdminAsync();

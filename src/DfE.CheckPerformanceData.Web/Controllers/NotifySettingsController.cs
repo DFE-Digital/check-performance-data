@@ -59,7 +59,10 @@ public sealed class NotifySettingsController(
             UnconfirmedDeleteDays = UnconfirmedSignupPurgeRules.ClampDays(
                 await settings.GetIntAsync(SettingKeys.NotificationsUnconfirmedSignupPurgeDays), ConfirmationLifetime),
             Version = snapshot.Version,
-            HasApiKey = snapshot.HasApiKey,
+            // Set when either key is in use or a key is saved here: a key from configuration alone
+            // still sends, so the page must not call it "Not set".
+            HasApiKey = snapshot.HasApiKey || state.KeySource != ValueSource.None,
+            HasStoredApiKey = snapshot.HasApiKey,
             ApiKeyName = state.KeyName,
             ApiKeyLast4 = state.KeyLast4,
             ApiKeySource = state.KeySource,
@@ -81,11 +84,7 @@ public sealed class NotifySettingsController(
     }
 
     [HttpGet("/admin/notifications/settings/api-key")]
-    public async Task<IActionResult> ApiKey()
-    {
-        var snapshot = await settingsStore.GetAsync();
-        return View(new NotifyApiKeyFormModel { Version = snapshot.Version, HasExistingKey = snapshot.HasApiKey });
-    }
+    public async Task<IActionResult> ApiKey() => View(await ApiKeyFormAsync(version: null, error: null));
 
     [HttpPost("/admin/notifications/settings/api-key")]
     [ValidateAntiForgeryToken]
@@ -95,31 +94,20 @@ public sealed class NotifySettingsController(
         {
             // The submitted value is never re-rendered, even on error — see the form model, which
             // has no value carried back from this POST.
-            return View(new NotifyApiKeyFormModel
-            {
-                Version = version, ApiKeyError = "Enter an API key", HasExistingKey = await HasExistingKeyAsync()
-            });
+            return View(await ApiKeyFormAsync(version, "Enter an API key"));
         }
 
         if (!NotifyApiKeyFormat.IsValid(apiKey))
         {
-            return View(new NotifyApiKeyFormModel
-            {
-                Version = version,
-                ApiKeyError = "Enter the API key in the correct format. Copy the whole key that " +
-                    "GOV.UK Notify showed you when you created it.",
-                HasExistingKey = await HasExistingKeyAsync()
-            });
+            return View(await ApiKeyFormAsync(version,
+                "Enter the API key in the correct format. Copy the whole key that " +
+                "GOV.UK Notify showed you when you created it."));
         }
 
         var result = await settingsStore.SetApiKeyAsync(apiKey, version, currentUser.UserId ?? "unknown");
         if (result.ConcurrencyConflict)
         {
-            return View(new NotifyApiKeyFormModel
-            {
-                Version = result.NewVersion, ApiKeyError = ConcurrencyMessage,
-                HasExistingKey = await HasExistingKeyAsync()
-            });
+            return View(await ApiKeyFormAsync(result.NewVersion, ConcurrencyMessage));
         }
 
         var last4 = apiKey.Trim()[^4..];
@@ -154,7 +142,8 @@ public sealed class NotifySettingsController(
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> RemoveApiKey(int version)
     {
-        var fallsBack = (await notifyRuntime.GetStateAsync()).ConfiguredKeyFallback;
+        var state = await notifyRuntime.GetStateAsync();
+        var fallsBack = state.ConfiguredKeyFallback;
         var result = await settingsStore.RemoveApiKeyAsync(version, currentUser.UserId ?? "unknown", fallsBack);
         if (result.ConcurrencyConflict)
         {
@@ -165,11 +154,33 @@ public sealed class NotifySettingsController(
         }
 
         TempData[BannerHeadingKey] = "API key removed";
+        if (state.ConfiguredKey is { } configured)
+        {
+            TempData[BannerBodyKey] =
+                $"Emails will use the key from this environment's configuration, ending {configured.Last4}.";
+        }
         TempData[BannerIsSuccessKey] = true;
         return Redirect("/admin/notifications/settings");
     }
 
-    private async Task<bool> HasExistingKeyAsync() => (await settingsStore.GetAsync()).HasApiKey;
+    // The API key form, with the key saved here and the configured key, so the page can say which
+    // key is in use and what a saved key overrides. Only names and last 4 characters, never a key.
+    // A null version takes the stored row's version (the first GET); an error re-render keeps the
+    // version the form posted, or the new one after a conflict.
+    private async Task<NotifyApiKeyFormModel> ApiKeyFormAsync(int? version, string? error)
+    {
+        var snapshot = await settingsStore.GetAsync();
+        var state = await notifyRuntime.GetStateAsync();
+        return new NotifyApiKeyFormModel
+        {
+            Version = version ?? snapshot.Version,
+            ApiKeyError = error,
+            HasExistingKey = snapshot.HasApiKey,
+            StoredKeyLast4 = snapshot.HasApiKey ? snapshot.ApiKeyLast4 ?? "????" : null,
+            ConfiguredKeyLast4 = state.ConfiguredKey?.Last4,
+            StoredKeyUnreadable = state.AdminKeyUnreadable
+        };
+    }
 
     // Turning the switch on is not by itself enough to make the outbox actually drain — a key, a
     // template and a usable link base all have to be in place too. Read fresh, after the switch's

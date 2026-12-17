@@ -51,7 +51,8 @@ public static class NotifyModeResolver
             Outbox: outbox,
             LinkBaseValid: linkBaseValid,
             AdminKeyUnreadable: adminKeyUnreadable,
-            ConfiguredKeyFallback: HasConfiguredKeyFallback(inputs));
+            ConfiguredKeyFallback: HasConfiguredKeyFallback(inputs),
+            ConfiguredKey: ConfiguredKeyParts(inputs));
     }
 
     // Whether a configured key would take over with no admin key stored. The same rule as the
@@ -59,6 +60,11 @@ public static class NotifyModeResolver
     // page can say what happens next.
     private static bool HasConfiguredKeyFallback(NotifyResolverInputs inputs) =>
         !inputs.UseFake && NotifyApiKeyFormat.IsValid(inputs.ConfiguredApiKey);
+
+    // The configured key's own name and last 4, whatever the admin key's state is, so the API key
+    // page can say which key a saved key overrides. Null under the same rule as the fallback.
+    private static NotifyApiKeyParts? ConfiguredKeyParts(NotifyResolverInputs inputs) =>
+        !inputs.UseFake && NotifyApiKeyFormat.TryParse(inputs.ConfiguredApiKey, out var parts) ? parts : null;
 
     private static (ValueSource Source, string? Name, string? Last4, bool UnreadableNoFallback, bool AdminKeyUnreadable)
         ResolveKey(NotifyResolverInputs inputs, List<string> warnings)

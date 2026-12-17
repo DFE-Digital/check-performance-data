@@ -58,4 +58,32 @@ public sealed class NotifySettingsViewTests
         Assert.Contains("Model.BannerIsSuccess ? \"govuk-notification-banner--success\" : \"\"", view);
         Assert.Contains("Model.BannerIsSuccess ? \"Success\" : \"Important\"", view);
     }
+
+    [Fact]
+    public void ApiKeyPage_SaysWhenTheConfiguredKeyIsInUse_AndThatASavedKeyOverridesIt()
+    {
+        var view = ReadView("ApiKey.cshtml");
+
+        Assert.Contains("Model.ConfiguredKeyLast4", view);
+        Assert.Contains("environment's configuration", view);
+        Assert.Contains("govuk-inset-text", view);
+    }
+
+    [Fact]
+    public void ApiKeyPage_LinksToRemoveTheSavedKey_OnlyWhenOneIsSaved()
+    {
+        var view = ReadView("ApiKey.cshtml");
+
+        Assert.Contains("Model.StoredKeyLast4", view);
+        Assert.Contains("href=\"/admin/notifications/settings/api-key/remove\"", view);
+    }
+
+    [Fact]
+    public void Index_OffersRemove_WhenAKeyIsSavedHere_NotOnlyWhenItIsInUse()
+    {
+        var view = ReadView("Index.cshtml");
+
+        Assert.Contains("@if (Model.HasStoredApiKey)", view);
+        Assert.DoesNotContain("@if (Model.ApiKeySource == ValueSource.Admin)", view);
+    }
 }

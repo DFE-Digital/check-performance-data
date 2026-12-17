@@ -21,7 +21,8 @@ public sealed record NotifyRuntimeState(
     OutboxBehaviour Outbox,
     bool LinkBaseValid = true,
     bool AdminKeyUnreadable = false,
-    bool ConfiguredKeyFallback = false)
+    bool ConfiguredKeyFallback = false,
+    NotifyApiKeyParts? ConfiguredKey = null)
 {
     public const string UnlabelledLiveLabel = "Unlabelled GOV.UK Notify service";
     public const string UnlabelledNotSendingLabel = "No GOV.UK Notify service";

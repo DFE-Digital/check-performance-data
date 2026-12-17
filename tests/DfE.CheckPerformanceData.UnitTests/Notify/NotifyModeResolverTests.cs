@@ -314,4 +314,40 @@ public sealed class NotifyModeResolverTests
 
         Assert.Equal(expected, state.ConfiguredKeyFallback);
     }
+
+    // ── The configured key, shown beside an admin key so the API key page can say what it overrides ──
+
+    [Theory]
+    [InlineData(AdminKeyState.Readable)]
+    [InlineData(AdminKeyState.Unreadable)]
+    [InlineData(AdminKeyState.None)]
+    public void ConfiguredKey_GivesTheConfiguredKeysOwnNameAndLast4_WhateverTheAdminKey(AdminKeyState adminKeyState)
+    {
+        var state = NotifyModeResolver.Resolve(Defaults() with
+        {
+            AdminKeyState = adminKeyState,
+            AdminKeyParts = adminKeyState == AdminKeyState.Readable ? AdminParts() : null,
+            ConfiguredApiKey = $"configured-{Guid.NewGuid()}-00000000-0000-0000-0000-00000000beef"
+        });
+
+        Assert.NotNull(state.ConfiguredKey);
+        Assert.Equal("configured", state.ConfiguredKey!.Name);
+        Assert.Equal("beef", state.ConfiguredKey.Last4);
+    }
+
+    [Theory]
+    [InlineData("not-a-key", false)]
+    [InlineData(null, false)]
+    [InlineData("valid", true)]
+    public void ConfiguredKey_IsNull_WhenTheConfiguredKeyIsMissingMalformedOrTheFakeClientIsOn(
+        string? configured, bool useFake)
+    {
+        var state = NotifyModeResolver.Resolve(Defaults() with
+        {
+            ConfiguredApiKey = configured == "valid" ? $"configured-{Guid.NewGuid()}-{Guid.NewGuid()}" : configured,
+            UseFake = useFake
+        });
+
+        Assert.Null(state.ConfiguredKey);
+    }
 }

@@ -116,7 +116,7 @@
             <a class="govuk-link" href="/admin/notifications/settings/api-key">
                 @(Model.HasApiKey ? "Change" : "Add")<span class="govuk-visually-hidden"> API key</span>
             </a>
-            @if (Model.ApiKeySource == ValueSource.Admin)
+            @if (Model.HasStoredApiKey)
             {
                 <br />
                 <a class="govuk-link" href="/admin/notifications/settings/api-key/remove">Remove<span class="govuk-visually-hidden"> API key</span></a>

@@ -1,7 +1,9 @@
 @using DfE.CheckPerformanceData.Web.Models.NotifySettings
 @model NotifyApiKeyFormModel
 @{
-    ViewData["Title"] = Model.HasExistingKey ? "Replace the GOV.UK Notify API key" : "Add a GOV.UK Notify API key";
+    ViewData["Title"] = Model.HasExistingKey ? "Replace the GOV.UK Notify API key"
+        : Model.ConfiguredKeyLast4 is not null ? "Change the GOV.UK Notify API key"
+        : "Add a GOV.UK Notify API key";
     ViewData["HasError"] = Model.ApiKeyError is not null;
 }
 
@@ -29,6 +31,52 @@
     Create a key in GOV.UK Notify under API integration, then API keys. A live key can email
     anyone. A team and guest list key can only email your team and guest list.
 </p>
+
+@if (Model.StoredKeyLast4 is not null)
+{
+    <div class="govuk-inset-text">
+        @if (Model.StoredKeyUnreadable)
+        {
+            <p class="govuk-body">
+                The key entered on this page, ending @Model.StoredKeyLast4, cannot be read. Enter the key again.
+            </p>
+        }
+        else
+        {
+            <p class="govuk-body">Emails use the key entered on this page, ending @Model.StoredKeyLast4.</p>
+        }
+        @if (Model.ConfiguredKeyLast4 is not null)
+        {
+            <p class="govuk-body">
+                This environment's configuration also has a key, ending @Model.ConfiguredKeyLast4.
+                A key entered on this page overrides it.
+            </p>
+            <p class="govuk-body">
+                <a class="govuk-link" href="/admin/notifications/settings/api-key/remove">Remove the key entered on this page</a>
+                to use the key from this environment's configuration again.
+            </p>
+        }
+        else
+        {
+            <p class="govuk-body">
+                <a class="govuk-link" href="/admin/notifications/settings/api-key/remove">Remove the key entered on this page</a>.
+                This environment's configuration has no key, so emails will not send until you add one.
+            </p>
+        }
+    </div>
+}
+else if (Model.ConfiguredKeyLast4 is not null)
+{
+    <div class="govuk-inset-text">
+        <p class="govuk-body">
+            Emails use the key from this environment's configuration, ending @Model.ConfiguredKeyLast4.
+        </p>
+        <p class="govuk-body">
+            A key you save here overrides it. To use the key from this environment's configuration
+            again, remove the key you saved here.
+        </p>
+    </div>
+}
 
 <form method="post" action="/admin/notifications/settings/api-key">
     @Html.AntiForgeryToken()

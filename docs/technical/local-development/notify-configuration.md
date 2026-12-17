@@ -13,7 +13,10 @@ deployment or restart is needed. The service stores each value encrypted in the 
 takes effect on the next request or outbox pass. This holds on every replica, in the web app and in
 the worker.
 
-An API key entered in the admin area always wins over the environment's configured key. The email
+An API key entered in the admin area always wins over the environment's configured key. To use the
+configured key again, an administrator removes the entered key. The API key page tells the
+administrator which key is in use and the last 4 characters of each key. It never shows a key, and
+its field is always empty. The email
 template id and the reply-to id each win independently. For example, you can enter a template id in
 the admin area and still use the environment's configured key. Sending on/off has no
 environment-level equivalent. It is an admin setting only, and it **defaults to off**. It takes

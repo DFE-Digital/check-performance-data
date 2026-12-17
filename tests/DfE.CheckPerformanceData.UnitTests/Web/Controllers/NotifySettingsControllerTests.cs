@@ -29,6 +29,11 @@ public sealed class NotifySettingsControllerTests
     private readonly ISettingService _settings = Substitute.For<ISettingService>();
     private readonly DfE.CheckPerformanceData.Application.Notifications.NotificationAbuseSettings _abuse = new();
 
+    // A test that does not arrange the runtime state gets "no key anywhere". A test that arranges
+    // one replaces this.
+    public NotifySettingsControllerTests() =>
+        _runtime.GetStateAsync(Arg.Any<CancellationToken>()).Returns(State());
+
     private NotifySettingsController Sut(
         bool devToolsEnabled = false, string environmentName = "Development", string? impersonationEmailCookie = null)
     {
@@ -76,13 +81,16 @@ public sealed class NotifySettingsControllerTests
         ValueSource templateSource = ValueSource.None, string? replyToId = null,
         ValueSource replyToSource = ValueSource.None, string serviceLabel = "No GOV.UK Notify service",
         IReadOnlyList<string>? warnings = null, bool adminKeyUnreadable = false,
-        bool configuredKeyFallback = false) => new(
+        bool configuredKeyFallback = false, NotifyApiKeyParts? configuredKey = null) => new(
         Mode: mode, KeySource: keySource, KeyName: keyName, KeyLast4: keyLast4,
         TemplateId: templateId, TemplateIdSource: templateSource,
         ReplyToId: replyToId, ReplyToIdSource: replyToSource,
         SendingEnabled: mode != NotifyMode.SendingOff, ServiceLabel: serviceLabel,
         ConfiguredValueWarnings: warnings ?? [], DirectSends: DirectSendBehaviour.Mock, Outbox: OutboxBehaviour.Hold,
-        AdminKeyUnreadable: adminKeyUnreadable, ConfiguredKeyFallback: configuredKeyFallback);
+        AdminKeyUnreadable: adminKeyUnreadable, ConfiguredKeyFallback: configuredKeyFallback,
+        ConfiguredKey: configuredKey);
+
+    private static NotifyApiKeyParts ConfiguredParts() => new("env-key", Guid.NewGuid().ToString(), "beef");
 
     // ── Gates ───────────────────────────────────────────────────────────────
 
@@ -156,6 +164,123 @@ public sealed class NotifySettingsControllerTests
         Assert.Equal(ValueSource.Admin, model.ApiKeySource);
         Assert.Equal(3, model.Version);
         Assert.True(model.IsLive);
+    }
+
+    [Fact]
+    public async Task Index_ShowsAKeyFromConfigurationOnly_AsSet()
+    {
+        _store.GetAsync(Arg.Any<CancellationToken>()).Returns(Snapshot(hasApiKey: false));
+        _runtime.GetStateAsync(Arg.Any<CancellationToken>())
+            .Returns(State(NotifyMode.Live, ValueSource.Configuration, "env-key", "beef",
+                configuredKeyFallback: true, configuredKey: ConfiguredParts()));
+
+        var model = Assert.IsType<NotifySettingsIndexViewModel>(Assert.IsType<ViewResult>(await Sut().Index()).Model);
+
+        Assert.True(model.HasApiKey);
+        Assert.False(model.HasStoredApiKey);
+        Assert.Equal(ValueSource.Configuration, model.ApiKeySource);
+        Assert.Equal("beef", model.ApiKeyLast4);
+    }
+
+    [Fact]
+    public async Task Index_HasStoredApiKey_ComesFromTheStore_EvenWhenTheConfiguredKeyIsInUse()
+    {
+        // An unreadable stored key with a configured fallback: the configured key sends, and the
+        // stored key must still be removable from the page.
+        _store.GetAsync(Arg.Any<CancellationToken>()).Returns(Snapshot(hasApiKey: true, last4: "AB12"));
+        _runtime.GetStateAsync(Arg.Any<CancellationToken>())
+            .Returns(State(NotifyMode.Live, ValueSource.Configuration, "env-key", "beef", adminKeyUnreadable: true,
+                configuredKeyFallback: true, configuredKey: ConfiguredParts()));
+
+        var model = Assert.IsType<NotifySettingsIndexViewModel>(Assert.IsType<ViewResult>(await Sut().Index()).Model);
+
+        Assert.True(model.HasStoredApiKey);
+    }
+
+    [Fact]
+    public async Task Index_NoKeyAnywhere_IsNotSet()
+    {
+        _store.GetAsync(Arg.Any<CancellationToken>()).Returns(Snapshot(hasApiKey: false));
+        _runtime.GetStateAsync(Arg.Any<CancellationToken>()).Returns(State());
+
+        var model = Assert.IsType<NotifySettingsIndexViewModel>(Assert.IsType<ViewResult>(await Sut().Index()).Model);
+
+        Assert.False(model.HasApiKey);
+        Assert.False(model.HasStoredApiKey);
+    }
+
+    // ── API key page: what is in use now, and what a saved key overrides ──
+
+    [Fact]
+    public async Task ApiKeyGet_WithOnlyAConfiguredKey_SaysSoAndHasNoStoredKey()
+    {
+        _store.GetAsync(Arg.Any<CancellationToken>()).Returns(Snapshot(version: 2, hasApiKey: false));
+        _runtime.GetStateAsync(Arg.Any<CancellationToken>())
+            .Returns(State(NotifyMode.Live, ValueSource.Configuration, "env-key", "beef",
+                configuredKeyFallback: true, configuredKey: ConfiguredParts()));
+
+        var model = Assert.IsType<NotifyApiKeyFormModel>(Assert.IsType<ViewResult>(await Sut().ApiKey()).Model);
+
+        Assert.Equal(2, model.Version);
+        Assert.False(model.HasExistingKey);
+        Assert.Null(model.StoredKeyLast4);
+        Assert.Equal("beef", model.ConfiguredKeyLast4);
+    }
+
+    [Fact]
+    public async Task ApiKeyGet_WithAStoredAndAConfiguredKey_GivesTheLast4OfEach()
+    {
+        _store.GetAsync(Arg.Any<CancellationToken>()).Returns(Snapshot(hasApiKey: true, last4: "AB12"));
+        _runtime.GetStateAsync(Arg.Any<CancellationToken>())
+            .Returns(State(NotifyMode.Live, ValueSource.Admin, "admin-key", "AB12",
+                configuredKeyFallback: true, configuredKey: ConfiguredParts()));
+
+        var model = Assert.IsType<NotifyApiKeyFormModel>(Assert.IsType<ViewResult>(await Sut().ApiKey()).Model);
+
+        Assert.True(model.HasExistingKey);
+        Assert.Equal("AB12", model.StoredKeyLast4);
+        Assert.Equal("beef", model.ConfiguredKeyLast4);
+        Assert.False(model.StoredKeyUnreadable);
+    }
+
+    [Fact]
+    public async Task ApiKeyGet_WithAnUnreadableStoredKey_SaysSo()
+    {
+        _store.GetAsync(Arg.Any<CancellationToken>()).Returns(Snapshot(hasApiKey: true, last4: "AB12"));
+        _runtime.GetStateAsync(Arg.Any<CancellationToken>())
+            .Returns(State(NotifyMode.NoKey, ValueSource.None, adminKeyUnreadable: true));
+
+        var model = Assert.IsType<NotifyApiKeyFormModel>(Assert.IsType<ViewResult>(await Sut().ApiKey()).Model);
+
+        Assert.True(model.StoredKeyUnreadable);
+        Assert.Equal("AB12", model.StoredKeyLast4);
+    }
+
+    [Fact]
+    public async Task ApiKeyGet_WithNoKeyAnywhere_HasNeitherLast4()
+    {
+        _store.GetAsync(Arg.Any<CancellationToken>()).Returns(Snapshot(hasApiKey: false));
+        _runtime.GetStateAsync(Arg.Any<CancellationToken>()).Returns(State());
+
+        var model = Assert.IsType<NotifyApiKeyFormModel>(Assert.IsType<ViewResult>(await Sut().ApiKey()).Model);
+
+        Assert.False(model.HasExistingKey);
+        Assert.Null(model.StoredKeyLast4);
+        Assert.Null(model.ConfiguredKeyLast4);
+    }
+
+    [Fact]
+    public async Task ApiKeyPost_OnError_StillSaysWhichKeysExist()
+    {
+        _store.GetAsync(Arg.Any<CancellationToken>()).Returns(Snapshot(hasApiKey: true, last4: "AB12"));
+        _runtime.GetStateAsync(Arg.Any<CancellationToken>())
+            .Returns(State(NotifyMode.Live, ValueSource.Admin, "admin-key", "AB12",
+                configuredKeyFallback: true, configuredKey: ConfiguredParts()));
+
+        var model = Assert.IsType<NotifyApiKeyFormModel>(Assert.IsType<ViewResult>(await Sut().ApiKey(0, "")).Model);
+
+        Assert.Equal("AB12", model.StoredKeyLast4);
+        Assert.Equal("beef", model.ConfiguredKeyLast4);
     }
 
     [Fact]
@@ -410,6 +535,24 @@ public sealed class NotifySettingsControllerTests
         Assert.IsType<RedirectResult>(result);
         Assert.Equal("API key removed", sut.TempData["NotifySettingsBannerHeading"] as string);
         Assert.True(sut.TempData["NotifySettingsBannerIsSuccess"] is true);
+    }
+
+    [Fact]
+    public async Task RemovePost_WithAConfiguredKey_SaysTheConfiguredKeyIsUsedAgain()
+    {
+        _runtime.GetStateAsync(Arg.Any<CancellationToken>())
+            .Returns(State(NotifyMode.Live, ValueSource.Admin, "admin-key", "AB12",
+                configuredKeyFallback: true, configuredKey: ConfiguredParts()));
+        _store.RemoveApiKeyAsync(3, "admin-1", true, Arg.Any<CancellationToken>())
+            .Returns(NotifySettingsSaveResult.Saved(4));
+
+        var sut = Sut();
+        await sut.RemoveApiKey(3);
+
+        var body = sut.TempData["NotifySettingsBannerBody"] as string;
+        Assert.NotNull(body);
+        Assert.Contains("configuration", body);
+        Assert.Contains("beef", body);
     }
 
     // ── IDs ────────────────────────────────────────────────────────────────

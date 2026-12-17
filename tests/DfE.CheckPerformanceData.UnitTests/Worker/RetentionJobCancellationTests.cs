@@ -278,17 +278,21 @@ public class RetentionJobCancellationTests
         _settings.GetValueAsync(SettingKeys.DlqAlertRecipients).Returns("a@example.test");
         queue.GetDlqCountAsync(Arg.Any<CancellationToken>()).Returns(5);
         notify.SendDlqThresholdEmailAsync(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>())
-            .Returns(async _ =>
-            {
-                await _cts.CancelAsync();
-                throw new OperationCanceledException(_cts.Token);
-            });
+            .Returns(_ => CancelThenStop());
         var job = new DlqRetentionJob(Scopes, new TestLogger<DlqRetentionJob>(_logger));
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
             () => job.RunOnceAsync(_settings, queue, notify, ClaimingThrottle(), _cts.Token));
 
         Assert.DoesNotContain(_logger.Messages, m => m.Contains("Failed to send the dead-letter alert"));
+
+        // Typed Task<bool> on purpose: an async lambda that only throws is a plain Task, which the
+        // substitute cannot hand back for the Task<bool> send.
+        async Task<bool> CancelThenStop()
+        {
+            await _cts.CancelAsync();
+            throw new OperationCanceledException(_cts.Token);
+        }
     }
 
     // A throttle that always lets the alert go, so these tests reach the send loop.

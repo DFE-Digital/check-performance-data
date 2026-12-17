@@ -34,7 +34,7 @@ public sealed class QueueAdminTopNTests
         adminService.GetTopMessagesAsync(QueueOptions.ZendeskQueue, Arg.Any<int>(), Arg.Any<CancellationToken>())
             .Returns(Array.Empty<QueueMessageSummary>());
 
-        var controller = new QueueAdminController(adminService);
+        var controller = WithRequest(new QueueAdminController(adminService));
 
         var result = await controller.Index();
 
@@ -68,7 +68,7 @@ public sealed class QueueAdminTopNTests
         adminService.GetTopMessagesAsync(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
             .Returns(Array.Empty<QueueMessageSummary>());
 
-        var controller = new QueueAdminController(adminService);
+        var controller = WithRequest(new QueueAdminController(adminService));
 
         await controller.Index();
 
@@ -90,7 +90,7 @@ public sealed class QueueAdminTopNTests
         adminService.GetQueueMessagesPageAsync(QueueOptions.ZendeskQueue, Arg.Any<int>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
             .Returns(new QueueMessagesPage(messages, 2, 1, 20));
 
-        var controller = new QueueAdminController(adminService);
+        var controller = WithRequest(new QueueAdminController(adminService));
 
         var result = await controller.QueueList(QueueOptions.ZendeskQueue);
 
@@ -112,7 +112,7 @@ public sealed class QueueAdminTopNTests
         var settings = Substitute.For<DfE.CheckPerformanceData.Application.Settings.ISettingService>();
         settings.GetIntAsync(DfE.CheckPerformanceData.Application.Settings.SettingKeys.CmsPageLength).Returns(15);
 
-        var controller = new QueueAdminController(adminService, settingService: settings);
+        var controller = WithRequest(new QueueAdminController(adminService, settingService: settings));
 
         var result = await controller.QueueList(QueueOptions.ZendeskQueue, page: 2);
 
@@ -135,7 +135,7 @@ public sealed class QueueAdminTopNTests
     public async Task QueueList_RejectsUnknownQueueName()
     {
         var adminService = Substitute.For<IQueueAdminService>();
-        var controller = new QueueAdminController(adminService);
+        var controller = WithRequest(new QueueAdminController(adminService));
 
         var result = await controller.QueueList("not-a-real-queue");
 
@@ -149,4 +149,14 @@ public sealed class QueueAdminTopNTests
     // The class-level RequireAdminSection gate covers Index, QueueList and every other action.
     // Verified in QueueAdminControllerTests.Controller_Gated_By_RulesEngineQueue_Section — no
     // need to duplicate the assertion here per-action.
+
+    // The pages call Response.NoStore(), so the controller needs a request.
+    private static QueueAdminController WithRequest(QueueAdminController controller)
+    {
+        controller.ControllerContext = new Microsoft.AspNetCore.Mvc.ControllerContext
+        {
+            HttpContext = new Microsoft.AspNetCore.Http.DefaultHttpContext()
+        };
+        return controller;
+    }
 }

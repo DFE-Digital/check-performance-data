@@ -524,6 +524,16 @@ public sealed class NotificationOutboxJob(
             return RowResult.Done;
         }
 
+        // A summary was gathered for the address its subscriber had then. After a move to another
+        // address, the old mailbox may not be theirs, so the summary goes nowhere. Its changes stay
+        // with the skipped row and are not gathered again. This check comes after any lookup at
+        // Notify, so a summary that already went is recorded as Sent.
+        if (recipient.AddressChanged)
+        {
+            await outbox.MarkSkippedAsync(recipient, NotificationRecipientStates.AddressChanged, cancellationToken);
+            return RowResult.Done;
+        }
+
         // A kind with no composer cannot be built by any worker, so retrying would fail the same
         // way. The row is parked instead of left to crash-loop the drain.
         if (!composers.TryGetValue(recipient.Kind, out var composer))

@@ -2383,6 +2383,9 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
 
         Assert.Equal(first.RecipientId, again.RecipientId);
         Assert.Equal(oldEmail, again.Email);
+        // Only a summary is skipped for a changed address. A page-change row goes on to the lookup.
+        Assert.False(again.AddressChanged);
+        Assert.False((await Sut(ctx).RecheckAsync(again))!.AddressChanged);
         await using var verify = Fresh();
         Assert.Equal(oldEmail, (await verify.NotificationSendRecipients.SingleAsync(r => r.Id == first.RecipientId)).SentToEmail);
     }

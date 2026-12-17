@@ -50,6 +50,14 @@ public sealed record ClaimedRecipient
     public bool StillFollowing { get; init; } = true;
 
     /// <summary>
+    /// True for a daily or weekly summary whose subscriber now has another address than the one
+    /// the summary was gathered for. The drain skips the row as
+    /// <see cref="NotificationRecipientStates.AddressChanged"/>: the old mailbox may belong to
+    /// someone else now, and the summary's pages were gathered for it.
+    /// </summary>
+    public bool AddressChanged { get; init; }
+
+    /// <summary>
     /// The client reference of an earlier attempt that GOV.UK Notify gave no clear answer to: a
     /// timeout, a network error or a 5xx. Notify may have sent that email. While this is set, the
     /// drain asks Notify for it before it sends again.

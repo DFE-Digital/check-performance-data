@@ -36,7 +36,12 @@ and two worker replicas.
    (`EmailedAtUtc`, `EmailFailedAtUtc`), so a lost email is sent again on the next sign-up.
 6. **Summaries are gathered, then sent through the same outbox.** `NotificationDigestJob` turns the
    held changes into one summary send for each cadence and period. The run row
-   (`notification_digest_runs`, unique on cadence and period) makes it happen once.
+   (`notification_digest_runs`, unique on cadence and period) makes it happen once. A summary
+   recipient row keeps the address it was gathered for in `sent_to_email`. If the subscriber has
+   another address when the row is claimed or checked again before the send, the summary is not
+   sent. The row becomes Skipped with the reason `AddressChanged`, and its address is cleared. This
+   fails closed: the old mailbox may now belong to someone else. The changes of that summary stay
+   with the skipped row, so the next summary does not gather them again.
 7. **Delivery status is reconciled by polling Notify** (`NotificationStatusReconcileJob`), for
    display and for suppressing an address that bounces.
 

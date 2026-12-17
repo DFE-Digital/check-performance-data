@@ -333,6 +333,91 @@ public sealed class DigestEndToEndTests(PostgresFixture fixture) : IAsyncLifetim
     }
 
     [Fact]
+    public async Task Daily_AddressChangedAfterGather_SkipsTheSummary_AndTheNextSummaryGoesToTheNewAddress()
+    {
+        var first = await LivePageAsync("Gathered for the old address");
+        var second = await LivePageAsync("Changed after the move");
+        var daily = await FollowerAsync(DigestCadence.Daily, first, second);
+
+        await PublishAsync(first);
+        var gathered = await GatherAsync(DigestCadence.Daily, At(3, 16));
+        Assert.Equal(DigestGatherStatus.Queued, gathered.Status);
+
+        // A sign-in moves the subscriber to a new address before the summary is sent.
+        var newEmail = $"moved-{daily.Id:N}@school.test";
+        await using (var ctx = fixture.CreateContext())
+        {
+            await ctx.Subscribers.Where(s => s.Id == daily.Id)
+                .ExecuteUpdateAsync(set => set.SetProperty(s => s.EmailNormalised, newEmail));
+        }
+
+        await DrainAsync();
+
+        // The summary was gathered for the old mailbox. It goes to neither address.
+        Assert.Empty(SentTo(daily.Email));
+        Assert.Empty(SentTo(newEmail));
+        await using (var verify = fixture.CreateContext())
+        {
+            var row = await verify.NotificationSendRecipients.SingleAsync(r => r.NotificationSendId == gathered.SendId);
+            Assert.Equal("Skipped", row.Status);
+            Assert.Equal(NotificationRecipientStates.AddressChanged, row.SkipReason);
+            Assert.Null(row.SentToEmail);
+            Assert.NotNull((await verify.NotificationSends.SingleAsync(s => s.Id == gathered.SendId)).CompletedAtUtc);
+        }
+        Assert.NotNull((await PageSendAsync(first)).CompletedAtUtc);
+
+        // The next summary goes to the new address. It holds the new change only: the skipped
+        // row keeps its own items, so nothing is gathered twice and nothing is left waiting.
+        await PublishAsync(second);
+        var next = await GatherAsync(DigestCadence.Daily, At(3, 17));
+        Assert.Equal(DigestGatherStatus.Queued, next.Status);
+        Assert.Equal(1, next.Recipients);
+        Assert.Equal(1, next.Items);
+        await DrainAsync();
+
+        var mail = Assert.Single(SentTo(newEmail));
+        Assert.Contains("Changed after the move", mail.Body, StringComparison.Ordinal);
+        Assert.DoesNotContain("Gathered for the old address", mail.Body, StringComparison.Ordinal);
+        Assert.Empty(SentTo(daily.Email));
+    }
+
+    // A worker may have sent the summary to the old address before it stopped. The drain asks
+    // Notify about that address first, so a summary that went is recorded as Sent, not skipped.
+    [Fact]
+    public async Task Daily_ReclaimedSummaryNotifyHas_IsSentEvenAfterTheAddressChanged()
+    {
+        var page = await LivePageAsync("Sent before the worker stopped");
+        var daily = await FollowerAsync(DigestCadence.Daily, page);
+        await PublishAsync(page);
+        var gathered = await GatherAsync(DigestCadence.Daily, At(3, 18));
+        Assert.Equal(DigestGatherStatus.Queued, gathered.Status);
+
+        // A worker claimed the row and stopped. Then a sign-in moved the subscriber.
+        await using (var ctx = fixture.CreateContext())
+        {
+            await ctx.NotificationSendRecipients.Where(r => r.NotificationSendId == gathered.SendId)
+                .ExecuteUpdateAsync(set => set
+                    .SetProperty(r => r.Status, "Sending")
+                    .SetProperty(r => r.Attempts, 1)
+                    .SetProperty(r => r.ClaimToken, Guid.NewGuid())
+                    .SetProperty(r => r.ClaimedAtUtc, DateTime.UtcNow.AddHours(-1)));
+            await ctx.Subscribers.Where(s => s.Id == daily.Id)
+                .ExecuteUpdateAsync(set => set.SetProperty(s => s.EmailNormalised, $"moved-{daily.Id:N}@school.test"));
+        }
+        _lookup.FindAcceptedAsync(gathered.SendId!.Value.ToString(), daily.Email, Arg.Any<CancellationToken>())
+            .Returns(new NotifyAcceptedMessage("notify-found", "delivered"));
+
+        await DrainAsync();
+
+        Assert.Empty(_mailer.ReceivedCalls()
+            .Where(c => c.GetMethodInfo().Name == nameof(INotificationMailer.SendRenderedAsync)));
+        await using var verify = fixture.CreateContext();
+        var row = await verify.NotificationSendRecipients.SingleAsync(r => r.NotificationSendId == gathered.SendId);
+        Assert.Equal("Sent", row.Status);
+        Assert.Equal("notify-found", row.NotifyMessageId);
+    }
+
+    [Fact]
     public async Task Daily_UnfollowBetweenPublishAndGather_SendsNothingAndCompletesThePageSend()
     {
         var page = await LivePageAsync("Unfollowed before the summary");

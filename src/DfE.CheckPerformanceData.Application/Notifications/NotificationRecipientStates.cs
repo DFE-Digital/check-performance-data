@@ -16,6 +16,11 @@ public static class NotificationRecipientStates
     /// from filling a mailbox.</summary>
     public const string RecentWelcome = "RecentWelcome";
 
+    /// <summary>The skip reason on a daily or weekly summary row whose subscriber moved to another
+    /// address after the summary was gathered. The summary was gathered for the old address, so it
+    /// is not sent to either address.</summary>
+    public const string AddressChanged = "AddressChanged";
+
     public static string StateLabel(string status) => status switch
     {
         "Pending" => "Waiting",
@@ -54,6 +59,7 @@ public static class NotificationRecipientStates
         HeldForDigest => "Goes in the person's daily or weekly summary",
         RecentWelcome => "The person had a welcome to this list in the last 24 hours",
         "NothingToSend" => "Nothing was waiting for this summary email",
+        AddressChanged => "The person's email address changed after this summary was gathered",
         _ => reason
     };
 

@@ -61,9 +61,10 @@ public interface INotificationOutbox
     /// <summary>
     /// Reads again, just before the row is composed and sent, what can change while a batch is
     /// sent: whether the address is suppressed, whether the person still follows the page or list,
-    /// and whether the subscriber was erased. It also renews the lease, in the same statement.
-    /// Returns the row with fresh <see cref="ClaimedRecipient.Suppressed"/> and
-    /// <see cref="ClaimedRecipient.StillFollowing"/> values, or null when this worker no longer
+    /// whether a summary's subscriber moved to another address, and whether the subscriber was
+    /// erased. It also renews the lease, in the same statement. Returns the row with fresh
+    /// <see cref="ClaimedRecipient.Suppressed"/>, <see cref="ClaimedRecipient.StillFollowing"/> and
+    /// <see cref="ClaimedRecipient.AddressChanged"/> values, or null when this worker no longer
     /// holds the row or its subscriber was erased. The caller then does not send.
     /// </summary>
     Task<ClaimedRecipient?> RecheckAsync(ClaimedRecipient recipient, CancellationToken cancellationToken = default);

@@ -315,7 +315,8 @@ public sealed class NotificationOutbox(IPortalDbContext dbContext, TimeProvider?
                         -- one at Notify (a reclaim, a stored reference, the attempt ceiling) keeps
                         -- the earlier address, so the lookup asks about the right email, and so
                         -- does a summary, which was gathered for that address. Any other attempt
-                        -- goes to the subscriber's address now.
+                        -- goes to the subscriber's address now. A summary whose subscriber has
+                        -- moved to another address comes back as AddressChanged and is not sent.
                         sent_to_email = CASE
                             WHEN c.reclaimed OR r.unconfirmed_client_reference IS NOT NULL
                                  OR r.attempts + 1 > {MaxAttempts}
@@ -349,7 +350,9 @@ public sealed class NotificationOutbox(IPortalDbContext dbContext, TimeProvider?
                         r.attempts > {MaxAttempts}  AS "AtCeiling",
                         COALESCE(r.first_failed_at_utc <= {budgetStart}, FALSE) AS "TimeBudgetSpent",
                         sub.user_sub IS NOT NULL    AS "SignedIn",
-                        -- The same two predicates as RecheckAsync, which reads them again per row.
+                        -- The same three predicates as RecheckAsync, which reads them again per row.
+                        (s.kind IN ({NotificationSendKinds.DailyDigest}, {NotificationSendKinds.WeeklyDigest})
+                         AND r.sent_to_email IS DISTINCT FROM sub.email_normalised) AS "AddressChanged",
                         EXISTS (
                             SELECT 1 FROM subscribers x
                             WHERE x.email_normalised = r.sent_to_email AND x.suppressed_at_utc IS NOT NULL
@@ -388,6 +391,7 @@ public sealed class NotificationOutbox(IPortalDbContext dbContext, TimeProvider?
                     SignedIn = r.SignedIn,
                     Suppressed = r.Suppressed,
                     StillFollowing = r.StillFollowing,
+                    AddressChanged = r.AddressChanged,
                     UnconfirmedClientReference = r.UnconfirmedClientReference,
                     Reclaimed = r.Reclaimed,
                     FirstFailedAtUtc = r.FirstFailedAtUtc,
@@ -432,9 +436,10 @@ public sealed class NotificationOutbox(IPortalDbContext dbContext, TimeProvider?
             .ExecuteUpdateAsync(set => set.SetProperty(r => r.ClaimedAtUtc, now), cancellationToken) > 0;
     }
 
-    // The claim reads the suppression and following state once for the whole batch, and a batch
-    // can take minutes. An unsubscribe, a bounce or an admin suppression in that time is read
-    // here, just before the row is sent. The two predicates are the claim's own. A row whose
+    // The claim reads the suppression, following and address state once for the whole batch, and
+    // a batch can take minutes. An unsubscribe, a bounce, an admin suppression or a move to another
+    // address in that time is read here, just before the row is sent. The predicates are the
+    // claim's own. A row whose
     // subscriber was erased has no subscriber to join, so no row comes back, as for a lost claim.
     public async Task<ClaimedRecipient?> RecheckAsync(
         ClaimedRecipient recipient, CancellationToken cancellationToken = default)
@@ -450,6 +455,8 @@ public sealed class NotificationOutbox(IPortalDbContext dbContext, TimeProvider?
                   AND s.id = r.notification_send_id
                   AND sub.id = r.subscriber_id
                 RETURNING
+                    (s.kind IN ({NotificationSendKinds.DailyDigest}, {NotificationSendKinds.WeeklyDigest})
+                     AND r.sent_to_email IS DISTINCT FROM sub.email_normalised) AS "AddressChanged",
                     EXISTS (
                         SELECT 1 FROM subscribers x
                         WHERE x.email_normalised = r.sent_to_email AND x.suppressed_at_utc IS NOT NULL
@@ -473,7 +480,12 @@ public sealed class NotificationOutbox(IPortalDbContext dbContext, TimeProvider?
 
         return fresh.Count == 0
             ? null
-            : recipient with { Suppressed = fresh[0].Suppressed, StillFollowing = fresh[0].StillFollowing };
+            : recipient with
+            {
+                Suppressed = fresh[0].Suppressed,
+                StillFollowing = fresh[0].StillFollowing,
+                AddressChanged = fresh[0].AddressChanged
+            };
     }
 
     public Task<bool> MarkFailedAsync(
@@ -737,13 +749,17 @@ public sealed class NotificationOutbox(IPortalDbContext dbContext, TimeProvider?
             .Where(r => r.Id == recipient.RecipientId && r.SubscriberId == null)
             .ExecuteUpdateAsync(set => set.SetProperty(r => r.SentToEmail, (string?)null), cancellationToken);
 
+    // A summary skipped because its subscriber moved address went to no one, so the row has no
+    // use for the old address and drops it in the same statement.
     public async Task<bool> MarkSkippedAsync(
         ClaimedRecipient recipient, string reason, CancellationToken cancellationToken = default)
     {
+        var forgetAddress = reason == NotificationRecipientStates.AddressChanged;
         var changed = await StillClaimed(recipient)
             .ExecuteUpdateAsync(set => set
                 .SetProperty(r => r.Status, "Skipped")
-                .SetProperty(r => r.SkipReason, reason),
+                .SetProperty(r => r.SkipReason, reason)
+                .SetProperty(r => r.SentToEmail, r => forgetAddress ? null : r.SentToEmail),
                 cancellationToken) > 0;
 
         if (changed)
@@ -995,6 +1011,7 @@ public sealed class NotificationOutbox(IPortalDbContext dbContext, TimeProvider?
 
     private sealed class RecheckedRow
     {
+        public bool AddressChanged { get; set; }
         public bool Suppressed { get; set; }
         public bool StillFollowing { get; set; }
     }
@@ -1017,6 +1034,7 @@ public sealed class NotificationOutbox(IPortalDbContext dbContext, TimeProvider?
         public bool SignedIn { get; set; }
         public bool Suppressed { get; set; }
         public bool StillFollowing { get; set; }
+        public bool AddressChanged { get; set; }
         public string? UnconfirmedClientReference { get; set; }
         public bool Reclaimed { get; set; }
         public DateTime? FirstFailedAtUtc { get; set; }

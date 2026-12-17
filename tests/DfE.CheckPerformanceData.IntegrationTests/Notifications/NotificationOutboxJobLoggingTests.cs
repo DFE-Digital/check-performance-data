@@ -79,4 +79,44 @@ public sealed partial class NotificationOutboxJobTests
         var row = await RowAsync(sendId);
         Assert.DoesNotContain(LeakedAddress, row.LastError ?? string.Empty);
     }
+
+    [Fact]
+    public async Task ARecordingFailureWithTheAddress_IsLoggedAsAWarningWithoutIt()
+    {
+        var sendId = await SeedSendAsync(watchers: 1);
+        var logger = new CapturingLogger();
+        await using var services = BuildServices(markSentFailures: 1, logger: logger);
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        Assert.Equal("Sent", (await OnlyRecipientAsync(sendId)).Status);
+        AssertNoLogHoldsTheAddress(logger);
+    }
+
+    [Fact]
+    public async Task ARecordingFailureThatKeepsHappeningWithTheAddress_IsLoggedAsAnErrorWithoutIt()
+    {
+        await SeedSendAsync(watchers: 1);
+        var logger = new CapturingLogger();
+        await using var services = BuildServices(markSentFailures: 5, logger: logger);
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        AssertNoLogHoldsTheAddress(logger);
+    }
+
+    [Fact]
+    public async Task AFailureEndingTheEarlierPreferencesLinksWithTheAddress_IsLoggedWithoutIt()
+    {
+        var sendId = await SeedSendAsync(watchers: 1, signedIn: false, body: ManageBody);
+        await BackdateSendAsync(sendId, TimeSpan.FromHours(1));
+        await MintPreferencesLinkAsync(_subscriberIds[0], TimeSpan.FromDays(1));
+        var logger = new CapturingLogger();
+        await using var services = BuildServices(revokeFails: true, logger: logger);
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        Assert.Contains(logger.Entries, e => e.Message.Contains("earlier preferences links"));
+        AssertNoLogHoldsTheAddress(logger);
+    }
 }

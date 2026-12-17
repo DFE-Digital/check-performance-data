@@ -134,7 +134,10 @@ public sealed class DevImpersonationEmailController(
         catch (Exception ex)
         {
             // The cookie is already set, and that is what new subscriptions and test sends read.
-            logger.LogWarning(ex, "Failed to move the impersonated subscriber onto the replacement address.");
+            // The exception is not logged whole: its message can hold the address.
+            logger.LogWarning(
+                "Failed to move the impersonated subscriber onto the replacement address. {ExceptionType}: {Error}",
+                ex.GetType().Name, SendErrorText.Redact(ex.Message));
         }
     }
 

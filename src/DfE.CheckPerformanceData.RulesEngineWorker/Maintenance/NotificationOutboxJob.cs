@@ -706,8 +706,10 @@ public sealed class NotificationOutboxJob(
         }
         catch (Exception ex)
         {
-            logger.LogWarning(ex,
-                "Could not end the earlier preferences links for recipient {RecipientId}", recipient.RecipientId);
+            // The exception is not logged whole: its message can hold the address.
+            logger.LogWarning(
+                "Could not end the earlier preferences links for recipient {RecipientId}. {ExceptionType}: {Error}",
+                recipient.RecipientId, ex.GetType().Name, SendErrorText.Redact(ex.Message));
         }
     }
 
@@ -736,15 +738,16 @@ public sealed class NotificationOutboxJob(
             }
             catch (Exception ex) when (attempt == 1)
             {
-                logger.LogWarning(ex,
-                    "Could not record notification recipient {RecipientId} as sent; trying once more",
-                    recipient.RecipientId);
+                logger.LogWarning(
+                    "Could not record notification recipient {RecipientId} as sent; trying once more. {ExceptionType}: {Error}",
+                    recipient.RecipientId, ex.GetType().Name, SendErrorText.Redact(ex.Message));
             }
             catch (Exception ex)
             {
-                logger.LogError(ex,
+                logger.LogError(
                     "Notification recipient {RecipientId} was sent but could not be recorded. It stays Sending " +
-                    "until its lease expires, and then GOV.UK Notify is asked for the email", recipient.RecipientId);
+                    "until its lease expires, and then GOV.UK Notify is asked for the email. {ExceptionType}: {Error}",
+                    recipient.RecipientId, ex.GetType().Name, SendErrorText.Redact(ex.Message));
             }
         }
 

@@ -12,6 +12,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.ViewFeatures;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 
@@ -28,7 +29,8 @@ public sealed class DevImpersonationEmailControllerTests
         bool devToolsEnabled = true,
         string? cookieEmail = null,
         string authenticationType = DevImpersonationConstants.Scheme,
-        string? roleCookie = null)
+        string? roleCookie = null,
+        ILogger<DevImpersonationEmailController>? logger = null)
     {
         var env = Substitute.For<IHostEnvironment>();
         env.EnvironmentName.Returns(environmentName);
@@ -56,7 +58,7 @@ public sealed class DevImpersonationEmailControllerTests
         if (cookies.Count > 0) http.Request.Headers.Cookie = string.Join("; ", cookies);
 
         var controller = new DevImpersonationEmailController(
-            config, env, _reconciler, NullLogger<DevImpersonationEmailController>.Instance)
+            config, env, _reconciler, logger ?? NullLogger<DevImpersonationEmailController>.Instance)
         {
             ControllerContext = new ControllerContext { HttpContext = http }
         };
@@ -211,6 +213,35 @@ public sealed class DevImpersonationEmailControllerTests
 
         Assert.IsType<RedirectResult>(result);
         Assert.NotNull(SetCookieHeader(sut));
+    }
+
+    [Fact]
+    public async Task Save_WhenMovingTheSubscriberFailsWithTheAddress_LogsNoExceptionAndNoAddress()
+    {
+        const string address = "jo@example.org";
+        _reconciler.ReconcileAsync(Arg.Any<SubscriberIdentity>(), Arg.Any<CancellationToken>())
+            .Returns<Task<ReconcileOutcome>>(_ => throw new InvalidOperationException($"no row for {address}"));
+        var logger = new CapturingLogger();
+
+        await Sut(logger: logger).Save(address, CancellationToken.None);
+
+        var entry = Assert.Single(logger.Entries);
+        Assert.Null(entry.Exception);
+        Assert.DoesNotContain(address, entry.Message);
+        Assert.Contains(nameof(InvalidOperationException), entry.Message);
+    }
+
+    private sealed class CapturingLogger : ILogger<DevImpersonationEmailController>
+    {
+        public List<(string Message, Exception? Exception)> Entries { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter) =>
+            Entries.Add((formatter(state, exception), exception));
     }
 
     // ── Remove ──────────────────────────────────────────────────────────────

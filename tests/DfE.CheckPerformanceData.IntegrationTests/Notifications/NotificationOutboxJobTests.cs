@@ -125,7 +125,7 @@ public sealed partial class NotificationOutboxJobTests(PostgresFixture fixture) 
         IEmailTemplateService? templates = null, ILogger<NotificationOutboxJob>? logger = null,
         int markSentFailures = 0, NotifyChannel? notifyChannel = null, IEmailLog? emailLog = null,
         TimeProvider? clock = null, bool releaseFails = false, Func<bool>? sendingOn = null,
-        INotificationMailer? mailer = null, bool markSentLost = false)
+        INotificationMailer? mailer = null, bool markSentLost = false, bool revokeFails = false)
     {
         var services = new ServiceCollection();
         if (clock is not null) services.AddSingleton(clock);
@@ -139,7 +139,15 @@ public sealed partial class NotificationOutboxJobTests(PostgresFixture fixture) 
             new MarkSentFailsOutbox(sp.GetRequiredService<NotificationOutbox>(), failuresLeft, releaseFails, markSentLost));
         if (templates is null) services.AddScoped<IEmailTemplateService, EmailTemplateService>();
         else services.AddSingleton(templates);
-        services.AddScoped<ISubscriberTokenService, SubscriberTokenService>();
+        if (revokeFails)
+        {
+            services.AddScoped<ISubscriberTokenService>(sp =>
+                new RevokeFailsTokens(new SubscriberTokenService(sp.GetRequiredService<DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext>())));
+        }
+        else
+        {
+            services.AddScoped<ISubscriberTokenService, SubscriberTokenService>();
+        }
         services.AddScoped<INotificationEmailComposer, PageChangedEmailComposer>();
         services.AddScoped<IListWelcomeDetailsReader, ListWelcomeDetailsReader>();
         services.AddScoped<INotificationEmailComposer, ListWelcomeEmailComposer>();
@@ -3203,6 +3211,33 @@ public sealed partial class NotificationOutboxJobTests(PostgresFixture fixture) 
         Assert.Equal(2, rows.Count(r => r.Status == "Pending" && r.Attempts == 0));
     }
 
+    // Delegates to the real token service, except that ending the earlier preferences links throws
+    // with the address in the message.
+    private sealed class RevokeFailsTokens(SubscriberTokenService inner) : ISubscriberTokenService
+    {
+        public Task<string> MintAsync(
+            Guid subscriberId, SubscriberTokenScope scope, Guid? pageNodeId = null, Guid? mailingListId = null,
+            CancellationToken cancellationToken = default) =>
+            inner.MintAsync(subscriberId, scope, pageNodeId, mailingListId, cancellationToken);
+
+        public Task<UnsubscribeTarget?> DescribeAsync(string token, CancellationToken cancellationToken = default) =>
+            inner.DescribeAsync(token, cancellationToken);
+
+        public Task<bool> RedeemAsync(string token, CancellationToken cancellationToken = default) =>
+            inner.RedeemAsync(token, cancellationToken);
+
+        public Task RevokeAsync(string token, CancellationToken cancellationToken = default) =>
+            inner.RevokeAsync(token, cancellationToken);
+
+        public Task RevokeEarlierPreferencesLinksAsync(
+            IReadOnlyCollection<string> sentTokens, Guid sendId, CancellationToken cancellationToken = default) =>
+            throw new InvalidOperationException($"database unavailable for {LeakedAddress}");
+
+        public Task RevokePreferencesLinksBeforeAsync(
+            IReadOnlyCollection<string> sentTokens, CancellationToken cancellationToken = default) =>
+            inner.RevokePreferencesLinksBeforeAsync(sentTokens, cancellationToken);
+    }
+
     // Delegates to the real outbox, except that MarkSentAsync throws while failures are left.
     private sealed class MarkSentFailsOutbox(NotificationOutbox inner, int[] failuresLeft, bool releaseFails = false,
         bool markSentLost = false)
@@ -3230,7 +3265,7 @@ public sealed partial class NotificationOutboxJobTests(PostgresFixture fixture) 
             if (failuresLeft[0] > 0)
             {
                 failuresLeft[0]--;
-                throw new InvalidOperationException("database unavailable");
+                throw new InvalidOperationException($"database unavailable for {LeakedAddress}");
             }
 
             // The claim ran out while the email was in flight: another worker holds the row.

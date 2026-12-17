@@ -124,8 +124,8 @@ public static partial class EmailTemplateRenderer
     }
 
     /// <summary>Names of link placeholders in <paramref name="text"/> that are not the whole
-    /// destination of a Markdown link (<c>](</c>, the placeholder, then <c>)</c>) and do not stand
-    /// alone on a line. Such a placeholder could be built into another site's address.</summary>
+    /// address of a Markdown link, or standing apart, and instead touch other
+    /// characters. Such a placeholder could be built into another site's address.</summary>
     public static IReadOnlyList<string> MisplacedLinkPlaceholders(string text, EmailTriggerDefinition? definition)
     {
         if (string.IsNullOrEmpty(text) || definition is null) return [];
@@ -144,21 +144,19 @@ public static partial class EmailTemplateRenderer
         return found;
     }
 
-    // The whole destination of a Markdown link, or the only thing on its line.
+    // A link placeholder may not touch another address. Before it: the start, white space, or an
+    // opening bracket or quote. After it: the end, white space, a closing bracket, or sentence
+    // punctuation that ends the sentence. "{{Name}}.example.com" and "?u={{Name}}" are refused.
     private static bool IsWellPlacedLink(string text, Match match)
     {
         var start = match.Index;
         var end = match.Index + match.Length;
 
-        if (start >= 2 && text[start - 2] == ']' && text[start - 1] == '(' && end < text.Length && text[end] == ')')
-        {
-            return true;
-        }
+        var beforeOk = start == 0 || char.IsWhiteSpace(text[start - 1]) || "([\"'".Contains(text[start - 1]);
+        if (!beforeOk) return false;
 
-        var lineStart = start == 0 ? 0 : text.LastIndexOf('\n', start - 1) + 1;
-        var lineEnd = text.IndexOf('\n', end);
-        if (lineEnd < 0) lineEnd = text.Length;
-        return string.IsNullOrWhiteSpace(text[lineStart..start]) && string.IsNullOrWhiteSpace(text[end..lineEnd]);
+        if (end >= text.Length || char.IsWhiteSpace(text[end]) || text[end] is ')' or '"' or '\'') return true;
+        return ".,;:!?".Contains(text[end]) && (end + 1 >= text.Length || char.IsWhiteSpace(text[end + 1]));
     }
 
     /// <summary>True when <paramref name="text"/> holds a curly bracket that is not part of a whole

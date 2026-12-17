@@ -160,7 +160,7 @@ public static class EmailTemplateValidator
             errors.Add(new TemplateValidationError(
                 field,
                 $"{{{{{name}}}}} must be the whole address of a link, like [words for the link]({{{{{name}}}}}), " +
-                "or sit on its own line. Do not put it inside another web address or among other text, " +
+                $"or stand apart in a sentence, for example: To stop these emails, go to {{{{{name}}}}}. Do not join it to a web address or other characters, " +
                 "because it is a private link for the person who gets the email"));
         }
 

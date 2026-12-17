@@ -13,12 +13,13 @@ public sealed class EmailTemplateLinkPlacementTests
         { EmailTemplateTriggers.PagePublished, "[Manage](https://tracker.example/r?u={{ManageUrl}})", "ManageUrl" },
         { EmailTemplateTriggers.PagePublished, "[Manage](https://tracker.example/{{ManageUrl}}/x)", "ManageUrl" },
         { EmailTemplateTriggers.PagePublished, "https://tracker.example/r?u={{UnsubscribeUrl}}", "UnsubscribeUrl" },
-        { EmailTemplateTriggers.PagePublished, "Go to {{ManageUrl}} now", "ManageUrl" },
         { EmailTemplateTriggers.PagePublished, "[{{ManageUrl}}](https://evil.example)", "ManageUrl" },
         { EmailTemplateTriggers.PagePublished, "<{{ManageUrl}}>", "ManageUrl" },
+        { EmailTemplateTriggers.PagePublished, "{{ManageUrl}}&x=1", "ManageUrl" },
+        { EmailTemplateTriggers.PagePublished, "Go {{ManageUrl}}.evil.example", "ManageUrl" },
+        { EmailTemplateTriggers.PagePublished, "Go {{ManageUrl}}?x=1", "ManageUrl" },
+        { EmailTemplateTriggers.PagePublished, "x{{ManageUrl}}", "ManageUrl" },
         { EmailTemplateTriggers.PagePublished, "[Manage]({{ManageUrl}}?next=https://evil.example)", "ManageUrl" },
-        { EmailTemplateTriggers.PagePublished, "[Manage]({{ManageUrl}} \"title\")", "ManageUrl" },
-        { EmailTemplateTriggers.PagePublished, "[Manage]( {{ManageUrl}})", "ManageUrl" },
         { EmailTemplateTriggers.PagePublished, "[a]({{PageUrl}}) and https://x.example/?u={{PageUrl}}", "PageUrl" },
         { EmailTemplateTriggers.ListSignupConfirmation, "[Confirm](https://t.example/r?u={{ConfirmUrl}})", "ConfirmUrl" },
     };
@@ -31,7 +32,7 @@ public sealed class EmailTemplateLinkPlacementTests
 
         var error = Assert.Single(errors, e => e.Field == "Body" && e.Message.Contains($"{{{{{name}}}}}"));
         Assert.Contains($"[words for the link]({{{{{name}}}}})", error.Message);
-        Assert.Contains("own line", error.Message);
+        Assert.Contains("stand apart", error.Message);
     }
 
     [Theory]
@@ -39,13 +40,18 @@ public sealed class EmailTemplateLinkPlacementTests
     [InlineData("[A]({{ManageUrl}}) or [B]({{UnsubscribeUrl}}).")]
     [InlineData("Manage:\n\n{{ManageUrl}}\n\nThanks")]
     [InlineData("{{ManageUrl}}")]
+    [InlineData("To stop these emails, go to {{UnsubscribeUrl}}.")]
+    [InlineData("Go to {{ManageUrl}} now")]
+    [InlineData("(see {{ManageUrl}}) or \"{{UnsubscribeUrl}}\"")]
+    [InlineData("Link: {{ManageUrl}}, then more; {{UnsubscribeUrl}}!")]
+    [InlineData("[Manage]({{ManageUrl}} \"title\")")]
     [InlineData("^ [Manage]({{ManageUrl}})")]
-    public void ALinkPlaceholderThatIsTheWholeDestinationOrOnItsOwnLine_IsAccepted(string body)
+    public void ALinkPlaceholderApartFromOtherAddresses_IsAccepted(string body)
     {
         var errors = EmailTemplateValidator.Validate(
             EmailTemplateTriggers.PagePublished, "Subject", body, forPublish: false);
 
-        Assert.DoesNotContain(errors, e => e.Message.Contains("own line"));
+        Assert.DoesNotContain(errors, e => e.Message.Contains("stand apart"));
     }
 
     [Fact]
@@ -55,7 +61,7 @@ public sealed class EmailTemplateLinkPlacementTests
             EmailTemplateTriggers.PagePublished, "Subject",
             "[Page]({{PageUrl}})\n[x](https://t.example/?u={{ManageUrl}})", forPublish: true);
 
-        Assert.Contains(errors, e => e.Message.Contains("{{ManageUrl}}") && e.Message.Contains("own line"));
+        Assert.Contains(errors, e => e.Message.Contains("{{ManageUrl}}") && e.Message.Contains("stand apart"));
     }
 
     [Fact]
@@ -72,7 +78,7 @@ public sealed class EmailTemplateLinkPlacementTests
 
     [Theory]
     [InlineData("[Manage](https://tracker.example/r?u={{ManageUrl}})")]
-    [InlineData("Go to {{ManageUrl}} now")]
+    [InlineData("{{ManageUrl}}&x=1")]
     public void TheRenderer_RefusesAMisplacedLink_AndMarksTheEmailNotSendable(string body)
     {
         var values = new Dictionary<string, string?>

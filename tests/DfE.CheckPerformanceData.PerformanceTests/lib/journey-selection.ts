@@ -10,6 +10,10 @@ import type {
     WindowKey,
 } from "../types/window.ts";
 
+import {
+    ALL_WINDOWS,
+} from "./window-selection.ts";
+
 /* Upper bound on each weight and on the total, so the schedule stays small. */
 const MAX_WEIGHT = 1000;
 const MAX_TOTAL_WEIGHT = 10000;
@@ -71,18 +75,31 @@ export function windowOf(
 }
 
 /**
+ * Returns journeys in the selected checking windows.
+ */
+export function journeysInWindows(
+    windows: readonly WindowKey[]
+): JourneyConfig[] {
+    return journeyRegistry.filter(
+        (journey) => windows.includes(windowOf(journey))
+    );
+}
+
+/**
  * Default load mix. Gives every journey weight 1, so
  * each journey runs equally often.
  *
  * PROVISIONAL: a starting point, not an agreed traffic
  * distribution. Override with JOURNEY_WEIGHTS.
  */
-export function defaultLoadWeights():
+export function defaultLoadWeights(
+    windows: readonly WindowKey[] = ALL_WINDOWS
+):
     Record<string, number> {
 
     const weights: Record<string, number> = {};
 
-    for (const journey of journeyRegistry) {
+    for (const journey of journeysInWindows(windows)) {
         weights[journey.id] = 1;
     }
 
@@ -95,7 +112,8 @@ export function defaultLoadWeights():
  * not listed get weight 0.
  */
 export function parseJourneyWeights(
-    text: string
+    text: string,
+    windows: readonly WindowKey[] = ALL_WINDOWS
 ): Record<string, number> {
     let parsed: unknown;
 
@@ -120,12 +138,12 @@ export function parseJourneyWeights(
 
     const weights: Record<string, number> = {};
 
-    for (const journey of journeyRegistry) {
+    for (const journey of journeysInWindows(windows)) {
         weights[journey.id] = 0;
     }
 
     for (const [id, value] of Object.entries(parsed)) {
-        findJourney(id);
+        const journey = findJourney(id);
 
         if (
             typeof value !== "number" ||
@@ -135,6 +153,13 @@ export function parseJourneyWeights(
         ) {
             throw new Error(
                 `Weight for "${id}" must be an integer from 0 to ${MAX_WEIGHT}`
+            );
+        }
+
+        if (!windows.includes(windowOf(journey))) {
+            throw new Error(
+                `Journey "${id}" uses window "${windowOf(journey)}". ` +
+                `It is not selected by JOURNEY_WINDOWS.`
             );
         }
 
@@ -151,11 +176,12 @@ export function parseJourneyWeights(
  * schedule.
  */
 export function buildSchedule(
-    weights: Record<string, number>
+    weights: Record<string, number>,
+    windows: readonly WindowKey[] = ALL_WINDOWS
 ): JourneyConfig[] {
     const schedule: JourneyConfig[] = [];
 
-    for (const journey of journeyRegistry) {
+    for (const journey of journeysInWindows(windows)) {
         const weight = weights[journey.id] ?? 0;
 
         for (let index = 0; index < weight; index++) {

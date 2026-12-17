@@ -38,6 +38,11 @@ import {
     WINDOW_PROFILES,
 } from "./windows.ts";
 
+import {
+    ALL_WINDOWS,
+    resolveWindowKeys,
+} from "./window-selection.ts";
+
 import type {
     WindowKey,
 } from "../types/window.ts";
@@ -107,22 +112,17 @@ const ZIP_CENTRAL_HEADER_LENGTH = 46;
 const ZIP32_SENTINEL_16 = 0xffff;
 const ZIP32_SENTINEL_32 = 0xffffffff;
 
-const ALL_WINDOWS = Object.keys(WINDOW_PROFILES) as WindowKey[];
-
 /* Variables read by resolveDownloadTargets(). */
 export const DOWNLOAD_TARGET_VARIABLES = [
     "DOWNLOAD_WINDOWS",
     "DOWNLOAD_KINDS",
 ];
 
-function listFrom<T extends string>(
-    name: string,
-    allowed: readonly T[]
-): T[] {
-    const text = env(name);
+function listDownloadKinds(): DownloadKind[] {
+    const text = env("DOWNLOAD_KINDS");
 
     if (text === undefined) {
-        return [...allowed];
+        return [...DOWNLOAD_KINDS];
     }
 
     const values = [...new Set(
@@ -130,15 +130,15 @@ function listFrom<T extends string>(
     )];
 
     for (const value of values) {
-        if (!(allowed as readonly string[]).includes(value)) {
+        if (!(DOWNLOAD_KINDS as readonly string[]).includes(value)) {
             throw new Error(
-                `${name} has an unknown value "${value}". ` +
-                `Use a comma-separated list of: ${allowed.join(", ")}`
+                `DOWNLOAD_KINDS has an unknown value "${value}". ` +
+                `Use a comma-separated list of: ${DOWNLOAD_KINDS.join(", ")}`
             );
         }
     }
 
-    return values as T[];
+    return values as DownloadKind[];
 }
 
 /**
@@ -146,8 +146,8 @@ function listFrom<T extends string>(
  * DOWNLOAD_WINDOWS and DOWNLOAD_KINDS. Both default to all.
  */
 export function resolveDownloadTargets(): DownloadTarget[] {
-    const windows = listFrom("DOWNLOAD_WINDOWS", ALL_WINDOWS);
-    const kinds = listFrom("DOWNLOAD_KINDS", DOWNLOAD_KINDS);
+    const windows = resolveWindowKeys("DOWNLOAD_WINDOWS");
+    const kinds = listDownloadKinds();
 
     return kinds.flatMap((kind) =>
         windows.map((window) => ({ window, kind }))

@@ -287,6 +287,18 @@ public sealed class DevImpersonationEmailControllerTests
     }
 
     [Fact]
+    public async Task Remove_SetsNoStoreOnTheResponse_AndIsMarkedForIt()
+    {
+        var sut = Sut(cookieEmail: "jo@example.org");
+
+        await sut.Remove(CancellationToken.None);
+
+        Assert.Contains("no-store", sut.Response.Headers.CacheControl.ToString());
+        Assert.NotNull(typeof(DevImpersonationEmailController).GetMethod(nameof(DevImpersonationEmailController.Remove))!
+            .GetCustomAttribute<DfE.CheckPerformanceData.Web.Extensions.RequiresNoStoreAttribute>());
+    }
+
+    [Fact]
     public async Task Save_AnUnusableAddress_SetsNoStoreOnTheReRender()
     {
         var sut = Sut();

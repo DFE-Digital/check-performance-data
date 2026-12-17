@@ -3,6 +3,7 @@ using DfE.CheckPerformanceData.Application.Notify;
 using DfE.CheckPerformanceData.Application.Settings;
 using DfE.CheckPerformanceData.Web.Admin;
 using DfE.CheckPerformanceData.Web.Admin.Nav;
+using DfE.CheckPerformanceData.Web.Extensions;
 using Microsoft.AspNetCore.Mvc;
 
 namespace DfE.CheckPerformanceData.Web.Controllers;
@@ -32,8 +33,12 @@ public sealed class DevNotifyDigestController(
 
     [HttpPost("dev/notify/digest")]
     [ValidateAntiForgeryToken]
+    [RequiresNoStore]
     public async Task<IActionResult> Run(string? cadence, CancellationToken cancellationToken)
     {
+        // The response names the send that the run queued, so it must not stay in a shared cache.
+        Response.NoStore();
+
         if (!IsAllowed) return NotFound();
         // With a real Notify key and sending on, this would queue a second summary to real
         // subscribers for a period that was already sent. Same guard as DevNotifyEmailsController.

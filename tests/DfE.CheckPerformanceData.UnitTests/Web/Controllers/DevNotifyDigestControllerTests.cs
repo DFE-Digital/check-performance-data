@@ -131,4 +131,19 @@ public sealed class DevNotifyDigestControllerTests
 
         Assert.NotNull(check);
     }
+
+    // The response names the send that a run queued, so a shared cache must not keep it.
+    [Fact]
+    public async Task Run_SetsNoStoreOnTheResponse_AndIsMarkedForIt()
+    {
+        _runner.RunNowAsync(DigestCadence.Daily, Arg.Any<CancellationToken>())
+            .Returns(new DigestGatherResult(DigestCadence.Daily, DigestGatherStatus.Queued, Guid.NewGuid(), Recipients: 2, Items: 3));
+        var sut = Sut();
+
+        await sut.Run(DigestCadence.Daily, CancellationToken.None);
+
+        Assert.Contains("no-store", sut.Response.Headers.CacheControl.ToString());
+        Assert.NotNull(typeof(DevNotifyDigestController).GetMethod(nameof(DevNotifyDigestController.Run))!
+            .GetCustomAttribute<DfE.CheckPerformanceData.Web.Extensions.RequiresNoStoreAttribute>());
+    }
 }

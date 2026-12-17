@@ -89,8 +89,12 @@ public sealed class DevImpersonationEmailController(
 
     [HttpPost(FormPath + "/remove")]
     [ValidateAntiForgeryToken]
+    [RequiresNoStore]
     public async Task<IActionResult> Remove(CancellationToken cancellationToken)
     {
+        // The redirect banner names the address in use, so it must not stay in a shared cache.
+        Response.NoStore();
+
         if (!IsAvailable) return NotFound();
 
         Response.Cookies.Delete(DevImpersonationConstants.EmailCookieName);

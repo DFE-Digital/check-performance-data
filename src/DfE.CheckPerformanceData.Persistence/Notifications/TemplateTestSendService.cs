@@ -22,7 +22,6 @@ public sealed class TemplateTestSendService : ITemplateTestSendService
     private const string AuditAction = "SendTest";
     private const string ClientReference = "template-test-send";
 
-    private static readonly JsonSerializerOptions AuditJsonOptions = new() { PropertyNameCaseInsensitive = true };
 
     private readonly IPortalDbContext _dbContext;
     private readonly IEmailTemplateService _templates;
@@ -209,10 +208,10 @@ public sealed class TemplateTestSendService : ITemplateTestSendService
         var records = new List<TemplateTestSendRecord>(rows.Count);
         foreach (var row in rows)
         {
-            TestSendAuditPayload? payload;
+            TemplateTestSendAuditPayload? payload;
             try
             {
-                payload = JsonSerializer.Deserialize<TestSendAuditPayload>(row.NewValues ?? string.Empty, AuditJsonOptions);
+                payload = TemplateTestSendAuditPayload.Parse(row.NewValues ?? string.Empty);
             }
             catch (JsonException ex)
             {
@@ -332,19 +331,17 @@ public sealed class TemplateTestSendService : ITemplateTestSendService
         TemplateTestSendStatus status, CancellationToken cancellationToken)
     {
         var state = await _runtime.GetStateAsync(cancellationToken);
-        var payload = JsonSerializer.Serialize(new
-        {
-            templateKey = row.EmailTemplate.Key,
-            templateId = row.EmailTemplateId,
-            versionId = row.VersionId,
-            environment = _environment.Name,
-            serviceLabel = state.ServiceLabel,
-            recipientKind = isSelf ? "Self" : "Typed",
-            recipientHash = hash,
-            recipientMasked = masked,
-            sentBy = sender.DisplayName,
-            outcome = status.ToString()
-        });
+        var payload = new TemplateTestSendAuditPayload(
+            TemplateKey: row.EmailTemplate.Key,
+            TemplateId: row.EmailTemplateId,
+            VersionId: row.VersionId,
+            Environment: _environment.Name,
+            ServiceLabel: state.ServiceLabel,
+            RecipientKind: isSelf ? "Self" : "Typed",
+            RecipientHash: hash,
+            RecipientMasked: masked,
+            SentBy: sender.DisplayName,
+            Outcome: status.ToString()).Serialize();
 
         _dbContext.AuditEntries.Add(new AuditEntry
         {
@@ -374,10 +371,4 @@ public sealed class TemplateTestSendService : ITemplateTestSendService
             (await _dbContext.EmailTemplates.Where(t => t.Id == templateId).Select(t => t.Key).SingleAsync(ct)), ct);
         return summary?.PublishedVersion == versionId;
     }
-
-    // camelCase to match how JsonSerializer.Serialize wrote the anonymous object above;
-    // PropertyNameCaseInsensitive means the PascalCase properties here still bind to it.
-    private sealed record TestSendAuditPayload(
-        string? TemplateKey, Guid TemplateId, int VersionId, string? Environment, string? ServiceLabel,
-        string? RecipientKind, string? RecipientHash, string? RecipientMasked, string? SentBy, string? Outcome);
 }

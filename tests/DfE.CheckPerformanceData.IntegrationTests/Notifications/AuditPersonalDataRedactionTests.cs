@@ -111,10 +111,9 @@ public sealed class AuditPersonalDataRedactionTests(PostgresFixture fixture) : I
         var changed = identity with { DisplayName = "Ottoline Vasquez-Hart" };
         await using (var ctx = fixture.CreateContext())
         {
-            // Re-joining the same list is a no-op subscription-wise, but EnsureSubscriberAsync
-            // still refreshes the snapshot row every call, which is the Modified path this test
-            // pins.
-            await new SubscriptionService(ctx).JoinListAsync(changed, listKey);
+            // Sign-in refreshes the snapshot row (a later follow or join only notes last-seen),
+            // which is the Modified path this test pins.
+            await new SubscriberReconciler(ctx, NullLogger<SubscriberReconciler>.Instance).ReconcileAsync(changed);
         }
 
         await using var readCtx = fixture.CreateContext();

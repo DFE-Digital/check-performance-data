@@ -206,63 +206,37 @@ public sealed class SubscriberReconciler(IPortalDbContext dbContext, ILogger<Sub
         }
     }
 
-    // The suppression sits on the address, not the person: a move onto a different address is not
-    // evidence the old mailbox recovered, but it is evidence the new one is not known-bad, so this
-    // row's own pause is lifted rather than carried onto an address that never bounced. Audited the
-    // same way an admin's own lift is, with no address in it.
-    //
-    // Reason-aware: a manual turn-off is not evidence about any address, old or new. Only the two
-    // bounce-derived reasons are lifted by an address move.
-    private void LiftBounceSuppressionOnMove(Subscriber subscriber, string email, string actorUserSub)
+    private void Refresh(Subscriber subscriber, SubscriberIdentity identity, string email)
     {
+        // The suppression sits on the address, not the person: a sign-in that moves this row onto
+        // a different address is not evidence the old mailbox recovered, but it is evidence the
+        // new one is not known-bad, so this row's own pause is lifted rather than carried onto an
+        // address that never bounced. Audited the same way an admin's own lift is — no address in
+        // it — with the person's own subject as the actor, since nobody else took this action.
+        //
+        // Reason-aware: a manual turn-off is not evidence about any address, old or new — someone
+        // asked not to be emailed, and that asks stays true regardless of what address they sign
+        // in with next. Only the two bounce-derived reasons are lifted by an address move.
         var isBounceReason = subscriber.SuppressionReason is
             SuppressionReasons.PermanentFailure or SuppressionReasons.RepeatedTemporaryFailure;
 
-        if (subscriber.SuppressedAtUtc is null || subscriber.EmailNormalised == email || !isBounceReason) return;
-
-        var now = DateTime.UtcNow;
-        dbContext.AuditEntries.Add(new AuditEntry
+        if (subscriber.SuppressedAtUtc is not null && subscriber.EmailNormalised != email && isBounceReason)
         {
-            EntityType = "Subscriber",
-            EntityId = subscriber.Id.ToString(),
-            Action = "Unsuppress",
-            OldValues = JsonSerializer.Serialize(
-                new { reason = subscriber.SuppressionReason, suppressedAtUtc = subscriber.SuppressedAtUtc }),
-            Timestamp = now,
-            UserId = actorUserSub
-        });
-        subscriber.SuppressedAtUtc = null;
-        subscriber.SuppressionReason = null;
-        subscriber.SuppressionClearedAtUtc = now;
-    }
-
-    public async Task MoveDeliveryAddressAsync(
-        string userSub, string email, CancellationToken cancellationToken = default)
-    {
-        if (string.IsNullOrWhiteSpace(userSub) || string.IsNullOrWhiteSpace(email)) return;
-
-        var address = EmailAddressNormaliser.Normalise(email);
-
-        await dbContext.ExecuteInTransactionAsync(async () =>
-        {
-            dbContext.ChangeTracker.Clear();
-
-            var mine = await dbContext.Subscribers
-                .FromSql($"SELECT * FROM subscribers WHERE user_sub = {userSub} FOR UPDATE")
-                .SingleOrDefaultAsync(cancellationToken);
-            if (mine is null || mine.EmailNormalised == address) return;
-
-            // A confirm link proves only the mailbox it was emailed to.
-            await RevokeConfirmLinksAsync(mine.Id, cancellationToken);
-            LiftBounceSuppressionOnMove(mine, address, userSub);
-            mine.EmailNormalised = address;
-            await dbContext.SaveChangesAsync(cancellationToken);
-        }, cancellationToken);
-    }
-
-    private void Refresh(Subscriber subscriber, SubscriberIdentity identity, string email)
-    {
-        LiftBounceSuppressionOnMove(subscriber, email, identity.UserSub);
+            var now = DateTime.UtcNow;
+            dbContext.AuditEntries.Add(new AuditEntry
+            {
+                EntityType = "Subscriber",
+                EntityId = subscriber.Id.ToString(),
+                Action = "Unsuppress",
+                OldValues = JsonSerializer.Serialize(
+                    new { reason = subscriber.SuppressionReason, suppressedAtUtc = subscriber.SuppressedAtUtc }),
+                Timestamp = now,
+                UserId = identity.UserSub
+            });
+            subscriber.SuppressedAtUtc = null;
+            subscriber.SuppressionReason = null;
+            subscriber.SuppressionClearedAtUtc = now;
+        }
 
         subscriber.EmailNormalised = email;
         // Only a fully successful claims enrichment reaches here (see ReconcileAsync's caller): a

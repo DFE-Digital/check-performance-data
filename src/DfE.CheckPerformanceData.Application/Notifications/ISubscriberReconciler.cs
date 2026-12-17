@@ -15,12 +15,4 @@ public interface ISubscriberReconciler
 {
     Task<ReconcileOutcome> ReconcileAsync(
         SubscriberIdentity identity, CancellationToken cancellationToken = default);
-
-    /// <summary>
-    /// Moves the delivery address of the row that belongs to <paramref name="userSub"/>, and does
-    /// nothing else. It never claims or merges an anonymous row, because the address was typed and
-    /// no mailbox proved it. Only the development address override uses it. Does nothing when no
-    /// row belongs to the subject.
-    /// </summary>
-    Task MoveDeliveryAddressAsync(string userSub, string email, CancellationToken cancellationToken = default);
 }

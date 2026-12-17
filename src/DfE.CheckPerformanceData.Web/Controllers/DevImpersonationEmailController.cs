@@ -102,11 +102,12 @@ public sealed class DevImpersonationEmailController(
     }
 
     // A signed-in subscriber's stored address only moves at sign-in, and an impersonated session
-    // never signs in, so the move is made here through the same reconciler. Without it, emails for
-    // pages already followed would keep going to the old address. Only for the synthetic user: a
-    // real DfE Sign-in session keeps its own address. Every impersonated session shares one subject,
-    // so on a shared review app this moves that role's one subscriber for everyone using it, which is the dev-only
-    // cost of a synthetic user per role.
+    // never signs in, so the move is made here. Without it, emails for pages already followed would
+    // keep going to the old address. Only for the synthetic user: a real DfE Sign-in session keeps
+    // its own address. The typed address is only a delivery address. Nothing proves the mailbox, so
+    // the move never claims or merges an anonymous subscriber row that holds the address. Every
+    // impersonated session shares one subject, so on a shared review app this moves that role's
+    // one subscriber for everyone using it, which is the dev-only cost of a synthetic user per role.
     private async Task MoveSubscriberAsync(string email, CancellationToken cancellationToken)
     {
         if (User.Identity?.AuthenticationType != DevImpersonationConstants.Scheme) return;
@@ -116,20 +117,7 @@ public sealed class DevImpersonationEmailController(
 
         try
         {
-            var outcome = await reconciler.ReconcileAsync(new SubscriberIdentity
-            {
-                UserSub = subject,
-                Email = email,
-                DisplayName = User.FindFirst(ClaimTypes.Name)?.Value,
-                OrganisationName = User.FindFirst("organisation_name")?.Value,
-                Ukprn = User.FindFirst("ukprn")?.Value,
-                OrganisationUrn = User.FindFirst("organisation_urn")?.Value,
-                OrganisationLaestab = User.FindFirst("organisation_laestab")?.Value,
-                OrganisationTypeId = User.FindFirst("organisation_type_id")?.Value
-            }, cancellationToken);
-
-            // The move is the dev stand-in for a sign-in, so it tells the person the same way.
-            DfE.CheckPerformanceData.Infrastructure.Authentication.SubscriberClaimNotice.Remember(TempData, outcome, email);
+            await reconciler.MoveDeliveryAddressAsync(subject, email, cancellationToken);
         }
         catch (Exception ex)
         {

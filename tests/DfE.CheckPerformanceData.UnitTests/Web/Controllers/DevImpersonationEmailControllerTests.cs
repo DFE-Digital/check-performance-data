@@ -150,44 +150,21 @@ public sealed class DevImpersonationEmailControllerTests
     }
 
     [Fact]
-    public async Task Save_WhenTheMoveClaimsAnAnonymousRow_LeavesTheOneTimeNoticeForTheNextPage()
-    {
-        _reconciler.ReconcileAsync(Arg.Any<SubscriberIdentity>(), Arg.Any<CancellationToken>())
-            .Returns(ReconcileOutcome.Claimed);
-        var controller = Sut();
-
-        await controller.Save("jo@example.org", CancellationToken.None);
-
-        Assert.Equal(
-            "jo@example.org",
-            controller.TempData[DfE.CheckPerformanceData.Infrastructure.Authentication.SubscriberClaimNotice.TempDataKey]);
-    }
-
-    [Fact]
-    public async Task Save_WhenTheMoveClaimsNothing_LeavesNoNotice()
-    {
-        _reconciler.ReconcileAsync(Arg.Any<SubscriberIdentity>(), Arg.Any<CancellationToken>())
-            .Returns(ReconcileOutcome.Refreshed);
-        var controller = Sut();
-
-        await controller.Save("jo@example.org", CancellationToken.None);
-
-        Assert.False(controller.TempData.ContainsKey(
-            DfE.CheckPerformanceData.Infrastructure.Authentication.SubscriberClaimNotice.TempDataKey));
-    }
-
-    [Fact]
-    public async Task Save_MovesTheImpersonatedSubscriberOntoTheNewAddress()
+    public async Task Save_MovesTheImpersonatedSubscriberOntoTheNewAddress_WithoutClaimingOrMerging()
     {
         // Sign-in is what normally moves a subscriber's stored address, and an impersonated
         // session never signs in, so without this the emails for pages already followed would
-        // keep going to the synthetic address.
-        await Sut().Save("jo@example.org", CancellationToken.None);
+        // keep going to the synthetic address. A typed address proves no mailbox, so the move
+        // never claims or merges an anonymous row that holds it.
+        var controller = Sut();
 
-        await _reconciler.Received(1).ReconcileAsync(
-            Arg.Is<SubscriberIdentity>(i => i.UserSub == SyntheticSubject && i.Email == "jo@example.org"
-                && i.OrganisationName == "Kingsmead School"),
-            Arg.Any<CancellationToken>());
+        await controller.Save("jo@example.org", CancellationToken.None);
+
+        await _reconciler.Received(1).MoveDeliveryAddressAsync(
+            SyntheticSubject, "jo@example.org", Arg.Any<CancellationToken>());
+        await _reconciler.DidNotReceiveWithAnyArgs().ReconcileAsync(default!, default);
+        Assert.False(controller.TempData.ContainsKey(
+            DfE.CheckPerformanceData.Infrastructure.Authentication.SubscriberClaimNotice.TempDataKey));
     }
 
     [Fact]
@@ -197,14 +174,14 @@ public sealed class DevImpersonationEmailControllerTests
         // the synthetic impersonation user.
         await Sut(authenticationType: "Cookies").Save("jo@example.org", CancellationToken.None);
 
-        await _reconciler.DidNotReceiveWithAnyArgs().ReconcileAsync(default!, default);
+        await _reconciler.DidNotReceiveWithAnyArgs().MoveDeliveryAddressAsync(default!, default!, default);
     }
 
     [Fact]
     public async Task Save_StillSucceeds_WhenMovingTheSubscriberFails()
     {
-        _reconciler.ReconcileAsync(Arg.Any<SubscriberIdentity>(), Arg.Any<CancellationToken>())
-            .Returns<Task<ReconcileOutcome>>(_ => throw new InvalidOperationException("database down"));
+        _reconciler.MoveDeliveryAddressAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns<Task>(_ => throw new InvalidOperationException("database down"));
         var sut = Sut();
 
         var result = await sut.Save("jo@example.org", CancellationToken.None);
@@ -227,9 +204,8 @@ public sealed class DevImpersonationEmailControllerTests
         var cookie = SetCookieHeader(sut);
         Assert.NotNull(cookie);
         Assert.Contains("expires=Thu, 01 Jan 1970", cookie, StringComparison.OrdinalIgnoreCase);
-        await _reconciler.Received(1).ReconcileAsync(
-            Arg.Is<SubscriberIdentity>(i => i.Email == DevImpersonationTicketBuilder.SyntheticEmail),
-            Arg.Any<CancellationToken>());
+        await _reconciler.Received(1).MoveDeliveryAddressAsync(
+            SyntheticSubject, DevImpersonationTicketBuilder.SyntheticEmail, Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -239,9 +215,8 @@ public sealed class DevImpersonationEmailControllerTests
 
         await sut.Remove(CancellationToken.None);
 
-        await _reconciler.Received(1).ReconcileAsync(
-            Arg.Is<SubscriberIdentity>(i => i.Email == "dev-impersonation-admin@dev.test"),
-            Arg.Any<CancellationToken>());
+        await _reconciler.Received(1).MoveDeliveryAddressAsync(
+            SyntheticSubject, "dev-impersonation-admin@dev.test", Arg.Any<CancellationToken>());
     }
 
     // The form shows the address a developer typed, so neither render may be stored.

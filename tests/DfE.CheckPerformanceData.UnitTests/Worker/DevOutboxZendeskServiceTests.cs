@@ -33,6 +33,12 @@ public sealed class DevOutboxZendeskServiceTests
     };
 
     [Fact]
+    public async Task FindTicketIdByExternalIdAsync_FindsNothing()
+    {
+        Assert.Null(await new DevOutboxZendeskService(_dbContext).FindTicketIdByExternalIdAsync("any-id"));
+    }
+
+    [Fact]
     public async Task CreateTicketAsync_WritesAnOutboxRow()
     {
         DevZendeskTicket? captured = null;

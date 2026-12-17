@@ -20,6 +20,7 @@ public sealed class FakeZendeskGatingTests
         public Task<TicketFieldsResponseDto> GetTicketFields() => throw new NotSupportedException();
         public Task<UserFieldsResponseDto> GetUserFieldsAsync() => throw new NotSupportedException();
         public Task<CreateTicketResponseDto> CreateTicketAsync(CreateTicketRequestDto request) => throw new NotSupportedException();
+        public Task<long?> FindTicketIdByExternalIdAsync(string externalId) => throw new NotSupportedException();
         public Task<TicketsViewModel> GetTicketsViewModelAsync(long viewId, Dictionary<string, object>? query = null) => throw new NotSupportedException();
         public Task<GetTicketResponseDto> GetTicketAsync(long ticketId) => throw new NotSupportedException();
         public Task<TicketCommentsResponseDto> GetTicketComments(long ticketId) => throw new NotSupportedException();

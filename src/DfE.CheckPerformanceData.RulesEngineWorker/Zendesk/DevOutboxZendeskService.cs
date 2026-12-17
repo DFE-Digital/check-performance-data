@@ -11,8 +11,7 @@ namespace DfE.CheckPerformanceData.RulesEngineWorker.Zendesk;
 // observed end-to-end locally, then returns a synthetic response carrying a fake ticket id
 // so the consumer's CrmId write and idempotency check still complete. Registered only
 // outside Production (see worker startup); the real service is used everywhere else.
-// Every method other than CreateTicketAsync is unsupported here — the dev flow only
-// exercises ticket creation.
+// Only ticket creation and the lookup before it are supported.
 public sealed partial class DevOutboxZendeskService(IPortalDbContext dbContext) : IZendeskService
 {
     private static readonly JsonSerializerOptions SerializerOptions = new() { WriteIndented = true };
@@ -44,6 +43,9 @@ public sealed partial class DevOutboxZendeskService(IPortalDbContext dbContext) 
             Ticket = new TicketDto { Id = ticketId },
         };
     }
+
+    // The outbox is not searched, so a repeat writes a second row.
+    public Task<long?> FindTicketIdByExternalIdAsync(string externalId) => Task.FromResult<long?>(null);
 
     // The reference number is embedded as a trailing "(REF-...)" by the ticket builder.
     // Best-effort only: a row is still captured (with an empty reference) if it is absent.

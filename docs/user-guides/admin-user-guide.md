@@ -1585,7 +1585,7 @@ This appendix explains every setting on the *System settings* screen. The settin
 
 | Setting | What it does | Default |
 |---|---|---|
-| `Dlq:AlertIntervalHours` | The least number of hours between email alerts while the dead-letter queue stays above the alert threshold. It can be from 1 to 720. | 24 |
+| `Dlq:AlertIntervalHours` | The least number of hours between email alerts while the dead-letter queue stays above the alert threshold. A value below 1 counts as 1, and a value above 720 counts as 720. | 24 |
 | `Dlq:AlertRecipients` | The email addresses that get the alert. Separate addresses with commas. While this is empty, the service sends no alert. | Empty |
 | `Dlq:AlertThreshold` | The service sends an email alert when the dead-letter queue holds more messages than this. | 10 |
 | `Dlq:FullPayloadEnabled` | When on, administrators can see the full contents of a dead-lettered message, including pupil details. Every view is recorded in the audit log. | Off |

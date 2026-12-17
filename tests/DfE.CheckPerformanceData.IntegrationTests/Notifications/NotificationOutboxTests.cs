@@ -2387,6 +2387,56 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         Assert.Equal(oldEmail, (await verify.NotificationSendRecipients.SingleAsync(r => r.Id == first.RecipientId)).SentToEmail);
     }
 
+    // A fresh attempt, after an attempt that Notify clearly refused, cannot have reached Notify,
+    // so it goes to the subscriber's address now.
+    [Fact]
+    public async Task ARetryAfterAClearFailure_GoesToTheSubscribersCurrentAddress()
+    {
+        var followerId = await FollowerAsync(email: $"old-{Guid.NewGuid():N}@school.test");
+        await using var ctx = fixture.CreateContext();
+        await Sut(ctx).EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null);
+        var first = Assert.Single(await ClaimAsync(Sut(ctx), 10));
+        Assert.True(await Sut(ctx).MarkFailedAsync(first, "bad request", retryable: true));
+        var newEmail = $"new-{Guid.NewGuid():N}@school.test";
+        await ctx.Subscribers.Where(s => s.Id == followerId).ExecuteUpdateAsync(
+            set => set.SetProperty(s => s.EmailNormalised, newEmail));
+        await ctx.NotificationSendRecipients.Where(r => r.Id == first.RecipientId).ExecuteUpdateAsync(
+            set => set.SetProperty(r => r.NextAttemptAtUtc, (DateTime?)null));
+
+        var again = Assert.Single(await ClaimAsync(Sut(ctx), 10));
+
+        Assert.Equal(first.RecipientId, again.RecipientId);
+        Assert.Equal(newEmail, again.Email);
+    }
+
+    // Erasure leaves the address on a row a worker holds. However the worker settles the row, the
+    // address goes with it.
+    [Theory]
+    [InlineData("Sent")]
+    [InlineData("Skipped")]
+    [InlineData("Failed")]
+    [InlineData("Retried")]
+    public async Task AnErasedRowTheWorkerSettles_KeepsNoAddress(string outcome)
+    {
+        var (claimed, _) = await ClaimThenEraseAsync();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        Assert.True(outcome switch
+        {
+            "Sent" => await sut.MarkSentAsync(claimed, "notify-1", mocked: false),
+            "Skipped" => await sut.MarkSkippedAsync(claimed, "Unsubscribed"),
+            "Failed" => await sut.MarkFailedAsync(claimed, "bad address", retryable: false),
+            _ => await sut.MarkFailedAsync(claimed, "server error", retryable: true)
+        });
+
+        await sut.SettleAsync();
+
+        await using var verify = Fresh();
+        var row = await verify.NotificationSendRecipients.SingleAsync(r => r.Id == claimed.RecipientId);
+        Assert.Null(row.SubscriberId);
+        Assert.Null(row.SentToEmail);
+    }
+
     // The address on a row is personal data. Erasure removes it from every row it no longer needs.
     [Fact]
     public async Task Erase_ForgetsTheAddressOnASentRow()

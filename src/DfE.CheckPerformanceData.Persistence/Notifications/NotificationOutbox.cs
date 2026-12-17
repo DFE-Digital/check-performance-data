@@ -311,7 +311,17 @@ public sealed class NotificationOutbox(IPortalDbContext dbContext, TimeProvider?
                     UPDATE notification_send_recipients r
                     SET status = 'Sending', attempts = r.attempts + 1, claimed_at_utc = {claimedAt},
                         claim_token = gen_random_uuid(),
-                        sent_to_email = COALESCE(r.sent_to_email, sub.email_normalised),
+                        -- The address this attempt goes to. An attempt that may find an earlier
+                        -- one at Notify (a reclaim, a stored reference, the attempt ceiling) keeps
+                        -- the earlier address, so the lookup asks about the right email, and so
+                        -- does a summary, which was gathered for that address. Any other attempt
+                        -- goes to the subscriber's address now.
+                        sent_to_email = CASE
+                            WHEN c.reclaimed OR r.unconfirmed_client_reference IS NOT NULL
+                                 OR r.attempts + 1 > {MaxAttempts}
+                                 OR s.kind IN ({NotificationSendKinds.DailyDigest}, {NotificationSendKinds.WeeklyDigest})
+                            THEN COALESCE(r.sent_to_email, sub.email_normalised)
+                            ELSE sub.email_normalised END,
                         first_failed_at_utc = CASE WHEN c.reclaimed
                             THEN COALESCE(r.first_failed_at_utc, r.claimed_at_utc)
                             ELSE r.first_failed_at_utc END
@@ -736,7 +746,12 @@ public sealed class NotificationOutbox(IPortalDbContext dbContext, TimeProvider?
                 .SetProperty(r => r.SkipReason, reason),
                 cancellationToken) > 0;
 
-        if (changed) await CompleteSendIfDrainedAsync(recipient.SendId, cancellationToken);
+        if (changed)
+        {
+            await CompleteSendIfDrainedAsync(recipient.SendId, cancellationToken);
+            await ForgetSentToAddressAsync(recipient, cancellationToken);
+        }
+
         return changed;
     }
 

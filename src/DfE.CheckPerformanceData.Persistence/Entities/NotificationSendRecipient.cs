@@ -75,10 +75,10 @@ public sealed class NotificationSendRecipient
     public DateTime? FirstFailedAtUtc { get; set; }
 
     /// <summary>
-    /// The normalised address this row is sent to. The first claim writes it from the subscriber
-    /// (a summary writes it when it is gathered), and every later attempt and the Notify lookup
-    /// use it, so a sign-in that moves the subscriber to a new address does not change where an
-    /// earlier attempt went. Personal data: erasure clears it, except on a row a live worker
+    /// The normalised address this row is sent to. Each claim writes the subscriber's address now,
+    /// except that an attempt that may find an earlier one at Notify keeps the earlier address for
+    /// the lookup, and a summary keeps the address it was gathered for. So a sign-in that moves the
+    /// subscriber to a new address does not change the address the lookup asks about. Personal data: erasure clears it, except on a row a live worker
     /// still holds, which the settle pass clears once its lease has passed.
     /// </summary>
     public string? SentToEmail { get; set; }

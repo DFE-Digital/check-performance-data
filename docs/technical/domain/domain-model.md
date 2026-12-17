@@ -489,8 +489,9 @@ A list sign-up or a page follow passes these checks, in this order, before the s
 1. The per-client limit: `SignupsPerClientPerWindow` (default 10) in `SignupWindow` (default 1 hour). It is checked first, so a client that is over its limit does not use up the allowance of the address it typed. Otherwise anyone could stop a person signing up for themselves.
 2. The per-mailbox limit: `SignupsPerAddressPerWindow` (default 3) in `SignupWindow`.
 3. The daily per-mailbox cap: `SignupsPerAddressPerDay` (default 6) in `SignupDayWindow` (default 24 hours).
+4. The service-wide limit: `SignupsServiceWidePerWindow` (default 200) in `SignupWindow`. It counts only requests that passed the first three checks. It protects the GOV.UK Notify quota and the sending reputation when a source can fake its client key. When it is reached, the service logs a warning and refuses further requests until the window ends.
 
-All three are fixed windows. A request over a limit gets the "too many requests" page.
+All four are fixed windows. A request over a limit gets the "too many requests" page.
 
 The two mailbox limits count against a mailbox key, not the address as typed. `EmailAddressNormaliser.MailboxKey` makes the key: it lower-cases the address, removes a `+tag` from the local part for every domain, and for gmail.com and googlemail.com removes the dots and uses gmail.com. It also converts a Unicode domain to its ASCII form. So `jane+1@example.com` and `jane+2@example.com` share one allowance. The key is used only for the rate limit. The subscriber row keeps the address as typed. Every other address comparison uses `EmailAddressNormaliser.Normalise`, which trims and lower-cases the address.
 

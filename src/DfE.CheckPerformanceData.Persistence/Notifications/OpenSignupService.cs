@@ -364,6 +364,20 @@ public sealed class OpenSignupService : IOpenSignupService
             return OpenSignupOutcome.RateLimited;
         }
 
+        // A ceiling for the whole service, checked last so that only requests which pass the limits
+        // above count toward it. The client key comes from a forwarded header, so a source that
+        // can change it escapes the per-client limit. This protects the Notify quota and the
+        // sending reputation. Nothing is logged about the request except that the ceiling is reached.
+        if (!await _rateLimiter.TryAcquireAsync(
+                SignupRateLimitKeys.ServiceWide, _abuse.SignupsServiceWidePerWindow,
+                _abuse.SignupWindow, cancellationToken))
+        {
+            _logger.LogWarning(
+                "The service-wide limit on sign-up confirmation emails was reached ({Limit} in {Window}). Further requests are refused until the window ends.",
+                _abuse.SignupsServiceWidePerWindow, _abuse.SignupWindow);
+            return OpenSignupOutcome.RateLimited;
+        }
+
         var subscriber = await FindOrCreateAnonymousAsync(normalised, cancellationToken);
 
         // A suppressed address gets no confirmation email: nothing may be sent to it. Checked at the

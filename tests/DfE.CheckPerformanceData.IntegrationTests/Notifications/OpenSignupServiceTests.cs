@@ -1156,6 +1156,90 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
         Assert.Equal(OpenSignupOutcome.Accepted, await limitedClient.RequestAsync(target, _listKey, NewClient()));
     }
 
+    // ── Service-wide ceiling ────────────────────────────────────────────────
+
+    // The service-wide key is shared by every test in the database, so these tests seed it to a known
+    // count and use a limit with room for requests that other tests make at the same time.
+    private async Task SeedServiceWideCountAsync(int count, int limit)
+    {
+        await using var ctx = fixture.CreateContext();
+        var limiter = TestRateLimiter.For(ctx);
+        await limiter.ForgetAsync(SignupRateLimitKeys.ServiceWide);
+        var window = new NotificationAbuseSettings().SignupWindow;
+        for (var i = 0; i < count; i++)
+            await limiter.TryAcquireAsync(SignupRateLimitKeys.ServiceWide, limit, window);
+    }
+
+    [Fact]
+    public async Task Request_UnderTheServiceWideCeiling_IsAccepted()
+    {
+        await SeedServiceWideCountAsync(5, limit: 50);
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx, new NotificationAbuseSettings { SignupsServiceWidePerWindow = 50 });
+
+        Assert.Equal(OpenSignupOutcome.Accepted, await sut.RequestAsync(NewAddress(), _listKey, NewClient()));
+    }
+
+    [Fact]
+    public async Task Request_AtTheServiceWideCeiling_IsRateLimited_AndLogsAWarningWithoutTheAddress()
+    {
+        const int limit = 50;
+        await SeedServiceWideCountAsync(limit, limit);
+        var address = NewAddress();
+        var logger = new WarningLogger();
+        var queue = new ImmediateSignupConfirmationQueue(_mailer);
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx, new NotificationAbuseSettings { SignupsServiceWidePerWindow = limit },
+            queue: queue, logger: logger);
+
+        Assert.Equal(OpenSignupOutcome.RateLimited, await sut.RequestAsync(address, _listKey, NewClient()));
+
+        Assert.Empty(queue.Queued);
+        var warning = Assert.Single(logger.Warnings);
+        Assert.Contains("service-wide", warning, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(address, warning, StringComparison.OrdinalIgnoreCase);
+        Assert.False(await ctx.Subscribers.AnyAsync(s => s.EmailNormalised == address));
+    }
+
+    [Fact]
+    public async Task Request_RefusedByTheClientLimit_DoesNotTakeFromTheServiceWideBucket()
+    {
+        const int limit = 50;
+        await SeedServiceWideCountAsync(5, limit);
+        var client = NewClient();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx, new NotificationAbuseSettings
+        {
+            SignupsServiceWidePerWindow = limit, SignupsPerClientPerWindow = 1
+        });
+        Assert.Equal(OpenSignupOutcome.Accepted, await sut.RequestAsync(NewAddress(), _listKey, client));
+
+        // Enough refusals that, if each took a place, the bucket would be full.
+        for (var i = 0; i < limit; i++)
+            Assert.Equal(OpenSignupOutcome.RateLimited, await sut.RequestAsync(NewAddress(), _listKey, client));
+
+        Assert.Equal(OpenSignupOutcome.Accepted, await sut.RequestAsync(NewAddress(), _listKey, NewClient()));
+    }
+
+    [Fact]
+    public async Task Request_RefusedByTheAddressLimit_DoesNotTakeFromTheServiceWideBucket()
+    {
+        const int limit = 50;
+        await SeedServiceWideCountAsync(5, limit);
+        var address = NewAddress();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx, new NotificationAbuseSettings
+        {
+            SignupsServiceWidePerWindow = limit, SignupsPerAddressPerWindow = 1
+        });
+        Assert.Equal(OpenSignupOutcome.Accepted, await sut.RequestAsync(address, _listKey, NewClient()));
+
+        for (var i = 0; i < limit; i++)
+            Assert.Equal(OpenSignupOutcome.RateLimited, await sut.RequestAsync(address, _listKey, NewClient()));
+
+        Assert.Equal(OpenSignupOutcome.Accepted, await sut.RequestAsync(NewAddress(), _listKey, NewClient()));
+    }
+
     // ── One live confirm link at a time ─────────────────────────────────────
 
     private static Task<int> ConfirmLinkCountAsync(

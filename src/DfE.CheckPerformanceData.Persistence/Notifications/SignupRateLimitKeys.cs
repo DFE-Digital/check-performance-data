@@ -11,6 +11,9 @@ public static class SignupRateLimitKeys
     /// <summary>The key for one client of the form.</summary>
     public static string Client(string clientKey) => $"signup:client:{clientKey}";
 
+    /// <summary>The one key that counts every sign-up that passed the other limits.</summary>
+    public const string ServiceWide = "signup:service";
+
     /// <summary>The key for one mailbox in the short window.</summary>
     public static string Address(string mailbox) => $"signup:addr:{mailbox}";
 

@@ -31,6 +31,14 @@ public sealed class NotificationAbuseSettings
     /// <summary>How many signup requests one client address may make in the fixed window.</summary>
     public int SignupsPerClientPerWindow { get; set; } = 10;
 
+    /// <summary>
+    /// How many confirmation emails the whole service may start from open signups in the fixed
+    /// <see cref="SignupWindow"/>. It counts only requests that pass the client and address limits.
+    /// It protects the GOV.UK Notify quota and the sending reputation if the client key can be
+    /// spoofed, because a source that changes its client key then escapes the per-client limit.
+    /// </summary>
+    public int SignupsServiceWidePerWindow { get; set; } = 200;
+
     /// <summary>The fixed window both signup limits apply over — it opens at the first request and
     /// resets once it has elapsed, rather than continuously sliding.</summary>
     public TimeSpan SignupWindow { get; set; } = TimeSpan.FromHours(1);

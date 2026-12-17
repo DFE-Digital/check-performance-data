@@ -96,7 +96,7 @@ Most changes need no new version of the software.
 | The dates of an exercise, or more time for named schools | An admin, in the service | No |
 | New data files from the supplier | An admin, in the service | No |
 | New columns, column names, or summary groups | An admin uploads a changed file description | No |
-| A rule, or a date in a rule | An admin, in the rules editor | No. Because of a known fault ([#1013](https://github.com/DFE-Digital/check-performance-data/issues/1013)), the change can wait until the rules engine restarts |
+| A rule, or a date in a rule | An admin, in the rules editor | No |
 | Guidance and wording on content pages | A content editor, in the service | No |
 | A new request for a window type, or a changed question | A developer changes a question flow file | Yes, but no code change |
 | A new window type, a new exercise kind, or a new type of question | A developer | Yes, with a code change |

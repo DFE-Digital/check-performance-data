@@ -11,6 +11,7 @@ the people who use the service are in the [user guides](../user-guides/README.md
 |---|---|
 | [functional-overview.md](functional-overview.md) | What the service does, who uses it, what happens to a request, and the risks to know about. Start here. |
 | [checking-window-lifecycle.md](checking-window-lifecycle.md) | One checking window from start to end: set-up, data checks, requests, close, hand-over to caseworkers, and corrections sent back to LDS |
+| [reusing-components.md](reusing-components.md) | How one set of screens serves every window type, what the settings change, and who can change them |
 | [system-context.md](system-context.md) | A diagram of the service, the people who use it, and the other systems it works with |
 | [access-to-the-service.md](access-to-the-service.md) | The environments, how to get an account, and which school to choose |
 

@@ -1,8 +1,9 @@
 namespace DfE.CheckPerformanceData.Application.Notifications;
 
 /// <summary>
-/// The values <c>subscription_events.source</c> can hold, and which of them count as somebody
-/// leaving for statistics purposes.
+/// The values <c>subscription_events.source</c> can hold. Merge, Erasure and ListDeleted do not
+/// count as somebody leaving for statistics purposes (see <c>SubscriptionEventSql</c> in
+/// Persistence).
 /// </summary>
 public static class SubscriptionEventSources
 {
@@ -29,12 +30,4 @@ public static class SubscriptionEventSources
     /// <summary>A follower removed by an admin from the Pages screen or the editor's Subscribers tab.
     /// Counts as a leave: somebody stopped getting the emails.</summary>
     public const string Admin = "admin";
-
-    /// <summary>
-    /// The SQL fragment, without a column name, that every statistics query filters a "Removed"
-    /// event by. Written as <c>{alias}.{ExcludedFromLeavesSql}</c> or bare <c>{ExcludedFromLeavesSql}</c>
-    /// depending on whether the query aliases the table, so the same literal reads naturally either way.
-    /// </summary>
-    public const string ExcludedFromLeavesSql =
-        "source NOT IN ('" + Merge + "', '" + Erasure + "', '" + ListDeleted + "')";
 }

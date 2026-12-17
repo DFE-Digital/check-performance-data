@@ -43,7 +43,7 @@ public sealed class NotificationStatsService : INotificationStatsService
                    SELECT 1 FROM subscription_events e
                    WHERE e.subscriber_id = r.subscriber_id
                      AND e.kind = 'Removed' AND e.
-        """ + DfE.CheckPerformanceData.Application.Notifications.SubscriptionEventSources.ExcludedFromLeavesSql + """
+        """ + SubscriptionEventSql.ExcludedFromLeaves + """
 
                      AND e.target = 'Page' AND e.page_node_id = s.page_node_id
                      AND e.occurred_at_utc >= r.sent_at_utc
@@ -98,7 +98,7 @@ public sealed class NotificationStatsService : INotificationStatsService
                 (SELECT count(*) FROM notification_send_recipients
                     WHERE status = 'Sent' AND sent_at_utc >= @from AND sent_at_utc < @to)::int AS emails_sent_last_30,
                 (SELECT count(*) FROM subscription_events
-                    WHERE kind = 'Removed' AND {SubscriptionEventSources.ExcludedFromLeavesSql}
+                    WHERE kind = 'Removed' AND {SubscriptionEventSql.ExcludedFromLeaves}
                       AND occurred_at_utc >= @from AND occurred_at_utc < @to)::int AS unsubscribes_last_30
             """;
 
@@ -213,7 +213,7 @@ public sealed class NotificationStatsService : INotificationStatsService
                        count(*) FILTER (WHERE kind = 'Added') AS joins,
                        count(*) FILTER (WHERE kind = 'Removed') AS leaves
                 FROM subscription_events
-                WHERE occurred_at_utc >= @from AND occurred_at_utc < @to AND {SubscriptionEventSources.ExcludedFromLeavesSql}
+                WHERE occurred_at_utc >= @from AND occurred_at_utc < @to AND {SubscriptionEventSql.ExcludedFromLeaves}
                 GROUP BY 1
             ) e ON e.bucket = b.bucket
             WHERE b.bucket < (@to AT TIME ZONE 'UTC')

@@ -200,7 +200,7 @@ public static class SettingDefinitions
             "90",
             SettingKind.Int),
         new(SettingKeys.NotificationsSendRecipientRetentionDays,
-            "Number of days after a notification send finishes that the service keeps a row for each person it emailed. The send history and statistics read these rows. The send itself stays. The least it can be is 30.",
+            "Number of days after a notification send finishes that the service keeps a row for each person it emailed. The send history and statistics read these rows. The send itself stays until Notifications:HistoryRetentionDays. The least it can be is 30.",
             "400",
             SettingKind.Int),
         new(SettingKeys.NotificationsHistoryRetentionDays,

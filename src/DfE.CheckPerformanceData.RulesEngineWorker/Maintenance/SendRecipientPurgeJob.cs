@@ -8,7 +8,8 @@ namespace DfE.CheckPerformanceData.RulesEngineWorker.Maintenance;
 /// Once a day, deletes the recipient rows of notification sends that finished more than
 /// <c>Notifications:SendRecipientRetentionDays</c> ago. A recipient row links a subscriber to one
 /// email, so it is kept only as long as the send history and statistics need it. The send itself
-/// stays, with its subject, its recipient count and the date its rows were deleted. Safe to run on
+/// stays, with its subject, its recipient count and the date its rows were deleted, until
+/// <see cref="NotificationHistoryPurgeJob"/> deletes it. Safe to run on
 /// every worker at once: each run deletes the same rows or none. Same loop and two-overload shape as
 /// <see cref="EmailLogRetentionJob"/>.
 /// </summary>

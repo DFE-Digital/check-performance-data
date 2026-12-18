@@ -48,14 +48,15 @@ public static partial class AdminListPager
     }
 
     /// <summary>Reads every page of the list through <paramref name="client"/> and returns their HTML,
-    /// first page first.</summary>
-    public static async Task<IReadOnlyList<string>> ReadAllPagesAsync(HttpClient client, string firstPageUrl)
+    /// first page first. The client's own SendAsync adds the sign-in cookie.</summary>
+    public static async Task<IReadOnlyList<string>> ReadAllPagesAsync(TestHttpClient client, string firstPageUrl)
     {
         var bodies = new List<string>();
         var url = firstPageUrl;
         while (url is not null && bodies.Count < MaxPages)
         {
-            using var response = await client.GetAsync(url);
+            using var request = new HttpRequestMessage(HttpMethod.Get, url);
+            using var response = await client.SendAsync(request);
             response.EnsureSuccessStatusCode();
             var body = await response.Content.ReadAsStringAsync();
             bodies.Add(body);
@@ -69,7 +70,7 @@ public static partial class AdminListPager
 
     /// <summary>The HTML of the first page of the list that contains <paramref name="text"/>, or fails
     /// the test with a message that names the text and the list.</summary>
-    public static async Task<string> ReadPageWithAsync(HttpClient client, string firstPageUrl, string text)
+    public static async Task<string> ReadPageWithAsync(TestHttpClient client, string firstPageUrl, string text)
     {
         for (var attempt = 0; attempt < 2; attempt++)
         {

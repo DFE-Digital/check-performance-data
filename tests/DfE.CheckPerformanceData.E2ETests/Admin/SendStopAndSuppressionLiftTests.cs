@@ -27,6 +27,15 @@ public sealed class SendStopAndSuppressionLiftTests(PlaywrightFixture fixture) :
         }
     }
 
+    // The banner shows the address masked: the first character of each part, then three dots, and
+    // the last label of the domain in full. For example a.b@school.test becomes a•••@s•••.test.
+    private static string MaskedForm(string address)
+    {
+        var at = address.IndexOf('@');
+        var domain = address[(at + 1)..];
+        return $"{address[0]}•••@{domain[0]}•••{domain[domain.LastIndexOf('.')..]}";
+    }
+
     [SkippableFact]
     public async Task StoppingASendThatIsStillGoing_AsksFirst_ThenStopsTheWaitingEmails()
     {
@@ -162,7 +171,7 @@ public sealed class SendStopAndSuppressionLiftTests(PlaywrightFixture fixture) :
             // The list says it is lifted, the address has gone from it, and sending will include it.
             await Page.WaitForURLAsync(new Regex("/admin/notifications/suppressions$"));
             await Expect(Page.Locator(".govuk-notification-banner--success"))
-                .ToContainTextAsync($"Suppression lifted for {email}. They will be included in the next send.");
+                .ToContainTextAsync($"Suppression lifted for {MaskedForm(email)}. They will be included in the next send.");
             await Expect(Page.Locator("table.govuk-table tbody tr", new() { HasText = email })).ToHaveCountAsync(0);
             Assert.False(await SendStopAndSuppressionSeedHelper.IsSuppressedAsync(conn, subscriberId));
 

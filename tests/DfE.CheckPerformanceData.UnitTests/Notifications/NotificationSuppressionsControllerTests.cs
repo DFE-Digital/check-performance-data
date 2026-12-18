@@ -143,7 +143,9 @@ public sealed class NotificationSuppressionsControllerTests
         await _suppressions.Received(1).UnsuppressAsync(id, "admin-sub", null, Arg.Any<CancellationToken>());
         var redirect = Assert.IsType<RedirectToActionResult>(result);
         Assert.Equal(nameof(NotificationSuppressionsController.Index), redirect.ActionName);
-        Assert.Contains("lifted@school.test", (string)controller.TempData["SuppressionsResult"]!);
+        var banner = (string)controller.TempData["SuppressionsResult"]!;
+        Assert.Contains("l•••@s•••.test", banner);
+        Assert.DoesNotContain("lifted@school.test", banner);
     }
 
     [Fact]
@@ -170,7 +172,10 @@ public sealed class NotificationSuppressionsControllerTests
 
         var redirect = Assert.IsType<RedirectToActionResult>(result);
         Assert.Equal(nameof(NotificationSuppressionsController.Index), redirect.ActionName);
-        Assert.Contains("never to be contacted", (string)controller.TempData["SuppressionsResult"]!);
+        var banner = (string)controller.TempData["SuppressionsResult"]!;
+        Assert.Contains("never to be contacted", banner);
+        Assert.Contains("b•••@s•••.test", banner);
+        Assert.DoesNotContain("blocked@school.test", banner);
     }
 
     [Fact]

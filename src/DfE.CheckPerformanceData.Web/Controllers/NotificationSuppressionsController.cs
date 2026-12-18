@@ -77,13 +77,13 @@ public sealed class NotificationSuppressionsController(
         if (result.Outcome == UnsuppressOutcome.RefusedBlocked)
         {
             TempData[ResultBannerKey] =
-                $"{result.Email} asked never to be contacted again. Erase their data to allow email once more.";
+                $"{RecipientMask.Mask(result.Email ?? string.Empty)} asked never to be contacted again. Erase their data to allow email once more.";
             return RedirectToAction(nameof(Index));
         }
 
         if (result.Outcome == UnsuppressOutcome.NothingToLift) return NotFound();
 
-        TempData[ResultBannerKey] = $"Suppression lifted for {result.Email}. They will be included in the next send.";
+        TempData[ResultBannerKey] = $"Suppression lifted for {RecipientMask.Mask(result.Email ?? string.Empty)}. They will be included in the next send.";
         return RedirectToAction(nameof(Index));
     }
 

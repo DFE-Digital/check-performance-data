@@ -54,8 +54,6 @@ public interface IEmailLog
     Task<bool> MarkFoundSentAsync(
         string clientReference, string recipient, string notifyMessageId, CancellationToken ct = default);
 
-    /// <summary>Deletes every row sent to this address, ignoring case. Returns how many went.</summary>
-    Task<int> DeleteForRecipientAsync(string email, CancellationToken ct = default);
 
     /// <summary>Deletes every row created before <paramref name="cutoffUtc"/>. Returns how many went.</summary>
     Task<int> PurgeOlderThanAsync(DateTime cutoffUtc, CancellationToken ct = default);

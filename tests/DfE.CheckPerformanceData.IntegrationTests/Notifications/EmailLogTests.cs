@@ -479,23 +479,6 @@ public sealed class EmailLogTests(PostgresFixture fixture) : IAsyncLifetime
         Assert.Single(claims, c => c is not null);
     }
 
-    [Fact]
-    public async Task Delete_for_recipient_removes_only_that_address_ignoring_case()
-    {
-        var target = NewRecipient();
-        var other = NewRecipient();
-        await RecordAtAsync(Entry(target, subject: "a"), Future.AddMinutes(50));
-        await RecordAtAsync(Entry(target, subject: "b"), Future.AddMinutes(51));
-        var keep = await RecordAtAsync(Entry(other, subject: "c"), Future.AddMinutes(52));
-
-        var deleted = await Sut().DeleteForRecipientAsync(" " + target.ToUpperInvariant());
-
-        Assert.Equal(2, deleted);
-        await using var ctx = fixture.CreateContext();
-        Assert.False(await ctx.EmailLogEntries.AnyAsync(e => e.Recipient == target));
-        Assert.True(await ctx.EmailLogEntries.AnyAsync(e => e.Id == keep));
-    }
-
     // An attempt that timed out is logged as failed. When Notify turns out to hold the email, the
     // newest failed row for that reference and address says sent, with Notify's id.
     [Fact]

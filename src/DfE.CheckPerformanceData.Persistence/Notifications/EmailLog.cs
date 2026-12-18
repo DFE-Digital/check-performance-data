@@ -302,16 +302,6 @@ public sealed partial class EmailLog : IEmailLog
     public const string FoundSentDetail =
         "The attempt got no clear answer, but GOV.UK Notify had accepted the email. It was not sent again.";
 
-    public async Task<int> DeleteForRecipientAsync(string email, CancellationToken ct = default)
-    {
-        // Rows are stored normalised, so normalising the question is enough to ignore case.
-        var recipient = Fit(Normalise(email), RecipientLength);
-
-        await using var scope = _scopes.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<IPortalDbContext>();
-        return await db.EmailLogEntries.Where(e => e.Recipient == recipient).ExecuteDeleteAsync(ct);
-    }
-
     // In batches, each its own statement, so a backlog after a long gap or a shorter retention
     // period never becomes one long delete. A stop between batches leaves no row half deleted.
     public async Task<int> PurgeOlderThanAsync(DateTime cutoffUtc, CancellationToken ct = default)

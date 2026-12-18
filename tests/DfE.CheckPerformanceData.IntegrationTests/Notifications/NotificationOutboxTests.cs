@@ -1054,6 +1054,61 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         Assert.False(claimed.Single(r => r.SubscriberId == mailableId).Suppressed);
     }
 
+    // The claim and the recheck just before the send read the same three facts. Each row below
+    // makes one of them true. The recheck must give the same answer as the claim for every row.
+    [Fact]
+    public async Task ClaimAndRecheck_GiveTheSameSuppressedFollowingAndAddressAnswers()
+    {
+        var mailableId = await FollowerAsync();
+        var suppressedId = await FollowerAsync();
+        var leaverId = await FollowerAsync();
+        var movedId = await FollowerAsync();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        await sut.EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null);
+        // The summary row was gathered for the earlier address, so a move makes it AddressChanged.
+        var digestSendId = Guid.NewGuid();
+        ctx.NotificationSends.Add(new NotificationSend
+        {
+            Id = digestSendId, Kind = NotificationSendKinds.DailyDigest, PageNodeId = _pageId,
+            Subject = "Summary", CreatedAtUtc = DateTime.UtcNow, RecipientCount = 1
+        });
+        ctx.NotificationSendRecipients.Add(new NotificationSendRecipient
+        {
+            Id = Guid.NewGuid(), NotificationSendId = digestSendId, SubscriberId = movedId, Status = "Pending",
+            CreatedAtUtc = DateTime.UtcNow, SentToEmail = $"{movedId:N}@school.test"
+        });
+        await ctx.SaveChangesAsync();
+
+        await ctx.Subscribers.Where(s => s.Id == suppressedId)
+            .ExecuteUpdateAsync(set => set.SetProperty(s => s.SuppressedAtUtc, DateTime.UtcNow));
+        await ctx.PageSubscriptions.Where(p => p.SubscriberId == leaverId).ExecuteDeleteAsync();
+        await ctx.Subscribers.Where(s => s.Id == movedId)
+            .ExecuteUpdateAsync(set => set.SetProperty(s => s.EmailNormalised, $"moved-{movedId:N}@school.test"));
+
+        var mine = new[] { mailableId, suppressedId, leaverId, movedId };
+        var claimed = (await ClaimAsync(sut, 50)).Where(r => mine.Contains(r.SubscriberId)).ToList();
+        Assert.Equal(5, claimed.Count);
+
+        foreach (var row in claimed)
+        {
+            var rechecked = await sut.RecheckAsync(row);
+            Assert.NotNull(rechecked);
+            Assert.Equal(row.Suppressed, rechecked.Suppressed);
+            Assert.Equal(row.StillFollowing, rechecked.StillFollowing);
+            Assert.Equal(row.AddressChanged, rechecked.AddressChanged);
+        }
+
+        var digest = claimed.Single(r => r.SendId == digestSendId);
+        Assert.True(digest.AddressChanged);
+        var pageRows = claimed.Where(r => r.SendId != digestSendId).ToDictionary(r => r.SubscriberId);
+        Assert.True(pageRows[suppressedId].Suppressed);
+        Assert.False(pageRows[leaverId].StillFollowing);
+        Assert.False(pageRows[movedId].AddressChanged);
+        Assert.False(pageRows[mailableId].Suppressed || pageRows[mailableId].AddressChanged);
+        Assert.True(pageRows[mailableId].StillFollowing);
+    }
+
     [Fact]
     public async Task Claim_ReportsSuppressedWhenADifferentRowSharesTheSuppressedAddress()
     {

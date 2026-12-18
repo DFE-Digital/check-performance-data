@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using DfE.CheckPerformance.Persistence.Entities;
 using DfE.CheckPerformanceData.Application.Notifications;
@@ -305,7 +306,7 @@ public sealed class NotificationOutbox(IPortalDbContext dbContext, TimeProvider?
             // One statement, not a UNION ALL: FOR UPDATE cannot lock the rows of a UNION, and two
             // locking sub-selects would each need their own LIMIT and lose the shared ORDER BY.
             var claimed = await dbContext.Database
-                .SqlQuery<ClaimedRow>($"""
+                .SqlQuery<ClaimedRow>(WithSendTimeChecks($"""
                     WITH claimed AS (
                         SELECT r.id, r.status = 'Sending' AS reclaimed
                         FROM notification_send_recipients r
@@ -364,28 +365,7 @@ public sealed class NotificationOutbox(IPortalDbContext dbContext, TimeProvider?
                         r.attempts > {MaxAttempts}  AS "AtCeiling",
                         COALESCE(r.first_failed_at_utc <= {budgetStart}, FALSE) AS "TimeBudgetSpent",
                         sub.user_sub IS NOT NULL    AS "SignedIn",
-                        -- The same three predicates as RecheckAsync, which reads them again per row.
-                        (s.kind IN ({NotificationSendKinds.DailyDigest}, {NotificationSendKinds.WeeklyDigest})
-                         AND r.sent_to_email IS DISTINCT FROM sub.email_normalised) AS "AddressChanged",
-                        EXISTS (
-                            SELECT 1 FROM subscribers x
-                            WHERE x.email_normalised = r.sent_to_email AND x.suppressed_at_utc IS NOT NULL
-                        ) AS "Suppressed",
-                        (CASE
-                            WHEN s.mailing_list_id IS NOT NULL THEN EXISTS (
-                                SELECT 1 FROM list_subscriptions ls
-                                JOIN subscribers y ON y.id = ls.subscriber_id
-                                WHERE ls.mailing_list_id = s.mailing_list_id
-                                  AND y.email_normalised = r.sent_to_email
-                                  AND y.confirmed_at_utc IS NOT NULL)
-                            ELSE s.page_node_id IS NULL OR EXISTS (
-                                SELECT 1 FROM page_subscriptions ps
-                                JOIN subscribers y ON y.id = ps.subscriber_id
-                                WHERE ps.page_node_id = s.page_node_id
-                                  AND y.email_normalised = r.sent_to_email
-                                  AND y.confirmed_at_utc IS NOT NULL)
-                        END) AS "StillFollowing"
-                    """)
+                    """))
                 .ToListAsync(cancellationToken);
 
             var recipients = claimed
@@ -453,13 +433,13 @@ public sealed class NotificationOutbox(IPortalDbContext dbContext, TimeProvider?
     // The claim reads the suppression, following and address state once for the whole batch, and
     // a batch can take minutes. An unsubscribe, a bounce, an admin suppression or a move to another
     // address in that time is read here, just before the row is sent. The predicates are the
-    // claim's own. A row whose
-    // subscriber was erased has no subscriber to join, so no row comes back, as for a lost claim.
+    // claim's own (SendTimeChecks). A row whose subscriber was erased has no subscriber to join,
+    // so no row comes back, as for a lost claim.
     public async Task<ClaimedRecipient?> RecheckAsync(
         ClaimedRecipient recipient, CancellationToken cancellationToken = default)
     {
         var fresh = await dbContext.Database
-            .SqlQuery<RecheckedRow>($"""
+            .SqlQuery<RecheckedRow>(WithSendTimeChecks($"""
                 UPDATE notification_send_recipients r
                 SET claimed_at_utc = now() AT TIME ZONE 'UTC'
                 FROM notification_sends s, subscribers sub
@@ -469,27 +449,7 @@ public sealed class NotificationOutbox(IPortalDbContext dbContext, TimeProvider?
                   AND s.id = r.notification_send_id
                   AND sub.id = r.subscriber_id
                 RETURNING
-                    (s.kind IN ({NotificationSendKinds.DailyDigest}, {NotificationSendKinds.WeeklyDigest})
-                     AND r.sent_to_email IS DISTINCT FROM sub.email_normalised) AS "AddressChanged",
-                    EXISTS (
-                        SELECT 1 FROM subscribers x
-                        WHERE x.email_normalised = r.sent_to_email AND x.suppressed_at_utc IS NOT NULL
-                    ) AS "Suppressed",
-                    (CASE
-                        WHEN s.mailing_list_id IS NOT NULL THEN EXISTS (
-                            SELECT 1 FROM list_subscriptions ls
-                            JOIN subscribers y ON y.id = ls.subscriber_id
-                            WHERE ls.mailing_list_id = s.mailing_list_id
-                              AND y.email_normalised = r.sent_to_email
-                              AND y.confirmed_at_utc IS NOT NULL)
-                        ELSE s.page_node_id IS NULL OR EXISTS (
-                            SELECT 1 FROM page_subscriptions ps
-                            JOIN subscribers y ON y.id = ps.subscriber_id
-                            WHERE ps.page_node_id = s.page_node_id
-                              AND y.email_normalised = r.sent_to_email
-                              AND y.confirmed_at_utc IS NOT NULL)
-                    END) AS "StillFollowing"
-                """)
+                """))
             .ToListAsync(cancellationToken);
 
         return fresh.Count == 0
@@ -1022,6 +982,42 @@ public sealed class NotificationOutbox(IPortalDbContext dbContext, TimeProvider?
         SendCompletion.CompleteDrainedAsync(
             dbContext, dbContext.NotificationSends.Where(s => s.Id == sendId),
             _clock.GetUtcNow().UtcDateTime, cancellationToken);
+
+    // The three facts the claim reads for each row, and RecheckAsync reads again just before the
+    // send: the summary's address changed, the address is suppressed, and the person still follows
+    // the list or page. Both statements name the recipient row r, its send s and its subscriber sub.
+    // One text for both, so the claim and the recheck cannot disagree. The kinds are constants, so
+    // they are part of the text and not parameters.
+    private const string SendTimeChecks = $"""
+            (s.kind IN ('{NotificationSendKinds.DailyDigest}', '{NotificationSendKinds.WeeklyDigest}')
+             AND r.sent_to_email IS DISTINCT FROM sub.email_normalised) AS "AddressChanged",
+            EXISTS (
+                SELECT 1 FROM subscribers x
+                WHERE x.email_normalised = r.sent_to_email AND x.suppressed_at_utc IS NOT NULL
+            ) AS "Suppressed",
+            (CASE
+                WHEN s.mailing_list_id IS NOT NULL THEN EXISTS (
+                    SELECT 1 FROM list_subscriptions ls
+                    JOIN subscribers y ON y.id = ls.subscriber_id
+                    WHERE ls.mailing_list_id = s.mailing_list_id
+                      AND y.email_normalised = r.sent_to_email
+                      AND y.confirmed_at_utc IS NOT NULL)
+                ELSE s.page_node_id IS NULL OR EXISTS (
+                    SELECT 1 FROM page_subscriptions ps
+                    JOIN subscribers y ON y.id = ps.subscriber_id
+                    WHERE ps.page_node_id = s.page_node_id
+                      AND y.email_normalised = r.sent_to_email
+                      AND y.confirmed_at_utc IS NOT NULL)
+            END) AS "StillFollowing"
+        """;
+
+    // Adds SendTimeChecks to the end of a statement as SQL text. A value put in a hole of an
+    // interpolated statement becomes a parameter, so the checks cannot go in a hole. The holes of
+    // the statement itself stay parameters.
+    private static FormattableString WithSendTimeChecks(FormattableString statement) =>
+        FormattableStringFactory.Create(
+            statement.Format + SendTimeChecks.Replace("{", "{{").Replace("}", "}}"),
+            statement.GetArguments());
 
     private sealed class RecheckedRow
     {

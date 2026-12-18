@@ -63,6 +63,25 @@ public sealed class StreamRouteAntiforgeryTests
             "Read-only GET streams without [LongLivedReadResponse]: " + string.Join(", ", unmarked));
     }
 
+    [Fact]
+    public void Each_long_lived_read_is_a_listed_get_only_stream()
+    {
+        var wrong = typeof(AdminController).Assembly
+            .GetTypes()
+            .SelectMany(t => t.GetMethods(BindingFlags.Public | BindingFlags.NonPublic
+                | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly))
+            .Where(m => m.GetCustomAttribute<LongLivedReadResponseAttribute>() is not null)
+            .Where(m => !ReadOnlyStreams.Contains(m)
+                || !m.GetCustomAttributes<HttpGetAttribute>().Any()
+                || m.GetCustomAttributes<HttpMethodAttribute>().Any(a => a is not HttpGetAttribute)
+                || m.GetCustomAttribute<AcceptVerbsAttribute>() is not null)
+            .Select(m => $"{m.DeclaringType!.Name}.{m.Name}")
+            .ToList();
+
+        Assert.True(wrong.Count == 0,
+            "[LongLivedReadResponse] on an action that is not a listed GET-only stream: " + string.Join(", ", wrong));
+    }
+
     private static void AssertPostWithAntiforgery(MethodInfo action)
     {
         Assert.Empty(action.GetCustomAttributes<HttpGetAttribute>());

@@ -1263,21 +1263,36 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
         Assert.Equal(1, await ConfirmLinkCountAsync(verify, address));
     }
 
+    // Anyone can type any address into the form. A repeat request for an address that has a live
+    // link must not change what the link will record, or a stranger could put their own words on
+    // the real owner's membership.
     [Fact]
-    public async Task Request_WhileALiveLinkExists_PutsTheLatestNamesOnThatLink()
+    public async Task Request_WhileALiveLinkExists_KeepsTheNamesOfTheRequestThatMadeIt()
     {
         var address = NewAddress();
         await using var ctx = fixture.CreateContext();
         await SetNameCollectionAsync(NameCollection.Optional);
         var sut = Sut(ctx);
-        await sut.RequestAsync(address, _listKey, NewClient(), new SubscriberNames("Rude", "Name"));
+        await sut.RequestAsync(address, _listKey, NewClient(), new SubscriberNames("Jane", "Smith"));
         var token = TokenFrom(CapturedUrl(_mailer));
 
-        await sut.RequestAsync(address, _listKey, NewClient(), new SubscriberNames("Jane", "Smith"));
+        await sut.RequestAsync(address, _listKey, NewClient(), new SubscriberNames("Rude", "Name"));
 
         var preview = await Sut(Fresh()).PreviewConfirmAsync(token);
         Assert.Equal("Jane", preview!.FirstName);
         Assert.Equal("Smith", preview.LastName);
+
+        await using (var confirm = Fresh())
+        {
+            var outcome = await Sut(confirm).ConfirmAsync(token, preview.FirstName, preview.LastName);
+            Assert.Equal(ConfirmSignupResult.Confirmed, outcome.Result);
+        }
+
+        await using var verify = Fresh();
+        var subscriber = await verify.Subscribers.SingleAsync(s => s.EmailNormalised == address);
+        var membership = await verify.ListSubscriptions.SingleAsync(m => m.SubscriberId == subscriber.Id);
+        Assert.Equal("Jane", membership.FirstName);
+        Assert.Equal("Smith", membership.LastName);
     }
 
     [Fact]

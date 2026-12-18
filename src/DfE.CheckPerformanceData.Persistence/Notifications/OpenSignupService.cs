@@ -402,18 +402,20 @@ public sealed class OpenSignupService : IOpenSignupService
             return OpenSignupOutcome.Accepted;
         }
 
+        // A link that still works was already emailed for this subscriber and target, so a repeat
+        // request sends nothing. Otherwise each request mails the inbox again.
+        // The names stay as the request that made the link typed them: anyone
+        // can type any address, so a later request must not put its words on the owner's link.
+        // This runs before the clean-up below, which would clear the names of that live link.
+        if (await KeepLiveLinkAsync(subscriber.Id, target, cancellationToken))
+        {
+            return OpenSignupOutcome.Accepted;
+        }
+
         // A repeat request for the same subscriber and target leaves the earlier token's parked
         // name behind otherwise — a stranger-typed name that may be about a different person than
         // the one now signing up, with nothing to ever clear it. The fresh token supersedes it.
         await ClearSupersededPendingNamesAsync(subscriber.Id, target, cancellationToken);
-
-        // A link that still works was already emailed for this subscriber and target, so a repeat
-        // request sends nothing. Otherwise each request mails the inbox again. The latest names go
-        // on that link, as they would go on a fresh one. The page is the same either way.
-        if (await KeepLiveLinkAsync(subscriber.Id, target, validatedNames, cancellationToken))
-        {
-            return OpenSignupOutcome.Accepted;
-        }
 
         var token = await ConfirmAddressToken.MintAsync(
             _dbContext, _tokens, Now, _abuse.ConfirmationLifetime, subscriber.Id,
@@ -602,11 +604,12 @@ public sealed class OpenSignupService : IOpenSignupService
     }
 
     // True when the subscriber has a confirm link for the target that is unused, unrevoked and not
-    // expired, and whose email went or can still be in the queue. The live links then get the
-    // latest validated names. A link whose send failed, or whose email was lost (a pod restart,
-    // say), does not count, so the request sends a fresh link.
+    // expired, and whose email went or can still be in the queue. A link whose send failed, or
+    // whose email was lost (a pod restart, say), does not count, so the request sends a fresh link.
+    // The names on such a link are left as they are. The page the request came from is not a
+    // name, so the newest one is kept.
     private async Task<bool> KeepLiveLinkAsync(
-        Guid subscriberId, PendingTarget target, SubscriberNames names, CancellationToken cancellationToken)
+        Guid subscriberId, PendingTarget target, CancellationToken cancellationToken)
     {
         var scope = SubscriberTokenScope.ConfirmAddress.ToString();
         var now = Now;
@@ -625,8 +628,6 @@ public sealed class OpenSignupService : IOpenSignupService
 
         foreach (var row in live)
         {
-            row.PendingFirstName = names.First;
-            row.PendingLastName = names.Last;
             row.PendingSourcePageNodeId = target.SourcePageNodeId;
         }
 

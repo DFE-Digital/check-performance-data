@@ -165,6 +165,22 @@ public sealed class SubscriberAdminControllerTests
         await _directory.Received(1).SearchAsync("smith", 2, 20, Arg.Any<CancellationToken>());
     }
 
+    // The directory keeps the page between 1 and the last page (SubscriberDirectoryTests). The
+    // view shows the page the directory gives, not the page asked for.
+    [Fact]
+    public async Task Index_PageBeyondTheEnd_ShowsThePageTheDirectoryGives()
+    {
+        _directory.SearchAsync("smith", 9, 20, Arg.Any<CancellationToken>())
+            .Returns(new SubscriberSearchPage([], 30, Page: 2));
+        var controller = Build();
+
+        var result = await controller.Index("smith", "9", CancellationToken.None);
+
+        var model = Assert.IsType<DfE.CheckPerformanceData.Web.Models.Notifications.SubscriberSearchViewModel>(
+            Assert.IsType<ViewResult>(result).Model);
+        Assert.Equal(2, model.Page);
+    }
+
     [Fact]
     public async Task Index_InvalidTerm_ShowsTheErrorSummary()
     {

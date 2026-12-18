@@ -850,11 +850,11 @@ public sealed class PageTreeAdminController(
         var filter = fq?.Trim();
         if (string.IsNullOrEmpty(filter)) filter = null;
         else if (filter.Length > MaxFollowerFilterLength) filter = filter[..MaxFollowerFilterLength];
-        var pageNumber = Math.Max(1, fpage);
         var rawSize = await settingService.GetIntAsync(SettingKeys.CmsPageLength);
         var pageSize = rawSize > 0 ? rawSize : DefaultPageLength;
 
-        var result = await pageFollowers.GetFollowersAsync(id, filter, pageNumber, pageSize);
+        // The service keeps the page between 1 and the last page.
+        var result = await pageFollowers.GetFollowersAsync(id, filter, fpage, pageSize);
 
         // Email addresses must not be cached or kept in the history.
         Response.NoStore();
@@ -868,10 +868,10 @@ public sealed class PageTreeAdminController(
             {
                 ListName = listName, CanRenameList = true, CanOpenSubscribers = true,
                 ListVersion = await pageFollowers.GetPageListVersionAsync(id),
-                PageId = id, Rows = result.Items, Total = result.Total, Page = pageNumber,
-                PageSize = pageSize, Filter = filter, BaseUrl = baseUrl, Fragment = fragment,
+                PageId = id, Rows = result.Items, Total = result.Total, Page = result.Page,
+                PageSize = result.PageSize, Filter = filter, BaseUrl = baseUrl, Fragment = fragment,
                 FilterParam = SubscribersFilterParam, PageParam = SubscribersPageParam,
-                ReturnUrl = baseUrl + PageFollowerUrls.Query(filter, pageNumber, SubscribersFilterParam, SubscribersPageParam) + fragment
+                ReturnUrl = baseUrl + PageFollowerUrls.Query(filter, result.Page, SubscribersFilterParam, SubscribersPageParam) + fragment
             }
         };
     }

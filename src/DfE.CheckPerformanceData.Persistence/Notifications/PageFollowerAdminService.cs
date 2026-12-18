@@ -18,11 +18,9 @@ public sealed class PageFollowerAdminService(
 {
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
 
-    public async Task<AdminPagedResult<PageFollowerPageRow>> ListPagesAsync(
+    public async Task<AdminListPage<PageFollowerPageRow>> ListPagesAsync(
         string? filter, int page, int pageSize, CancellationToken cancellationToken = default)
     {
-        (page, pageSize) = Clamp(page, pageSize);
-
         var pages =
             from s in dbContext.PageSubscriptions.GroupBy(s => s.PageNodeId)
                 .Select(g => new { PageId = g.Key, Count = g.Count() })
@@ -36,15 +34,11 @@ public sealed class PageFollowerAdminService(
             pages = pages.Where(p => EF.Functions.ILike(p.Title, like, "\\"));
         }
 
-        var total = await pages.CountAsync(cancellationToken);
         var rows = await pages
             .OrderBy(p => p.Title).ThenBy(p => p.PageId)
-            .Skip(PageOffset.Skip(page, pageSize)).Take(pageSize)
-            .ToListAsync(cancellationToken);
+            .ToAdminPageAsync(page, pageSize, cancellationToken);
 
-        return new AdminPagedResult<PageFollowerPageRow>(
-            rows.Select(r => new PageFollowerPageRow(r.PageId, r.Title, r.Path, r.Count, r.Deleted)).ToList(),
-            total);
+        return rows.Select(r => new PageFollowerPageRow(r.PageId, r.Title, r.Path, r.Count, r.Deleted));
     }
 
     public async Task<PageFollowerPageInfo?> GetPageAsync(
@@ -60,11 +54,9 @@ public sealed class PageFollowerAdminService(
         return new PageFollowerPageInfo(pageId, info.Title, info.Path, info.Deleted, count);
     }
 
-    public async Task<AdminPagedResult<PageFollowerRow>> GetFollowersAsync(
+    public async Task<AdminListPage<PageFollowerRow>> GetFollowersAsync(
         Guid pageId, string? filter, int page, int pageSize, CancellationToken cancellationToken = default)
     {
-        (page, pageSize) = Clamp(page, pageSize);
-
         var query = dbContext.PageSubscriptions.Where(s => s.PageNodeId == pageId);
 
         var term = filter?.Trim();
@@ -78,26 +70,21 @@ public sealed class PageFollowerAdminService(
                 || (s.LastName != null && EF.Functions.ILike(s.LastName, like, "\\")));
         }
 
-        var total = await query.CountAsync(cancellationToken);
         var rows = await query
             .OrderBy(s => s.Subscriber.EmailNormalised).ThenBy(s => s.SubscriberId)
-            .Skip(PageOffset.Skip(page, pageSize)).Take(pageSize)
             .Select(s => new
             {
                 s.SubscriberId, s.Subscriber.EmailNormalised, s.Subscriber.DisplayName, s.CreatedAtUtc,
                 SignedIn = s.Subscriber.UserSub != null, s.FirstName, s.LastName
             })
-            .ToListAsync(cancellationToken);
+            .ToAdminPageAsync(page, pageSize, cancellationToken);
 
         // A follower who is not signed in has no DfE Sign-in name. The name they gave on the follow
         // form, if the widget asked for one, takes its place.
-        return new AdminPagedResult<PageFollowerRow>(
-            rows.Select(r => new PageFollowerRow(
-                    r.SubscriberId, r.EmailNormalised,
-                    r.DisplayName ?? NameOrNull(r.FirstName, r.LastName),
-                    r.CreatedAtUtc, r.SignedIn))
-                .ToList(),
-            total);
+        return rows.Select(r => new PageFollowerRow(
+            r.SubscriberId, r.EmailNormalised,
+            r.DisplayName ?? NameOrNull(r.FirstName, r.LastName),
+            r.CreatedAtUtc, r.SignedIn));
     }
 
     public async Task<int> UnsubscribeAsync(
@@ -258,8 +245,6 @@ public sealed class PageFollowerAdminService(
             UserId = actor
         });
 
-    private static (int Page, int PageSize) Clamp(int page, int pageSize) =>
-        (Math.Max(page, 1), Math.Clamp(pageSize, 1, 200));
 
     private static string Escape(string term) =>
         term.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_");

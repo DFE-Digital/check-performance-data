@@ -51,14 +51,14 @@ public sealed class PageFollowerAdminController(
         Response.NoStore();
 
         var filter = CleanFilter(q);
-        var pageNumber = Math.Max(1, page);
         var pageSize = await ResolvePageSizeAsync();
 
-        var result = await followers.ListPagesAsync(filter, pageNumber, pageSize, cancellationToken);
+        // The service keeps the page between 1 and the last page.
+        var result = await followers.ListPagesAsync(filter, page, pageSize, cancellationToken);
 
         return View(new PageFollowerListViewModel
         {
-            Filter = filter, Rows = result.Items, Total = result.Total, Page = pageNumber, PageSize = pageSize
+            Filter = filter, Rows = result.Items, Total = result.Total, Page = result.Page, PageSize = result.PageSize
         });
     }
 
@@ -77,9 +77,8 @@ public sealed class PageFollowerAdminController(
         if (info is null) return NotFound();
 
         var filter = CleanFilter(q);
-        var pageNumber = Math.Max(1, page);
         var pageSize = await ResolvePageSizeAsync();
-        var result = await followers.GetFollowersAsync(id, filter, pageNumber, pageSize, cancellationToken);
+        var result = await followers.GetFollowersAsync(id, filter, page, pageSize, cancellationToken);
         var listName = await followers.GetPageListNameAsync(id, cancellationToken);
 
         var canSeeSends = await access.CanAccessAsync(User, AdminNavKeys.NotificationSends);
@@ -93,9 +92,9 @@ public sealed class PageFollowerAdminController(
             Page = info, CanSeeSends = canSeeSends, RecentSends = sends.Sends, TotalSends = sends.Total,
             Followers = new PageFollowersPartialModel
             {
-                PageId = id, Rows = result.Items, Total = result.Total, Page = pageNumber,
-                PageSize = pageSize, Filter = filter, BaseUrl = baseUrl,
-                ReturnUrl = baseUrl + PageFollowerUrls.Query(filter, pageNumber),
+                PageId = id, Rows = result.Items, Total = result.Total, Page = result.Page,
+                PageSize = result.PageSize, Filter = filter, BaseUrl = baseUrl,
+                ReturnUrl = baseUrl + PageFollowerUrls.Query(filter, result.Page),
                 ListName = listName, CanRenameList = !info.PageDeleted, CanOpenSubscribers = true,
                 ListVersion = await followers.GetPageListVersionAsync(id, cancellationToken)
             }

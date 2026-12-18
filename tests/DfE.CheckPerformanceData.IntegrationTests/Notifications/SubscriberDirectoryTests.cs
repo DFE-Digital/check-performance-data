@@ -471,16 +471,30 @@ public sealed class SubscriberDirectoryTests(PostgresFixture fixture) : IAsyncLi
     }
 
     [Fact]
-    public async Task Search_PageBeyondTheLastMatch_ReturnsNoRows_ButStillReportsTheTotal()
+    public async Task Search_PageBeyondTheLastMatch_ShowsTheLastPage()
     {
         var marker = Guid.NewGuid().ToString("N");
-        await SeedSubscriberAsync($"beyond-{marker}@example.test");
+        for (var i = 0; i < 3; i++) await SeedSubscriberAsync($"beyond-{marker}-{i}@example.test");
         await using var ctx = fixture.CreateContext();
 
-        var page = await Sut(ctx).SearchAsync(marker, 5, 20);
+        var page = await Sut(ctx).SearchAsync(marker, 5, 2);
 
-        Assert.Empty(page.Rows);
-        Assert.Equal(1, page.Total);
+        Assert.Equal(2, page.Page);
+        Assert.Equal($"beyond-{marker}-2@example.test", Assert.Single(page.Rows).Email);
+        Assert.Equal(3, page.Total);
+    }
+
+    [Fact]
+    public async Task Search_PageBelowOne_ShowsPageOne()
+    {
+        var marker = Guid.NewGuid().ToString("N");
+        await SeedSubscriberAsync($"below-{marker}@example.test");
+        await using var ctx = fixture.CreateContext();
+
+        var page = await Sut(ctx).SearchAsync(marker, -3, 2);
+
+        Assert.Equal(1, page.Page);
+        Assert.Single(page.Rows);
     }
 
     [Fact]

@@ -39,9 +39,9 @@ public sealed class PageFollowerAdminControllerTests
         _history.ListAsync(1, 10, PageId, Arg.Any<CancellationToken>()).Returns(new NotificationSendPage([], 0));
         _settings.GetIntAsync(SettingKeys.CmsPageLength).Returns(pageSize);
         _service.ListPagesAsync(Arg.Any<string?>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
-            .Returns(new AdminPagedResult<PageFollowerPageRow>([], 0));
+            .Returns(call => new AdminListPage<PageFollowerPageRow>([], 0, call.ArgAt<int>(1), call.ArgAt<int>(2)));
         _service.GetFollowersAsync(PageId, Arg.Any<string?>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
-            .Returns(new AdminPagedResult<PageFollowerRow>([], 0));
+            .Returns(call => new AdminListPage<PageFollowerRow>([], 0, call.ArgAt<int>(2), call.ArgAt<int>(3)));
         _service.GetPageAsync(PageId, Arg.Any<CancellationToken>())
             .Returns(new PageFollowerPageInfo(PageId, "Attainment 8", "/attainment-8", false, 2));
 
@@ -126,14 +126,18 @@ public sealed class PageFollowerAdminControllerTests
         Assert.Equal(20, Assert.IsType<PageFollowerListViewModel>(Assert.IsType<ViewResult>(result).Model).PageSize);
     }
 
+    // The service keeps the page at 1 or more (PageFollowerAdminServiceTests). The view shows the
+    // page the service gives.
     [Fact]
-    public async Task Index_TreatsAPageBelowOne_AsPageOne()
+    public async Task Index_APageBelowOne_ShowsThePageTheServiceGives()
     {
         var controller = Build();
+        _service.ListPagesAsync(null, -4, 20, Arg.Any<CancellationToken>())
+            .Returns(new AdminListPage<PageFollowerPageRow>([], 0, 1, 20));
 
-        await controller.Index(null, -4, CancellationToken.None);
+        var result = await controller.Index(null, -4, CancellationToken.None);
 
-        await _service.Received(1).ListPagesAsync(null, 1, 20, Arg.Any<CancellationToken>());
+        Assert.Equal(1, Assert.IsType<PageFollowerListViewModel>(Assert.IsType<ViewResult>(result).Model).Page);
     }
 
     // -- Detail --------------------------------------------------------------
@@ -149,13 +153,42 @@ public sealed class PageFollowerAdminControllerTests
         Assert.IsType<NotFoundResult>(result);
     }
 
+    // The service keeps the page between 1 and the last page. The pager and the return link use
+    // the page it shows, not the page asked for.
+    [Fact]
+    public async Task Detail_PageBeyondTheEnd_ShowsAndLinksTheLastPage()
+    {
+        var controller = Build(pageSize: 5);
+        _service.GetFollowersAsync(PageId, null, 9, 5, Arg.Any<CancellationToken>())
+            .Returns(new AdminListPage<PageFollowerRow>(
+                [new PageFollowerRow(FollowerA, "ann@example.test", "Ann", DateTime.UtcNow)], 6, 2, 5));
+
+        var result = await controller.Detail(PageId, null, 9, CancellationToken.None);
+
+        var followers = Assert.IsType<PageFollowerDetailViewModel>(Assert.IsType<ViewResult>(result).Model).Followers;
+        Assert.Equal(2, followers.Page);
+        Assert.Equal($"/admin/notifications/pages/{PageId}?page=2", followers.ReturnUrl);
+    }
+
+    [Fact]
+    public async Task Index_PageBeyondTheEnd_ShowsTheLastPage()
+    {
+        var controller = Build(pageSize: 5);
+        _service.ListPagesAsync(null, 9, 5, Arg.Any<CancellationToken>())
+            .Returns(new AdminListPage<PageFollowerPageRow>([], 6, 2, 5));
+
+        var result = await controller.Index(null, 9, CancellationToken.None);
+
+        Assert.Equal(2, Assert.IsType<PageFollowerListViewModel>(Assert.IsType<ViewResult>(result).Model).Page);
+    }
+
     [Fact]
     public async Task Detail_BuildsTheSharedPartialModel_WithTheFilterPagingAndReturnUrl()
     {
         var controller = Build(pageSize: 5);
         _service.GetFollowersAsync(PageId, "ann", 2, 5, Arg.Any<CancellationToken>())
-            .Returns(new AdminPagedResult<PageFollowerRow>(
-                [new PageFollowerRow(FollowerA, "ann@example.test", "Ann", DateTime.UtcNow)], 6));
+            .Returns(new AdminListPage<PageFollowerRow>(
+                [new PageFollowerRow(FollowerA, "ann@example.test", "Ann", DateTime.UtcNow)], 6, 2, 5));
 
         var result = await controller.Detail(PageId, "ann", 2, CancellationToken.None);
 

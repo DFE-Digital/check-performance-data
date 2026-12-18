@@ -9,7 +9,7 @@ public interface IPageFollowerAdminService
 {
     /// <summary>Pages with at least one follower, deleted pages included, ordered by title. The
     /// filter is a case-insensitive "contains" on the title.</summary>
-    Task<AdminPagedResult<PageFollowerPageRow>> ListPagesAsync(
+    Task<AdminListPage<PageFollowerPageRow>> ListPagesAsync(
         string? filter, int page, int pageSize, CancellationToken cancellationToken = default);
 
     /// <summary>The page and its follower count, or null when no such page exists.</summary>
@@ -17,7 +17,7 @@ public interface IPageFollowerAdminService
 
     /// <summary>Followers of one page ordered by address. The filter matches the address or display
     /// name, case-insensitively.</summary>
-    Task<AdminPagedResult<PageFollowerRow>> GetFollowersAsync(
+    Task<AdminListPage<PageFollowerRow>> GetFollowersAsync(
         Guid pageId, string? filter, int page, int pageSize, CancellationToken cancellationToken = default);
 
     /// <summary>Stops the given subscribers following the page. Ids that are not following are

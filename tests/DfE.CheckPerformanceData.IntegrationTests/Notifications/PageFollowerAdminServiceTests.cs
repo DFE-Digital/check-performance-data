@@ -147,6 +147,35 @@ public sealed class PageFollowerAdminServiceTests(PostgresFixture fixture) : IAs
     }
 
     [Fact]
+    public async Task ListPages_a_page_beyond_the_end_shows_the_last_page()
+    {
+        for (var i = 1; i <= 3; i++)
+        {
+            var p = await SeedPageAsync($"Clamped {i}");
+            await SeedFollowerAsync(p, Email($"cl{i}"));
+        }
+
+        await using var ctx = fixture.CreateContext();
+        var result = await Sut(ctx).ListPagesAsync(_marker, 9, 2);
+
+        Assert.Equal(2, result.Page);
+        Assert.Equal(2, result.TotalPages);
+        Assert.Equal($"{_marker} Clamped 3", Assert.Single(result.Items).Title);
+    }
+
+    [Fact]
+    public async Task ListPages_uses_the_page_size_it_is_given_with_no_upper_limit()
+    {
+        var p = await SeedPageAsync("Sized");
+        await SeedFollowerAsync(p, Email("sz"));
+
+        await using var ctx = fixture.CreateContext();
+        var result = await Sut(ctx).ListPagesAsync(_marker, 1, 500);
+
+        Assert.Equal(500, result.PageSize);
+    }
+
+    [Fact]
     public async Task ListPages_still_lists_a_soft_deleted_page_and_flags_it()
     {
         var p = await SeedPageAsync("Gone page", deleted: true);
@@ -264,6 +293,24 @@ public sealed class PageFollowerAdminServiceTests(PostgresFixture fixture) : IAs
 
         Assert.Equal(3, page2.Total);
         Assert.Equal($"c-{_marker}@example.test", Assert.Single(page2.Items).Email);
+    }
+
+    [Fact]
+    public async Task GetFollowers_a_page_beyond_the_end_shows_the_last_page_and_page_zero_the_first()
+    {
+        var p = await SeedPageAsync("Clamp");
+        await SeedFollowerAsync(p, $"a-{_marker}@example.test");
+        await SeedFollowerAsync(p, $"b-{_marker}@example.test");
+        await SeedFollowerAsync(p, $"c-{_marker}@example.test");
+
+        await using var ctx = fixture.CreateContext();
+        var last = await Sut(ctx).GetFollowersAsync(p, null, 40, 2);
+        var first = await Sut(ctx).GetFollowersAsync(p, null, 0, 2);
+
+        Assert.Equal(2, last.Page);
+        Assert.Equal($"c-{_marker}@example.test", Assert.Single(last.Items).Email);
+        Assert.Equal(1, first.Page);
+        Assert.Equal(2, first.Items.Count);
     }
 
     [Fact]

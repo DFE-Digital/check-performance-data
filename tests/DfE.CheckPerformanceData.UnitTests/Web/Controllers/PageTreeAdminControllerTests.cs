@@ -2589,7 +2589,7 @@ public sealed partial class PageTreeAdminControllerTests
         _settings.GetIntAsync(SettingKeys.CmsPageLength).Returns(10);
         var row = new PageFollowerRow(Guid.NewGuid(), "ann@school.test", "Ann", DateTime.UtcNow);
         _followers.GetFollowersAsync(id, "ann", 2, 10, Arg.Any<CancellationToken>())
-            .Returns(new AdminPagedResult<PageFollowerRow>([row], 13));
+            .Returns(new AdminListPage<PageFollowerRow>([row], 13, 2, 10));
         var sut = Sut();
 
         var tab = TabOf(await sut.Edit(id, "ann", 2));

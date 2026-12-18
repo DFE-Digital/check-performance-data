@@ -26,6 +26,26 @@ public sealed class SubscriberDirectory(
 
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
 
+    // A term that normalises to a full address is tried first as an indexed exact match. The common
+    // case (someone pastes an address they were given) never needs the scan below at all. It falls
+    // through to the scan when nothing matched, in case a display name happens to read as an address.
+    private async Task<(List<string> Emails, int Total)> MatchAsync(
+        string trimmed, bool listEveryone, long skip, int pageSize, CancellationToken cancellationToken)
+    {
+        if (listEveryone)
+        {
+            return await QueryPageAsync(AllMatchSql, AllCountSql, null, skip, pageSize, cancellationToken);
+        }
+
+        if (EmailAddressNormaliser.TryNormalise(trimmed, out var exact))
+        {
+            var exactMatch = await QueryPageAsync(ExactMatchSql, ExactCountSql, exact, skip, pageSize, cancellationToken);
+            if (exactMatch.Total > 0) return exactMatch;
+        }
+
+        return await QueryPageAsync(BroadMatchSql, BroadCountSql, EscapeLike(trimmed), skip, pageSize, cancellationToken);
+    }
+
     public async Task<SubscriberSearchPage> SearchAsync(
         string? term, int page, int pageSize, CancellationToken cancellationToken = default)
     {
@@ -37,26 +57,14 @@ public sealed class SubscriberDirectory(
         }
 
         var safePageSize = Math.Max(1, pageSize);
-        var skip = (long)(Math.Max(1, page) - 1) * safePageSize;
+        var pageNumber = Math.Max(1, page);
+        var paged = await MatchAsync(trimmed, listEveryone, (long)(pageNumber - 1) * safePageSize, safePageSize, cancellationToken);
 
-        // A term that normalises to a full address is tried first as an indexed exact match — the
-        // common case (someone pastes an address they were given) never needs the scan below at
-        // all. Falls through to the scan when nothing matched, in case a display name happens to
-        // read as an address.
-        (List<string> Emails, int Total) paged = (new List<string>(), 0);
-        if (listEveryone)
+        // A page beyond the end, such as an old link after people left, shows the last page.
+        if (paged.Emails.Count == 0 && paged.Total > 0 && pageNumber > 1)
         {
-            paged = await QueryPageAsync(AllMatchSql, AllCountSql, null, skip, safePageSize, cancellationToken);
-        }
-        else if (EmailAddressNormaliser.TryNormalise(trimmed, out var exact))
-        {
-            paged = await QueryPageAsync(ExactMatchSql, ExactCountSql, exact, skip, safePageSize, cancellationToken);
-        }
-
-        if (!listEveryone && paged.Total == 0)
-        {
-            var pattern = EscapeLike(trimmed);
-            paged = await QueryPageAsync(BroadMatchSql, BroadCountSql, pattern, skip, safePageSize, cancellationToken);
+            pageNumber = AdminListPaging.LastPage(paged.Total, safePageSize);
+            paged = await MatchAsync(trimmed, listEveryone, (long)(pageNumber - 1) * safePageSize, safePageSize, cancellationToken);
         }
 
         var total = paged.Total;
@@ -64,7 +72,7 @@ public sealed class SubscriberDirectory(
 
         if (pagedEmails.Count == 0)
         {
-            return new SubscriberSearchPage([], total);
+            return new SubscriberSearchPage([], total, pageNumber);
         }
 
         // Everything below is batched across the whole page, not per row: one round trip each for
@@ -147,7 +155,7 @@ public sealed class SubscriberDirectory(
             rows.Add(new SubscriberSearchRow(firstId, email, names, listCount, pageCount, status, reason, organisations));
         }
 
-        return new SubscriberSearchPage(rows, total);
+        return new SubscriberSearchPage(rows, total, pageNumber);
     }
 
     public async Task<SubscriberPerson?> GetPersonAsync(Guid id, CancellationToken cancellationToken = default)

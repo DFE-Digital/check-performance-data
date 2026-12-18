@@ -50,7 +50,7 @@ public sealed class SubscriberAdminController(
 
         return View(new SubscriberSearchViewModel
         {
-            Query = query, Rows = results.Rows, Total = results.Total, Page = query.Page, PageSize = pageSize
+            Query = query, Rows = results.Rows, Total = results.Total, Page = results.Page, PageSize = pageSize
         });
     }
 

@@ -14,8 +14,6 @@ namespace DfE.CheckPerformanceData.Web.Controllers;
 [RequireAdminSection(AdminNavKeys.NotificationRules)]
 public sealed class NotificationRulesController(
     INotificationRuleService rules,
-    IEmailTemplateService templates,
-    IMailingListAdminService mailingLists,
     ICurrentUserService currentUser) : Controller
 {
     private const string ResultBannerKey = "NotificationRulesResult";
@@ -180,55 +178,29 @@ public sealed class NotificationRulesController(
     private async Task<IReadOnlyList<SelectListItem>> BuildListOptionsAsync(
         string? storedKey, CancellationToken cancellationToken)
     {
-        var lists = await mailingLists.GetAllAsync(cancellationToken);
+        var choices = await rules.GetListChoicesAsync(storedKey, cancellationToken);
         var options = new List<SelectListItem> { new("Any mailing list", "") };
-        options.AddRange(lists.Select(l => new SelectListItem(l.Name, l.Key)));
-        if (!string.IsNullOrEmpty(storedKey) && lists.All(l => l.Key != storedKey))
-        {
-            options.Add(new SelectListItem($"{storedKey} (deleted list)", storedKey));
-        }
-
+        options.AddRange(choices.Select(c => new SelectListItem(c.Label, c.Key)));
         return options;
     }
 
-    // Only templates with a published version are offered — an administrator cannot point a new
-    // or edited rule at words nobody would ever receive. A new rule can still change its trigger
-    // without JavaScript, so a null trigger offers the templates of both triggers in labelled
-    // groups and the service refuses a mismatch. An existing rule keeps its trigger, so only that
-    // trigger's templates are offered. When editing a rule whose current template is missing or
-    // unpublished, its key is still included (labelled accordingly) so the form round-trips
-    // without silently switching to a different template.
+    // Which templates may back a rule is decided in the service (NotificationRuleChoices). A form for
+    // a new rule groups them by trigger.
     private async Task<(IReadOnlyList<SelectListItem> Options, bool HasPublished)> BuildTemplateOptionsAsync(
         string? currentKey, string? trigger, CancellationToken cancellationToken)
     {
-        var all = await templates.GetAllAsync(cancellationToken);
-        var options = new List<SelectListItem> { new("Select a template", "") };
-
+        var result = await rules.GetTemplateChoicesAsync(currentKey, trigger, cancellationToken);
         var groups = new Dictionary<string, SelectListGroup>
         {
             [EmailTemplateTriggers.PagePublished] = new() { Name = "Page published" },
             [EmailTemplateTriggers.ListJoined] = new() { Name = "Someone joins a mailing list" }
         };
-        var offered = trigger is null
-            ? new[] { EmailTemplateTriggers.PagePublished, EmailTemplateTriggers.ListJoined }
-            : new[] { trigger };
 
-        var published = all
-            .Where(t => t.PublishedVersion is not null && offered.Contains(t.Trigger))
-            .OrderBy(t => t.Trigger == EmailTemplateTriggers.PagePublished ? 0 : 1)
-            .ThenBy(t => t.Name, StringComparer.OrdinalIgnoreCase)
-            .Select(t => new SelectListItem($"{t.Name} (version {t.PublishedVersion})", t.Key)
-            {
-                Group = trigger is null ? groups[t.Trigger] : null
-            })
-            .ToList();
-        options.AddRange(published);
-
-        if (currentKey is not null && options.All(o => o.Value != currentKey))
+        var options = new List<SelectListItem> { new("Select a template", "") };
+        options.AddRange(result.Choices.Select(c => new SelectListItem(c.Label, c.Key)
         {
-            options.Add(new SelectListItem($"{currentKey} — not published", currentKey));
-        }
-
-        return (options, published.Count > 0);
+            Group = c.Trigger is { } t && groups.TryGetValue(t, out var group) ? group : null
+        }));
+        return (options, result.HasPublished);
     }
 }

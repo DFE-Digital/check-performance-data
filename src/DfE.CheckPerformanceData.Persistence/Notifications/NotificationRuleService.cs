@@ -27,6 +27,21 @@ public sealed class NotificationRuleService(
         return await BuildViewsAsync(rules, ct);
     }
 
+    public async Task<RuleTemplateChoices> GetTemplateChoicesAsync(
+        string? currentKey, string? trigger, CancellationToken ct = default) =>
+        NotificationRuleChoices.Templates(await _templates.GetAllAsync(ct), currentKey, trigger);
+
+    public async Task<IReadOnlyList<RuleListChoice>> GetListChoicesAsync(
+        string? storedKey, CancellationToken ct = default)
+    {
+        // Names only: the list admin page counts members, which a dropdown does not need.
+        var names = await dbContext.MailingLists
+            .AsNoTracking()
+            .Select(l => new MailingListName(l.Key, l.Name))
+            .ToListAsync(ct);
+        return NotificationRuleChoices.Lists(names, storedKey);
+    }
+
     public async Task<NotificationRuleView?> GetAsync(Guid id, CancellationToken ct = default)
     {
         var rule = await dbContext.NotificationRules.SingleOrDefaultAsync(r => r.Id == id, ct);

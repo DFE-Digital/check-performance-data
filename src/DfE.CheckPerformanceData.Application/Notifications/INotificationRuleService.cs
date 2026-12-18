@@ -11,6 +11,13 @@ public interface INotificationRuleService
 
     Task<NotificationRuleView?> GetAsync(Guid id, CancellationToken ct = default);
 
+    /// <summary>The templates a rule form offers (see <see cref="NotificationRuleChoices.Templates"/>).</summary>
+    Task<RuleTemplateChoices> GetTemplateChoicesAsync(
+        string? currentKey, string? trigger, CancellationToken ct = default);
+
+    /// <summary>The lists a rule form offers. Reads names only, not member counts.</summary>
+    Task<IReadOnlyList<RuleListChoice>> GetListChoicesAsync(string? storedKey, CancellationToken ct = default);
+
     Task<NotificationRuleSaveResult> CreateAsync(
         NotificationRuleInput input, string? userId, CancellationToken ct = default);
 

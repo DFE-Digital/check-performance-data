@@ -33,6 +33,19 @@ public sealed partial class NotificationRuleServiceTests
     }
 
     [Fact]
+    public async Task ListChoices_AreNamesOnly_AndKeepAStoredKeyWhoseListIsGone()
+    {
+        var listKey = await AddListAsync();
+        await using var ctx = fixture.CreateContext();
+
+        var choices = await Sut(ctx).GetListChoicesAsync("gone-list-key");
+
+        Assert.Contains(choices, c => c.Key == listKey && !c.Deleted);
+        var gone = Assert.Single(choices, c => c.Deleted);
+        Assert.Equal("gone-list-key", gone.Key);
+    }
+
+    [Fact]
     public async Task Create_WithThePageDigestTrigger_IsRefused()
     {
         // Summary emails have no rules. The digest gather picks its template by trigger.

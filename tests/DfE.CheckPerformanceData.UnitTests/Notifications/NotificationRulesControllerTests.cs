@@ -21,14 +21,25 @@ public sealed partial class NotificationRulesControllerTests
     private readonly IMailingListAdminService _lists = Substitute.For<IMailingListAdminService>();
     private readonly ICurrentUserService _currentUser = Substitute.For<ICurrentUserService>();
 
-    public NotificationRulesControllerTests() =>
+    public NotificationRulesControllerTests()
+    {
         _lists.GetAllAsync(Arg.Any<CancellationToken>()).Returns([]);
+
+        // What a form offers is decided in the rule service (NotificationRuleChoicesTests). Here the
+        // substitute applies the same rule to whatever templates and lists a test sets up.
+        _rules.GetTemplateChoicesAsync(Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(async call => NotificationRuleChoices.Templates(
+                await _templates.GetAllAsync(), call.ArgAt<string?>(0), call.ArgAt<string?>(1)));
+        _rules.GetListChoicesAsync(Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(async call => NotificationRuleChoices.Lists(
+                (await _lists.GetAllAsync()).Select(l => new MailingListName(l.Key, l.Name)), call.ArgAt<string?>(0)));
+    }
 
     private NotificationRulesController Build()
     {
         _currentUser.UserId.Returns("admin-sub");
         var httpContext = new DefaultHttpContext();
-        var controller = new NotificationRulesController(_rules, _templates, _lists, _currentUser)
+        var controller = new NotificationRulesController(_rules, _currentUser)
         {
             ControllerContext = new ControllerContext { HttpContext = httpContext }
         };
@@ -137,7 +148,7 @@ public sealed partial class NotificationRulesControllerTests
         var result = await Build().Create(CancellationToken.None);
 
         var model = Assert.IsType<NotificationRuleFormModel>(Assert.IsType<ViewResult>(result).Model);
-        Assert.Equal(["", "news", "alerts"], model.ListOptions.Select(o => o.Value));
+        Assert.Equal(["", "alerts", "news"], model.ListOptions.Select(o => o.Value));
         Assert.Equal("Any mailing list", model.ListOptions[0].Text);
         Assert.Equal(EmailTemplateTriggers.PagePublished, model.Trigger);
     }

@@ -179,6 +179,46 @@ public sealed class MailingListAdminServiceTests(PostgresFixture fixture) : IAsy
         Assert.Equal(1, summary.ActiveMembers);
     }
 
+    // Closing or reopening a list is an admin action, so the audit names who did it, as the
+    // delete and the export do. The actor comes from the caller, not from the context's user.
+    [Theory]
+    [InlineData(false, "MailingListClose")]
+    [InlineData(true, "MailingListReopen")]
+    public async Task ClosingOrReopeningAList_RecordsWhoDidItInTheAudit(bool isActive, string action)
+    {
+        var listId = await NewListAsync();
+        await using (var ctx = fixture.CreateContext())
+        {
+            if (isActive) await Sut(ctx).SetActiveAsync(listId, isActive: false, "someone-else");
+            await Sut(ctx).SetActiveAsync(listId, isActive, "admin-sub");
+        }
+
+        await using var verify = fixture.CreateContext();
+        var entry = await verify.AuditEntries
+            .Where(a => a.EntityType == "MailingList" && a.EntityId == listId.ToString() && a.Action == action)
+            .SingleAsync();
+        Assert.Equal("admin-sub", entry.UserId);
+        using var doc = JsonDocument.Parse(entry.NewValues!);
+        Assert.Equal(isActive, doc.RootElement.GetProperty("isActive").GetBoolean());
+    }
+
+    // A close of a list that is already closed changes nothing, so it writes no audit row.
+    [Fact]
+    public async Task ClosingAClosedList_WritesNoSecondAuditRow()
+    {
+        var listId = await NewListAsync();
+        await using (var ctx = fixture.CreateContext())
+        {
+            await Sut(ctx).SetActiveAsync(listId, isActive: false, "admin-sub");
+            await Sut(ctx).SetActiveAsync(listId, isActive: false, "admin-sub");
+            await Sut(ctx).SetActiveAsync(Guid.NewGuid(), isActive: false, "admin-sub");
+        }
+
+        await using var verify = fixture.CreateContext();
+        Assert.Equal(1, await verify.AuditEntries.CountAsync(
+            a => a.EntityId == listId.ToString() && a.Action == "MailingListClose"));
+    }
+
     [Fact]
     public async Task ActiveMembers_ExcludesAMemberSharingAnAddressWithASuppressedRow()
     {

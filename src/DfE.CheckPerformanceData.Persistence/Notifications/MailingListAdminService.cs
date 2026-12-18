@@ -192,9 +192,22 @@ public sealed class MailingListAdminService(
         // Loaded and tracked rather than an ExecuteUpdateAsync, so closing or reopening a list goes
         // through the context's own change audit instead of bypassing it.
         var list = await dbContext.MailingLists.SingleOrDefaultAsync(l => l.Id == id, cancellationToken);
-        if (list is null) return;
+        if (list is null || list.IsActive == isActive) return;
 
         list.IsActive = isActive;
+
+        // The admin action itself, with who did it, as the delete and the export record theirs.
+        // The change audit runs in the same save, so both rows commit together or not at all.
+        dbContext.AuditEntries.Add(new AuditEntry
+        {
+            EntityType = "MailingList",
+            EntityId = id.ToString(),
+            Action = isActive ? "MailingListReopen" : "MailingListClose",
+            NewValues = JsonSerializer.Serialize(new { listKey = list.Key, isActive }),
+            Timestamp = _clock.GetUtcNow().UtcDateTime,
+            UserId = userId
+        });
+
         await dbContext.SaveChangesAsync(cancellationToken);
     }
 

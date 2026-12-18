@@ -4,8 +4,11 @@ namespace DfE.CheckPerformanceData.Web.Models.Notifications;
 
 public sealed record SuppressionsIndexViewModel
 {
-    public required IReadOnlyList<SuppressedRowViewModel> Rows { get; init; }
-    public required int Total { get; init; }
+    /// <summary>The page of suppressed rows to show, paged by the CMS:PageLength setting.</summary>
+    public required AdminListPage<SuppressedRowViewModel> Rows { get; init; }
+
+    /// <summary>Suppressed subscriber rows. One address can have more than one row.</summary>
+    public int Total => Rows.Total;
 
     /// <summary>Distinct suppressed addresses, the same figure the statistics dashboard tile and
     /// the mailing-list admin screens show — can be lower than <see cref="Total"/> when an address
@@ -20,8 +23,5 @@ public sealed record SuppressionsIndexViewModel
     /// page then offers the lift link on each row.</summary>
     public bool CanLift { get; init; }
 
-    public required int Page { get; init; }
-    public required int PageSize { get; init; }
-
-    public int TotalPages => PageSize <= 0 || Total <= 0 ? 0 : (int)Math.Ceiling(Total / (double)PageSize);
+    public static string PageUrl(int page) => $"/admin/notifications/suppressions?page={page}";
 }

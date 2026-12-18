@@ -1,3 +1,4 @@
+using DfE.CheckPerformanceData.Application.Settings;
 using DfE.CheckPerformanceData.Application.Admin;
 using DfE.CheckPerformanceData.Application.CurrentUser;
 using DfE.CheckPerformanceData.Application.Notifications;
@@ -16,9 +17,9 @@ namespace DfE.CheckPerformanceData.Web.Controllers;
 // /admin/notifications/lists/... on purpose — a list keyed "suppressed" would otherwise shadow it.
 [RequireAdminSection(AdminNavKeys.MailingLists)]
 public sealed class NotificationSuppressionsController(
-    ISuppressionService suppressions, ICurrentUserService currentUser, IAdminAccessPolicy access) : Controller
+    ISuppressionService suppressions, ICurrentUserService currentUser, IAdminAccessPolicy access,
+    ISettingService settings) : Controller
 {
-    private const int PageSize = 50;
     private const string ResultBannerKey = "SuppressionsResult";
 
     [HttpGet("admin/notifications/suppressions")]
@@ -28,21 +29,17 @@ public sealed class NotificationSuppressionsController(
         // The page lists email addresses, so it must not stay in a shared cache.
         Response.NoStore();
 
-        var pageNumber = page < 1 ? 1 : page;
-        var totalRows = await suppressions.CountRowsAsync(cancellationToken);
+        var pageSize = await settings.GetIntAsync(SettingKeys.CmsPageLength);
+        var rows = await suppressions.ListAsync(page, pageSize, cancellationToken);
         var addressCount = await suppressions.CountAsync(cancellationToken);
         var manualCount = await suppressions.CountManualAsync(cancellationToken);
-        var rows = await suppressions.ListAsync(pageNumber, PageSize, cancellationToken);
 
         return View(new SuppressionsIndexViewModel
         {
-            Rows = rows.Select(ToRow).ToList(),
-            Total = totalRows,
+            Rows = rows.Select(ToRow),
             AddressCount = addressCount,
             ManualCount = manualCount,
-            CanLift = await access.CanAccessAsync(User, AdminNavKeys.Subscribers),
-            Page = pageNumber,
-            PageSize = PageSize
+            CanLift = await access.CanAccessAsync(User, AdminNavKeys.Subscribers)
         });
     }
 

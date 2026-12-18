@@ -11,11 +11,10 @@ public interface ISuppressionService
     /// suppressed" agrees.</summary>
     Task<int> CountAsync(CancellationToken cancellationToken = default);
 
-    /// <summary>Suppressed subscriber rows — one per subscriber, which can exceed the address count
-    /// above when an address is shared. Used to page the row-level admin list, which lists rows.</summary>
-    Task<int> CountRowsAsync(CancellationToken cancellationToken = default);
-
-    Task<IReadOnlyList<SuppressedSubscriber>> ListAsync(
+    /// <summary>One page of the suppressed subscriber rows, newest first, then by id. There is one row
+    /// per subscriber, so the total can exceed the address count above when an address is shared.
+    /// A page out of range shows the nearest page.</summary>
+    Task<AdminListPage<SuppressedSubscriber>> ListAsync(
         int page, int pageSize, CancellationToken cancellationToken = default);
 
     Task<SuppressedSubscriber?> GetAsync(Guid subscriberId, CancellationToken cancellationToken = default);

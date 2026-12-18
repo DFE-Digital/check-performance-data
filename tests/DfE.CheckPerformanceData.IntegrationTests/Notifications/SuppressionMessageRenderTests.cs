@@ -17,15 +17,15 @@ public sealed class SuppressionMessageRenderTests
 
     private static SuppressionsIndexViewModel AdminModel(int addresses, int manual) => new()
     {
-        Rows =
+        Rows = new AdminListPage<SuppressedRowViewModel>(
         [
             new SuppressedRowViewModel
             {
                 SubscriberId = Guid.NewGuid(), Email = "a@example.test", ReasonText = "Bounced",
                 SuppressedAtUtc = new DateTime(2026, 9, 1, 0, 0, 0, DateTimeKind.Utc), SignedIn = false
             }
-        ],
-        Total = addresses, AddressCount = addresses, ManualCount = manual, Page = 1, PageSize = 25
+        ], Total: addresses, Page: 1, PageSize: 25),
+        AddressCount = addresses, ManualCount = manual
     };
 
     [Theory]

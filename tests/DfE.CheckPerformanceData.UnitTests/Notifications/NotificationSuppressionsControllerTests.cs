@@ -2,6 +2,7 @@ using System.Reflection;
 using DfE.CheckPerformanceData.Application.Admin;
 using DfE.CheckPerformanceData.Application.CurrentUser;
 using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.Application.Settings;
 using DfE.CheckPerformanceData.Web.Admin;
 using DfE.CheckPerformanceData.Web.Admin.Nav;
 using DfE.CheckPerformanceData.Web.Controllers;
@@ -17,11 +18,13 @@ public sealed class NotificationSuppressionsControllerTests
     private readonly ISuppressionService _suppressions = Substitute.For<ISuppressionService>();
     private readonly ICurrentUserService _currentUser = Substitute.For<ICurrentUserService>();
     private readonly IAdminAccessPolicy _access = Substitute.For<IAdminAccessPolicy>();
+    private readonly ISettingService _settings = Substitute.For<ISettingService>();
 
     private NotificationSuppressionsController Sut()
     {
         _currentUser.UserId.Returns("admin-sub");
-        var controller = new NotificationSuppressionsController(_suppressions, _currentUser, _access);
+        _settings.GetIntAsync(SettingKeys.CmsPageLength).Returns(20);
+        var controller = new NotificationSuppressionsController(_suppressions, _currentUser, _access, _settings);
         var httpContext = new Microsoft.AspNetCore.Http.DefaultHttpContext();
         controller.ControllerContext = new Microsoft.AspNetCore.Mvc.ControllerContext { HttpContext = httpContext };
         controller.TempData = new TempDataDictionary(httpContext, Substitute.For<ITempDataProvider>());
@@ -53,12 +56,15 @@ public sealed class NotificationSuppressionsControllerTests
         Assert.Equal(AdminNavKeys.Subscribers, gate!.SectionKey);
     }
 
+    private static AdminListPage<SuppressedSubscriber> PageOf(int total, params SuppressedSubscriber[] rows) =>
+        new(rows, total, 1, 20);
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task Index_OffersTheLiftLink_OnlyToAUserWithTheSubscribersSection(bool granted)
     {
-        _suppressions.ListAsync(1, Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns([Row()]);
+        _suppressions.ListAsync(Arg.Any<int>(), Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(PageOf(1, Row()));
         _access.CanAccessAsync(Arg.Any<System.Security.Claims.ClaimsPrincipal>(), AdminNavKeys.Subscribers)
             .Returns(granted);
 
@@ -75,10 +81,9 @@ public sealed class NotificationSuppressionsControllerTests
         // Deliberately different: two rows can share one address, so the page-count (rows, for
         // pagination) and the address-count (shown to the admin, matching the dashboard tile) must
         // come from different reads and must not be assumed equal.
-        _suppressions.CountRowsAsync(Arg.Any<CancellationToken>()).Returns(2);
         _suppressions.CountAsync(Arg.Any<CancellationToken>()).Returns(1);
         _suppressions.CountManualAsync(Arg.Any<CancellationToken>()).Returns(0);
-        _suppressions.ListAsync(1, Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns([row]);
+        _suppressions.ListAsync(Arg.Any<int>(), Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(PageOf(2, row));
 
         var result = await Sut().Index(0, CancellationToken.None);
 
@@ -86,7 +91,7 @@ public sealed class NotificationSuppressionsControllerTests
         var model = Assert.IsType<SuppressionsIndexViewModel>(view.Model);
         Assert.Equal(2, model.Total);
         Assert.Equal(1, model.AddressCount);
-        var only = Assert.Single(model.Rows);
+        var only = Assert.Single(model.Rows.Items);
         Assert.Equal("bounced@school.test", only.Email);
         Assert.Equal("Email address does not exist (permanent failure)", only.ReasonText);
     }
@@ -94,15 +99,34 @@ public sealed class NotificationSuppressionsControllerTests
     [Fact]
     public async Task Index_PassesTheManuallyTurnedOffCount_SeparatelyFromTheAddressCount()
     {
-        _suppressions.CountRowsAsync(Arg.Any<CancellationToken>()).Returns(5);
         _suppressions.CountAsync(Arg.Any<CancellationToken>()).Returns(5);
         _suppressions.CountManualAsync(Arg.Any<CancellationToken>()).Returns(3);
-        _suppressions.ListAsync(1, Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns([]);
+        _suppressions.ListAsync(Arg.Any<int>(), Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(PageOf(5));
 
         var result = await Sut().Index(0, CancellationToken.None);
 
         var model = Assert.IsType<SuppressionsIndexViewModel>(Assert.IsType<ViewResult>(result).Model);
         Assert.Equal(3, model.ManualCount);
+    }
+
+    // The service pages and clamps (SuppressionListPagingTests). The controller passes the page
+    // asked for and the CMS:PageLength setting, not a fixed size.
+    [Theory]
+    [InlineData(4)]
+    [InlineData(75)]
+    public async Task Index_PageSize_ComesFromTheCmsPageLengthSetting(int configured)
+    {
+        var controller = Sut();
+        _settings.GetIntAsync(SettingKeys.CmsPageLength).Returns(configured);
+        _suppressions.ListAsync(2, configured, Arg.Any<CancellationToken>())
+            .Returns(new AdminListPage<SuppressedSubscriber>([Row()], 300, 2, configured));
+
+        var model = Assert.IsType<SuppressionsIndexViewModel>(
+            Assert.IsType<ViewResult>(await controller.Index(2, CancellationToken.None)).Model);
+
+        Assert.Equal(2, model.Rows.Page);
+        Assert.Equal(300, model.Total);
+        await _suppressions.Received(1).ListAsync(2, configured, Arg.Any<CancellationToken>());
     }
 
     [Fact]

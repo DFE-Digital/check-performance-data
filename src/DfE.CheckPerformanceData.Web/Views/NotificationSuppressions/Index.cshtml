@@ -32,7 +32,7 @@
     suppression below.
 </p>
 
-@if (Model.Rows.Count == 0)
+@if (Model.Rows.Total == 0)
 {
     <p class="govuk-body">No addresses are suppressed.</p>
 }
@@ -53,7 +53,7 @@ else
             </tr>
         </thead>
         <tbody class="govuk-table__body">
-            @foreach (var row in Model.Rows)
+            @foreach (var row in Model.Rows.Items)
             {
                 <tr class="govuk-table__row">
                     <td class="govuk-table__cell">@row.Email</td>
@@ -75,8 +75,8 @@ else
 
     @await Component.InvokeAsync("Pager", new
     {
-        currentPage = Model.Page,
-        totalPages = Model.TotalPages,
-        urlBuilder = (Func<int, string>)(p => $"/admin/notifications/suppressions?page={p}")
+        currentPage = Model.Rows.Page,
+        totalPages = Model.Rows.TotalPages,
+        urlBuilder = (Func<int, string>)SuppressionsIndexViewModel.PageUrl
     })
 }

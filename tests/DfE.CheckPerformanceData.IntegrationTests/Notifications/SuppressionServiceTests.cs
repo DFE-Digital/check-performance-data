@@ -103,9 +103,9 @@ public sealed class SuppressionServiceTests(PostgresFixture fixture) : IAsyncLif
 
         var page = await Sut(ctx).ListAsync(1, 50);
 
-        var ids = page.Select(s => s.SubscriberId).ToList();
+        var ids = page.Items.Select(s => s.SubscriberId).ToList();
         Assert.True(ids.IndexOf(newer) < ids.IndexOf(older));
-        var newerRow = page.Single(s => s.SubscriberId == newer);
+        var newerRow = page.Items.Single(s => s.SubscriberId == newer);
         Assert.Equal("permanent-failure", newerRow.Reason);
         Assert.True(newerRow.SignedIn);
     }
@@ -117,7 +117,7 @@ public sealed class SuppressionServiceTests(PostgresFixture fixture) : IAsyncLif
         for (var i = 0; i < 3; i++) await SeedSuppressedAsync(ctx, suppressedAtUtc: DateTime.UtcNow.AddMinutes(-i));
 
         var firstPage = await Sut(ctx).ListAsync(1, 2);
-        Assert.Equal(2, firstPage.Count);
+        Assert.Equal(2, firstPage.Items.Count);
     }
 
     [Fact]

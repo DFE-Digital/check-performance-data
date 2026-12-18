@@ -23,24 +23,15 @@ public sealed class SuppressionService(
 
     // Row-level: used only to page the admin list below, which lists rows and must stay reachable
     // to the last one even when several addresses are shared across more than one row.
-    public Task<int> CountRowsAsync(CancellationToken cancellationToken = default) =>
-        dbContext.Subscribers.CountAsync(s => s.SuppressedAtUtc != null, cancellationToken);
-
-    public async Task<IReadOnlyList<SuppressedSubscriber>> ListAsync(
-        int page, int pageSize, CancellationToken cancellationToken = default)
-    {
-        var skip = PageOffset.Skip(page, pageSize);
-
-        return await dbContext.Subscribers
+    public Task<AdminListPage<SuppressedSubscriber>> ListAsync(
+        int page, int pageSize, CancellationToken cancellationToken = default) =>
+        dbContext.Subscribers
             .Where(s => s.SuppressedAtUtc != null)
-            .OrderByDescending(s => s.SuppressedAtUtc)
-            .Skip(skip)
-            .Take(pageSize)
+            .OrderByDescending(s => s.SuppressedAtUtc).ThenBy(s => s.Id)
             .Select(s => new SuppressedSubscriber(
                 s.Id, s.EmailNormalised, s.SuppressionReason ?? string.Empty, s.SuppressedAtUtc!.Value,
                 s.UserSub != null, s.SuppressionClearedAtUtc))
-            .ToListAsync(cancellationToken);
-    }
+            .ToAdminPageAsync(page, pageSize, cancellationToken);
 
     public Task<SuppressedSubscriber?> GetAsync(Guid subscriberId, CancellationToken cancellationToken = default) =>
         dbContext.Subscribers

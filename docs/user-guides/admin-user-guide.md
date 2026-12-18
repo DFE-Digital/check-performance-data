@@ -374,7 +374,7 @@ A session screen shows every search one visitor made, with the time, query, scop
 
 ### Email rules
 
-An email rule says when the service sends an email, to whom, and with which email template. Open *Email rules* under the notifications section to see them. Each rule shows a sentence that says what it does, and whether it is *On*, *Off* or *Not sending*. A rule says *Not sending* when its template is missing, has no version in use, or belongs to another kind of rule.
+An email rule says when the service sends an email, to whom, and with which email template. Open *Email rules* under the notifications section to see them. Each rule shows a sentence that says what it does, and whether it is *On*, *Off* or *Not sending*. A rule says *Not sending* when its template is missing, has no version in use, or belongs to another kind of rule. The number of rules on a page follows the *CMS:PageLength* system setting, like the other lists in the notifications section.
 
 To add a rule, select **Add an email rule**. Enter a rule name, then answer **When should this rule send?**
 

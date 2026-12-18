@@ -46,7 +46,7 @@ public sealed class SubscriberAdminControllerTests
     }
 
     private static SubscriberPerson Person(string email = "person@example.test") => new(
-        email, [], [], [], [], SubscriberStatus.CanBeEmailed, null, null, 0);
+        email, [], new([], 0, 1, 20), new([], 0, 1, 20), [], SubscriberStatus.CanBeEmailed, null, null, 0);
 
     // ── Gates ───────────────────────────────────────────────────────────────
 
@@ -198,22 +198,57 @@ public sealed class SubscriberAdminControllerTests
     [Fact]
     public async Task Person_UnknownId_Is404()
     {
-        _directory.GetPersonAsync(SubscriberId, Arg.Any<CancellationToken>()).Returns((SubscriberPerson?)null);
+        _directory.GetPersonAsync(SubscriberId, Arg.Any<SubscriberPersonPaging>(), Arg.Any<CancellationToken>())
+            .Returns((SubscriberPerson?)null);
         var controller = Build();
 
-        var result = await controller.Person(SubscriberId, CancellationToken.None);
+        var result = await controller.Person(SubscriberId, 1, 1, CancellationToken.None);
 
         Assert.IsType<NotFoundResult>(result);
+    }
+
+    // The mailing lists and the followed pages each ask for their own page, by the CMS:PageLength setting.
+    [Fact]
+    public async Task Person_AsksForEachTablesOwnPage_ByThePageLengthSetting()
+    {
+        var controller = Build();
+        _settings.GetIntAsync(SettingKeys.CmsPageLength).Returns(7);
+        _directory.GetPersonAsync(SubscriberId, Arg.Any<SubscriberPersonPaging>(), Arg.Any<CancellationToken>())
+            .Returns(Person());
+
+        await controller.Person(SubscriberId, 3, 2, CancellationToken.None);
+
+        await _directory.Received(1).GetPersonAsync(
+            SubscriberId, new SubscriberPersonPaging(3, 2, 7), Arg.Any<CancellationToken>());
+    }
+
+    // Each pager's links keep the other table's page, so paging one table does not reset the other.
+    [Fact]
+    public void PersonPageLinks_KeepTheOtherTablesPage()
+    {
+        var model = new DfE.CheckPerformanceData.Web.Models.Notifications.SubscriberPersonViewModel
+        {
+            Id = SubscriberId,
+            Person = Person() with
+            {
+                Lists = new AdminListPage<SubscriberListRow>([], 50, 2, 20),
+                Pages = new AdminListPage<SubscriberPageRow>([], 70, 4, 20)
+            }
+        };
+
+        Assert.Equal($"/admin/notifications/subscribers/{SubscriberId}?listsPage=3&pagesPage=4", model.ListsPageUrl(3));
+        Assert.Equal($"/admin/notifications/subscribers/{SubscriberId}?listsPage=2&pagesPage=1", model.PagesPageUrl(1));
     }
 
     [Fact]
     public async Task Person_SetsCanErase_FromTheActionGrant()
     {
-        _directory.GetPersonAsync(SubscriberId, Arg.Any<CancellationToken>()).Returns(Person());
+        _directory.GetPersonAsync(SubscriberId, Arg.Any<SubscriberPersonPaging>(), Arg.Any<CancellationToken>())
+            .Returns(Person());
         _access.CanAccessAsync(Arg.Any<ClaimsPrincipal>(), AdminNavKeys.SubscriberErase).Returns(true);
         var controller = Build();
 
-        var result = await controller.Person(SubscriberId, CancellationToken.None);
+        var result = await controller.Person(SubscriberId, 1, 1, CancellationToken.None);
 
         var view = Assert.IsType<ViewResult>(result);
         var model = Assert.IsType<DfE.CheckPerformanceData.Web.Models.Notifications.SubscriberPersonViewModel>(view.Model);

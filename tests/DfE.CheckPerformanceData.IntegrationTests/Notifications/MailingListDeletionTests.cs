@@ -311,7 +311,7 @@ public sealed class MailingListDeletionTests(PostgresFixture fixture) : IAsyncLi
 
         var person = await new SubscriberDirectory(ctx).GetPersonAsync(subscriberId);
 
-        Assert.Empty(person!.Lists);
+        Assert.Empty(person!.Lists.Items);
     }
 
     [Fact]

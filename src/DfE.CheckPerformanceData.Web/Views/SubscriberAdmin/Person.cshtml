@@ -7,8 +7,8 @@
     ViewData["Title"] = "Subscriber";
     var flash = TempData["SubscriberAdminResult"] as string;
     var isSuppressed = Model.Person.Status == SubscriberStatus.Suppressed;
-    var listCount = Model.Person.Lists.Count;
-    var pageCount = Model.Person.Pages.Count;
+    var listCount = Model.Person.Lists.Total;
+    var pageCount = Model.Person.Pages.Total;
     var subscriptionSummary =
         $"{listCount} mailing {(listCount == 1 ? "list" : "lists")} and {pageCount} {(pageCount == 1 ? "page" : "pages")}";
     var baseUrl = $"/admin/notifications/subscribers/{Model.Id}";
@@ -136,7 +136,7 @@
 }
 
 <h2 class="govuk-heading-m">Mailing lists</h2>
-@if (Model.Person.Lists.Count == 0)
+@if (Model.Person.Lists.Total == 0)
 {
     <p class="govuk-body">Not a member of any mailing list.</p>
 }
@@ -156,7 +156,7 @@ else
             </tr>
         </thead>
         <tbody class="govuk-table__body">
-            @foreach (var list in Model.Person.Lists)
+            @foreach (var list in Model.Person.Lists.Items)
             {
                 <tr class="govuk-table__row">
                     <td class="govuk-table__cell">
@@ -188,10 +188,20 @@ else
             }
         </tbody>
     </table>
+
+    <div data-testid="lists-pager">
+        @await Component.InvokeAsync("Pager", new
+        {
+            currentPage = Model.Person.Lists.Page,
+            totalPages = Model.Person.Lists.TotalPages,
+            urlBuilder = (Func<int, string>)Model.ListsPageUrl,
+            ariaLabel = "Mailing lists pagination"
+        })
+    </div>
 }
 
 <h2 class="govuk-heading-m">Pages followed</h2>
-@if (Model.Person.Pages.Count == 0)
+@if (Model.Person.Pages.Total == 0)
 {
     <p class="govuk-body">Not following any pages.</p>
 }
@@ -211,7 +221,7 @@ else
             </tr>
         </thead>
         <tbody class="govuk-table__body">
-            @foreach (var followedPage in Model.Person.Pages)
+            @foreach (var followedPage in Model.Person.Pages.Items)
             {
                 <tr class="govuk-table__row">
                     <td class="govuk-table__cell">
@@ -247,6 +257,16 @@ else
             }
         </tbody>
     </table>
+
+    <div data-testid="pages-pager">
+        @await Component.InvokeAsync("Pager", new
+        {
+            currentPage = Model.Person.Pages.Page,
+            totalPages = Model.Person.Pages.TotalPages,
+            urlBuilder = (Func<int, string>)Model.PagesPageUrl,
+            ariaLabel = "Pages followed pagination"
+        })
+    </div>
 }
 
 <h2 class="govuk-heading-m">Emails sent to this address</h2>

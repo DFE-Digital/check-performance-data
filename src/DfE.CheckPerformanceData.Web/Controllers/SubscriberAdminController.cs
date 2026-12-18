@@ -63,12 +63,15 @@ public sealed class SubscriberAdminController(
     [HttpGet("/admin/notifications/subscribers/{id:guid}")]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     [RequiresNoStore]
-    public async Task<IActionResult> Person([FromRoute] Guid id, CancellationToken cancellationToken)
+    public async Task<IActionResult> Person(
+        [FromRoute] Guid id, [FromQuery] int listsPage, [FromQuery] int pagesPage, CancellationToken cancellationToken)
     {
         // The page shows a subscriber's email address, so it must not stay in a shared cache.
         Response.NoStore();
 
-        var person = await directory.GetPersonAsync(id, cancellationToken);
+        // The mailing lists and the followed pages are two paged tables, each with its own page number.
+        var paging = new SubscriberPersonPaging(listsPage, pagesPage, await ResolvePageSizeAsync());
+        var person = await directory.GetPersonAsync(id, paging, cancellationToken);
         if (person is null) return NotFound();
 
         var canErase = await access.CanAccessAsync(User, AdminNavKeys.SubscriberErase);

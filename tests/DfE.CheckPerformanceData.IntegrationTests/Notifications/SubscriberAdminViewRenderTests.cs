@@ -28,12 +28,14 @@ public sealed class SubscriberAdminViewRenderTests
         Email,
         [new SubscriberAccountRow(Guid.NewGuid(), true, false, DateTime.UtcNow, DateTime.UtcNow, null,
             "Zebedee Quennell", "Test School", null, null, null, null)],
-        [new SubscriberListRow("KS4 updates", "Zebedee", "Quennell", DateTime.UtcNow, ListId, "ks4-updates")],
-        [new SubscriberPageRow("Attainment 8", LivePageId, DateTime.UtcNow, false),
-         new SubscriberPageRow("Old page", DeletedPageId, DateTime.UtcNow, true)],
+        OnePage(new SubscriberListRow("KS4 updates", "Zebedee", "Quennell", DateTime.UtcNow, ListId, "ks4-updates")),
+        OnePage(new SubscriberPageRow("Attainment 8", LivePageId, DateTime.UtcNow, false),
+            new SubscriberPageRow("Old page", DeletedPageId, DateTime.UtcNow, true)),
         [new SubscriberRecentEmailRow(EmailId, new DateTime(2026, 11, 2, 14, 30, 0, DateTimeKind.Utc),
             "Confirm your subscription", "ListSignupConfirmation", EmailLogOutcome.NotSent)],
         status, reason, suppressedAt, LiveTokenCount: 3);
+
+    private static AdminListPage<T> OnePage<T>(params T[] items) => new(items, items.Length, 1, 20);
 
     private static Task<string> RenderPersonAsync(
         SubscriberPerson person, bool canErase = false, bool canSeeLists = false, bool canSeeEmailLog = false,
@@ -63,11 +65,9 @@ public sealed class SubscriberAdminViewRenderTests
     {
         var person = PersonWith() with
         {
-            Pages =
-            [
+            Pages = OnePage(
                 new SubscriberPageRow("Named follow page", LivePageId, DateTime.UtcNow, false, "Hepzibah", "Corbett"),
-                new SubscriberPageRow("Unnamed follow page", DeletedPageId, DateTime.UtcNow, false)
-            ]
+                new SubscriberPageRow("Unnamed follow page", DeletedPageId, DateTime.UtcNow, false))
         };
 
         var text = VisibleText(await RenderPersonAsync(person));
@@ -191,6 +191,39 @@ public sealed class SubscriberAdminViewRenderTests
 
         Assert.Contains("Can be emailed", text);
         Assert.Contains("subscribed to 1 mailing list and 2 pages", text);
+    }
+
+    // The tables show one page of rows. The counts are of all rows, not of the rows on the page.
+    [Fact]
+    public async Task Person_SubscriptionCounts_AreOfAllRows_NotOfThePage()
+    {
+        var person = PersonWith() with
+        {
+            Lists = new AdminListPage<SubscriberListRow>(PersonWith().Lists.Items, 41, 3, 20),
+            Pages = new AdminListPage<SubscriberPageRow>(PersonWith().Pages.Items, 22, 2, 20)
+        };
+
+        var text = VisibleText(await RenderPersonAsync(person));
+
+        Assert.Contains("subscribed to 41 mailing lists and 22 pages", text);
+    }
+
+    // Each table has its own pager. Each pager has its own name, and its links keep the other table's page.
+    [Fact]
+    public async Task Person_TwoPagers_EachKeepTheOtherTablesPage_AndHaveTheirOwnName()
+    {
+        var person = PersonWith() with
+        {
+            Lists = new AdminListPage<SubscriberListRow>(PersonWith().Lists.Items, 41, 3, 20),
+            Pages = new AdminListPage<SubscriberPageRow>(PersonWith().Pages.Items, 22, 2, 20)
+        };
+
+        var html = await RenderPersonAsync(person);
+
+        Assert.Contains("aria-label=\"Mailing lists pagination\"", html);
+        Assert.Contains("aria-label=\"Pages followed pagination\"", html);
+        Assert.Contains($"/admin/notifications/subscribers/{PersonId}?listsPage=2&amp;pagesPage=2", html);
+        Assert.Contains($"/admin/notifications/subscribers/{PersonId}?listsPage=3&amp;pagesPage=1", html);
     }
 
     [Fact]

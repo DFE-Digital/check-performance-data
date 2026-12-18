@@ -16,4 +16,13 @@ public sealed record SubscriberPersonViewModel
     public bool CanManageFollows { get; init; }
 
     public bool CanSeeEmailLog { get; init; }
+
+    /// <summary>The link to another page of the mailing lists. It keeps the page of the followed pages.</summary>
+    public string ListsPageUrl(int page) => PageUrl(page, Person.Pages.Page);
+
+    /// <summary>The link to another page of the followed pages. It keeps the page of the mailing lists.</summary>
+    public string PagesPageUrl(int page) => PageUrl(Person.Lists.Page, page);
+
+    private string PageUrl(int listsPage, int pagesPage) =>
+        $"/admin/notifications/subscribers/{Id}?listsPage={listsPage}&pagesPage={pagesPage}";
 }

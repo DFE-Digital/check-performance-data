@@ -158,7 +158,11 @@ public sealed class SubscriberDirectory(
         return new SubscriberSearchPage(rows, total, pageNumber);
     }
 
-    public async Task<SubscriberPerson?> GetPersonAsync(Guid id, CancellationToken cancellationToken = default)
+    public Task<SubscriberPerson?> GetPersonAsync(Guid id, CancellationToken cancellationToken = default) =>
+        GetPersonAsync(id, SubscriberPersonPaging.First, cancellationToken);
+
+    public async Task<SubscriberPerson?> GetPersonAsync(
+        Guid id, SubscriberPersonPaging paging, CancellationToken cancellationToken = default)
     {
         var email = await dbContext.Subscribers
             .Where(s => s.Id == id)
@@ -181,32 +185,27 @@ public sealed class SubscriberDirectory(
                 s.OrganisationName, s.Ukprn, s.OrganisationUrn, s.OrganisationLaestab, s.OrganisationTypeId))
             .ToList();
 
+        // Ordered by list name. The list id and the row id break a tie, so each row is on one page.
+        // Two subscriber rows that share the address can each be in the same list.
         var lists = await dbContext.ListSubscriptions
             .Where(m => ids.Contains(m.SubscriberId))
+            .OrderBy(m => m.MailingList.Name).ThenBy(m => m.MailingListId).ThenBy(m => m.Id)
             .Select(m => new SubscriberListRow(
                 m.MailingList.Name, m.FirstName, m.LastName, m.CreatedAtUtc, m.MailingListId, m.MailingList.Key))
-            .ToListAsync(cancellationToken);
+            .ToAdminPageAsync(paging.ListsPage, paging.PageSize, cancellationToken);
 
-        // Two queries rather than a navigated join, deliberately: PageNodes carries a soft-delete
-        // query filter, and a deleted page must still show here (marked as such) rather than
-        // silently vanish from someone's held data — the same reasoning as
-        // SubscriptionService.GetPreferencesAsync.
-        var pageFollows = await dbContext.PageSubscriptions
-            .Where(p => ids.Contains(p.SubscriberId))
-            .Select(p => new { p.PageNodeId, p.CreatedAtUtc, p.FirstName, p.LastName })
-            .ToListAsync(cancellationToken);
-
-        var followedPageIds = pageFollows.Select(f => f.PageNodeId).ToList();
-        var pageNodes = await dbContext.PageNodes
-            .IgnoreQueryFilters()
-            .Where(p => followedPageIds.Contains(p.Id))
-            .Select(p => new { p.Id, p.Title, Deleted = p.DeletedDate != null })
-            .ToListAsync(cancellationToken);
-
-        var pages = pageFollows
-            .Join(pageNodes, f => f.PageNodeId, n => n.Id,
-                (f, n) => new SubscriberPageRow(n.Title, n.Id, f.CreatedAtUtc, n.Deleted, f.FirstName, f.LastName))
-            .ToList();
+        // PageNodes has a soft-delete query filter. A deleted page must still show here, marked as
+        // such, and not vanish from the data held about someone. So the join ignores the query
+        // filters. PageSubscriptions has no query filter of its own. Ordered by page title; the
+        // page id and the follow id break a tie, so each row is on one page.
+        var pages = await (
+                from follow in dbContext.PageSubscriptions
+                join node in dbContext.PageNodes.IgnoreQueryFilters() on follow.PageNodeId equals node.Id
+                where ids.Contains(follow.SubscriberId)
+                orderby node.Title, node.Id, follow.Id
+                select new SubscriberPageRow(
+                    node.Title, node.Id, follow.CreatedAtUtc, node.DeletedDate != null, follow.FirstName, follow.LastName))
+            .ToAdminPageAsync(paging.PagesPage, paging.PageSize, cancellationToken);
 
         // Every email goes through the email log, so it holds confirmation and test emails that no
         // send record has. The log keeps the address in normalised form, as the subscriber row does.

@@ -182,7 +182,7 @@ public sealed class SubscriberDirectoryTests(PostgresFixture fixture) : IAsyncLi
 
         var person = await Sut(ctx).GetPersonAsync(subscriberId);
 
-        var follow = Assert.Single(person!.Pages);
+        var follow = Assert.Single(person!.Pages.Items);
         Assert.Equal("Hepzibah", follow.FirstName);
         Assert.Equal("Corbett", follow.LastName);
     }
@@ -317,7 +317,7 @@ public sealed class SubscriberDirectoryTests(PostgresFixture fixture) : IAsyncLi
 
         var person = await Sut(ctx).GetPersonAsync(subscriberId);
 
-        var list = Assert.Single(person!.Lists);
+        var list = Assert.Single(person!.Lists.Items);
         Assert.Equal("Ottoline", list.FirstName);
         Assert.Equal("Vasquez-Hart", list.LastName);
     }
@@ -333,7 +333,7 @@ public sealed class SubscriberDirectoryTests(PostgresFixture fixture) : IAsyncLi
 
         var person = await Sut(ctx).GetPersonAsync(subscriberId);
 
-        var list = Assert.Single(person!.Lists);
+        var list = Assert.Single(person!.Lists.Items);
         Assert.Equal(listId, list.MailingListId);
         Assert.StartsWith("dir-", list.ListKey);
     }

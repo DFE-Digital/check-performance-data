@@ -27,6 +27,9 @@ public sealed record PageFollowersPartialModel
     /// <summary>True when the user may change the list name. False for a deleted page.</summary>
     public bool CanRenameList { get; init; }
 
+    /// <summary>The list name version the rename form loaded. Zero when the page uses its default name.</summary>
+    public uint ListVersion { get; init; }
+
     /// <summary>True when the viewer may open the subscriber page, so each address links to it.</summary>
     public bool CanOpenSubscribers { get; init; }
 

@@ -11,6 +11,8 @@ internal sealed class EmailTemplateConfiguration : IEntityTypeConfiguration<Emai
     {
         builder.ToTable("email_templates");
 
+        builder.HasXminRowVersion();
+
         builder.HasKey(x => x.Id);
         builder.Property(x => x.Id).HasColumnName("id").ValueGeneratedNever();
         builder.Property(x => x.Key).HasColumnName("key").IsRequired().HasMaxLength(100);

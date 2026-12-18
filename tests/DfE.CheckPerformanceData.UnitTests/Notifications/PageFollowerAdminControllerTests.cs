@@ -320,11 +320,11 @@ public sealed class PageFollowerAdminControllerTests
     public async Task ListName_SavesTheNameAsTheSignedInUser_AndRedirectsBackWithABanner()
     {
         var controller = Build();
-        _service.SetPageListNameAsync(PageId, " KS4 followers ", "admin-sub", Arg.Any<CancellationToken>())
+        _service.SetPageListNameAsync(PageId, " KS4 followers ", "admin-sub", Arg.Any<uint?>(), Arg.Any<CancellationToken>())
             .Returns(PageListNameResult.Saved);
         var back = $"/admin/pages/{PageId}/edit#subscribers";
 
-        var result = await controller.ListName(PageId, " KS4 followers ", back, CancellationToken.None);
+        var result = await controller.ListName(PageId, " KS4 followers ", back, null, CancellationToken.None);
 
         var redirect = Assert.IsType<LocalRedirectResult>(result);
         Assert.Equal(back, redirect.Url);
@@ -336,10 +336,10 @@ public sealed class PageFollowerAdminControllerTests
     public async Task ListName_Cleared_SaysTheDefaultIsBack()
     {
         var controller = Build();
-        _service.SetPageListNameAsync(PageId, "", "admin-sub", Arg.Any<CancellationToken>())
+        _service.SetPageListNameAsync(PageId, "", "admin-sub", Arg.Any<uint?>(), Arg.Any<CancellationToken>())
             .Returns(PageListNameResult.Cleared);
 
-        await controller.ListName(PageId, "", null, CancellationToken.None);
+        await controller.ListName(PageId, "", null, null, CancellationToken.None);
 
         Assert.Equal("The list uses its default name again", _tempData[PageFollowerAdminController.ResultBannerKey]);
     }
@@ -348,10 +348,10 @@ public sealed class PageFollowerAdminControllerTests
     public async Task ListName_Duplicate_SetsAnErrorThatLinksToTheNameField_AndKeepsWhatWasTyped()
     {
         var controller = Build();
-        _service.SetPageListNameAsync(PageId, "Newsletter", "admin-sub", Arg.Any<CancellationToken>())
+        _service.SetPageListNameAsync(PageId, "Newsletter", "admin-sub", Arg.Any<uint?>(), Arg.Any<CancellationToken>())
             .Returns(PageListNameResult.Duplicate);
 
-        await controller.ListName(PageId, "Newsletter", null, CancellationToken.None);
+        await controller.ListName(PageId, "Newsletter", null, null, CancellationToken.None);
 
         Assert.Equal(PageFollowerAdminController.ListNameTakenMessage("Newsletter"), _tempData[PageFollowerAdminController.ErrorKey]);
         Assert.Equal(PageFollowerAdminController.ListNameFieldId, _tempData[PageFollowerAdminController.ErrorFieldKey]);
@@ -364,10 +364,10 @@ public sealed class PageFollowerAdminControllerTests
     {
         var controller = Build();
         var longName = new string('x', 201);
-        _service.SetPageListNameAsync(PageId, longName, "admin-sub", Arg.Any<CancellationToken>())
+        _service.SetPageListNameAsync(PageId, longName, "admin-sub", Arg.Any<uint?>(), Arg.Any<CancellationToken>())
             .Returns(PageListNameResult.TooLong);
 
-        await controller.ListName(PageId, longName, null, CancellationToken.None);
+        await controller.ListName(PageId, longName, null, null, CancellationToken.None);
 
         Assert.Equal(PageFollowerAdminController.ListNameTooLongMessage, _tempData[PageFollowerAdminController.ErrorKey]);
         Assert.Equal(PageFollowerAdminController.ListNameFieldId, _tempData[PageFollowerAdminController.ErrorFieldKey]);
@@ -377,10 +377,10 @@ public sealed class PageFollowerAdminControllerTests
     public async Task ListName_ReturnsNotFound_ForAMissingOrDeletedPage()
     {
         var controller = Build();
-        _service.SetPageListNameAsync(PageId, "x", "admin-sub", Arg.Any<CancellationToken>())
+        _service.SetPageListNameAsync(PageId, "x", "admin-sub", Arg.Any<uint?>(), Arg.Any<CancellationToken>())
             .Returns(PageListNameResult.PageNotFound);
 
-        Assert.IsType<NotFoundResult>(await controller.ListName(PageId, "x", null, CancellationToken.None));
+        Assert.IsType<NotFoundResult>(await controller.ListName(PageId, "x", null, null, CancellationToken.None));
     }
 
     [Theory]
@@ -390,10 +390,10 @@ public sealed class PageFollowerAdminControllerTests
     public async Task ListName_IgnoresAReturnUrlThatIsNotLocal_AndGoesToThePageDetail(string? returnUrl)
     {
         var controller = Build();
-        _service.SetPageListNameAsync(PageId, "x", "admin-sub", Arg.Any<CancellationToken>())
+        _service.SetPageListNameAsync(PageId, "x", "admin-sub", Arg.Any<uint?>(), Arg.Any<CancellationToken>())
             .Returns(PageListNameResult.Saved);
 
-        var result = await controller.ListName(PageId, "x", returnUrl, CancellationToken.None);
+        var result = await controller.ListName(PageId, "x", returnUrl, null, CancellationToken.None);
 
         var redirect = Assert.IsType<LocalRedirectResult>(result);
         Assert.Equal($"/admin/notifications/pages/{PageId}", redirect.Url);

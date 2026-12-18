@@ -363,7 +363,7 @@ public sealed class MailingListAdminControllerTests
             "ks4", new MailingListFormViewModel { Key = "KS4", Name = "KS4 updates" }, CancellationToken.None);
 
         Assert.IsType<RedirectResult>(result);
-        await _lists.Received(1).UpdateAsync(ListId, "KS4 updates", null, "admin-sub", Arg.Any<NameCollection>(), Arg.Any<CancellationToken>());
+        await _lists.Received(1).UpdateAsync(ListId, "KS4 updates", null, "admin-sub", Arg.Any<NameCollection>(), Arg.Any<uint?>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -378,7 +378,7 @@ public sealed class MailingListAdminControllerTests
 
         var redirect = Assert.IsType<RedirectResult>(result);
         Assert.Equal("/admin/notifications/lists/ks4", redirect.Url);
-        await _lists.Received(1).UpdateAsync(ListId, "New name", "New description", "admin-sub", Arg.Any<NameCollection>(), Arg.Any<CancellationToken>());
+        await _lists.Received(1).UpdateAsync(ListId, "New name", "New description", "admin-sub", Arg.Any<NameCollection>(), Arg.Any<uint?>(), Arg.Any<CancellationToken>());
     }
 
     [Theory]
@@ -406,7 +406,7 @@ public sealed class MailingListAdminControllerTests
         await Build().Update(
             "ks4", new MailingListFormViewModel { Name = "KS4 updates", NameCollection = chosen }, CancellationToken.None);
 
-        await _lists.Received(1).UpdateAsync(ListId, "KS4 updates", null, "admin-sub", chosen, Arg.Any<CancellationToken>());
+        await _lists.Received(1).UpdateAsync(ListId, "KS4 updates", null, "admin-sub", chosen, Arg.Any<uint?>(), Arg.Any<CancellationToken>());
     }
 
     [Theory]
@@ -981,7 +981,7 @@ public sealed class MailingListAdminControllerTests
     public async Task Update_RefusedByTheServiceBecauseTheNameWasTaken_ShowsTheNameError()
     {
         _lists.GetByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(Summary());
-        _lists.UpdateAsync(ListId, "Other", null, "admin-sub", Arg.Any<NameCollection>(), Arg.Any<CancellationToken>())
+        _lists.UpdateAsync(ListId, "Other", null, "admin-sub", Arg.Any<NameCollection>(), Arg.Any<uint?>(), Arg.Any<CancellationToken>())
             .Returns(MailingListUpdateResult.NameTaken);
         var controller = Build();
 

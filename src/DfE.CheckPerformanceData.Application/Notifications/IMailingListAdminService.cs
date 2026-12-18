@@ -46,7 +46,10 @@ public interface IMailingListAdminService
     Task<MailingListUpdateResult> UpdateAsync(
         Guid id, string name, string? description, string? userId,
         NameCollection nameCollection = NameCollection.None,
-        CancellationToken cancellationToken = default);
+        uint? expectedVersion = null, CancellationToken cancellationToken = default);
+
+    /// <summary>The row version of a list. Pass it back to <see cref="UpdateAsync"/> so a save refuses when the list changed since the form loaded. Zero when the list does not exist.</summary>
+    Task<uint> GetRowVersionAsync(Guid id, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Opens or closes a list. Closing keeps the members and the export and refuses new joins.

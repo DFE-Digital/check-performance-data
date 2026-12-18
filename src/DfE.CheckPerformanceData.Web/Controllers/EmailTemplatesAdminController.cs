@@ -194,13 +194,14 @@ public sealed class EmailTemplatesAdminController(
         return View(new EmailTemplateDetailsViewModel
         {
             Id = id, Name = detail.Summary.Name, Description = detail.Summary.Description,
+            Version = await templates.GetRowVersionAsync(id, cancellationToken),
             Key = detail.Summary.Key, TriggerLabel = EmailTemplateIndexViewModel.TriggerLabel(detail.Summary.Trigger)
         });
     }
 
     [HttpPost("/admin/notifications/templates/{id:guid}/details")]
     [ValidateAntiForgeryToken]
-    public async Task<IActionResult> SaveDetails(Guid id, string? name, string? description, CancellationToken cancellationToken)
+    public async Task<IActionResult> SaveDetails(Guid id, string? name, string? description, uint? version, CancellationToken cancellationToken)
     {
         if (await RefuseIfArchivedAsync(id, cancellationToken) is { } archived) return archived;
         var errors = templates.ValidateDetails(name, description).ToList();
@@ -211,12 +212,22 @@ public sealed class EmailTemplatesAdminController(
 
             return View("Details", new EmailTemplateDetailsViewModel
             {
-                Id = id, Name = name, Description = description, Key = detail.Summary.Key,
+                Id = id, Name = name, Description = description, Key = detail.Summary.Key, Version = version,
                 TriggerLabel = EmailTemplateIndexViewModel.TriggerLabel(detail.Summary.Trigger), Errors = errors
             });
         }
 
-        var updated = await templates.UpdateDetailsAsync(id, name!.Trim(), NullIfBlank(description), currentUser.UserId, cancellationToken);
+        bool updated;
+        try
+        {
+            updated = await templates.UpdateDetailsAsync(
+                id, name!.Trim(), NullIfBlank(description), currentUser.UserId, version, cancellationToken);
+        }
+        catch (ConcurrencyConflictException ex)
+        {
+            TempData[ResultBannerKey] = ex.Message;
+            return Redirect($"/admin/notifications/templates/{id}");
+        }
         if (!updated) return NotFound();
 
         TempData[ResultBannerKey] = "Saved.";

@@ -154,7 +154,8 @@ public sealed class MailingListAdminController(
         return View(new MailingListFormViewModel
         {
             IsNew = false, Key = summary.Key, Name = summary.Name, Description = summary.Description,
-            NameCollection = summary.NameCollection
+            NameCollection = summary.NameCollection,
+            Version = await lists.GetRowVersionAsync(summary.Id, cancellationToken)
         });
     }
 
@@ -189,9 +190,18 @@ public sealed class MailingListAdminController(
             return View("Edit", form);
         }
 
-        var saved = await lists.UpdateAsync(
-            summary.Id, form.Name!.Trim(), form.Description, currentUser.UserId,
-            form.NameCollection, cancellationToken);
+        MailingListUpdateResult saved;
+        try
+        {
+            saved = await lists.UpdateAsync(
+                summary.Id, form.Name!.Trim(), form.Description, currentUser.UserId,
+                form.NameCollection, form.Version, cancellationToken);
+        }
+        catch (ConcurrencyConflictException ex)
+        {
+            TempData[ResultBannerKey] = ex.Message;
+            return Redirect($"/admin/notifications/lists/{summary.Key}");
+        }
         if (saved == MailingListUpdateResult.Invalid)
         {
             ValidateNameAndDescription(form);

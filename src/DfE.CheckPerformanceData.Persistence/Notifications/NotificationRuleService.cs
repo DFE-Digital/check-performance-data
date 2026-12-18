@@ -103,14 +103,16 @@ public sealed class NotificationRuleService(
     }
 
     public Task<NotificationRuleSaveResult> UpdateAsync(
-        Guid id, NotificationRuleInput input, string? userId, CancellationToken ct = default) =>
-        InTemplateTransactionAsync(() => UpdateUnderLockAsync(id, input, userId, ct), ct);
+        Guid id, NotificationRuleInput input, string? userId, uint? expectedVersion = null,
+        CancellationToken ct = default) =>
+        InTemplateTransactionAsync(() => UpdateUnderLockAsync(id, input, userId, expectedVersion, ct), ct);
 
     private async Task<NotificationRuleSaveResult> UpdateUnderLockAsync(
-        Guid id, NotificationRuleInput input, string? userId, CancellationToken ct)
+        Guid id, NotificationRuleInput input, string? userId, uint? expectedVersion, CancellationToken ct)
     {
         var rule = await dbContext.NotificationRules.SingleOrDefaultAsync(r => r.Id == id, ct);
         if (rule is null) return new NotificationRuleSaveResult();
+        RowVersion.Expect(dbContext, rule, expectedVersion);
 
         var (errors, normalisedScope, listKey, template) =
             await ValidateAsync(input, rule.Trigger, existingId: id, ct);
@@ -169,10 +171,11 @@ public sealed class NotificationRuleService(
     }
 
     public async Task<NotificationRuleSaveResult> SetEnabledAsync(
-        Guid id, bool enabled, string? userId, CancellationToken ct = default)
+        Guid id, bool enabled, string? userId, uint? expectedVersion = null, CancellationToken ct = default)
     {
         var rule = await dbContext.NotificationRules.SingleOrDefaultAsync(r => r.Id == id, ct);
         if (rule is null) return new NotificationRuleSaveResult();
+        RowVersion.Expect(dbContext, rule, expectedVersion);
 
         // Already in the requested state: no save, no audit row, no error.
         if (rule.IsEnabled == enabled) return new NotificationRuleSaveResult { Id = rule.Id };
@@ -203,15 +206,16 @@ public sealed class NotificationRuleService(
             : new NotificationRuleSaveResult { Id = rule.Id };
     }
 
-    public async Task<bool> DeleteAsync(Guid id, CancellationToken ct = default)
+    public async Task<bool> DeleteAsync(Guid id, uint? expectedVersion = null, CancellationToken ct = default)
     {
         var rule = await dbContext.NotificationRules.SingleOrDefaultAsync(r => r.Id == id, ct);
         if (rule is null) return false;
+        RowVersion.Expect(dbContext, rule, expectedVersion);
 
         // Load-and-Remove rather than ExecuteDelete: the automatic SaveChanges audit only sees
         // tracked entities, and a rule deletion is exactly the kind of action that must be audited.
         dbContext.NotificationRules.Remove(rule);
-        await dbContext.SaveChangesAsync(ct);
+        await RowVersion.SaveAsync(dbContext, ct);
         return true;
     }
 
@@ -413,6 +417,11 @@ public sealed class NotificationRuleService(
             await dbContext.SaveChangesAsync(ct);
             return [];
         }
+        catch (DbUpdateConcurrencyException)
+        {
+            dbContext.ChangeTracker.Clear();
+            throw new ConcurrencyConflictException();
+        }
         catch (DbUpdateException ex) when (ex.InnerException is PostgresException
         {
             ConstraintName: "ux_notification_rules_enabled_scope"
@@ -577,7 +586,8 @@ public sealed class NotificationRuleService(
                         r.Trigger, r.ScopePathPrefix, displayName, r.ScopeListKey,
                         listNames.GetValueOrDefault(r.ScopeListKey)),
                     UpdatedAtUtc = r.UpdatedAtUtc,
-                    UpdatedBy = r.UpdatedBy
+                    UpdatedBy = r.UpdatedBy,
+                    Version = RowVersion.Of(dbContext, r)
                 };
             })
             .OrderBy(v => v.ScopePathPrefix, StringComparer.Ordinal)

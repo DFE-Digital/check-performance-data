@@ -81,6 +81,7 @@ public sealed class NotificationRulesController(
             ScopeListKey = rule.ScopeListKey,
             EmailTemplateKey = rule.EmailTemplateKey,
             IsEnabled = rule.IsEnabled,
+            Version = rule.Version,
             TemplateOptions = options,
             HasPublishedTemplates = hasPublished,
             ListOptions = await BuildListOptionsAsync(rule.ScopeListKey, cancellationToken)
@@ -92,7 +93,15 @@ public sealed class NotificationRulesController(
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> Edit(Guid id, NotificationRuleFormModel model, CancellationToken cancellationToken)
     {
-        var result = await rules.UpdateAsync(id, ToInput(model), currentUser.UserId, cancellationToken);
+        NotificationRuleSaveResult result;
+        try
+        {
+            result = await rules.UpdateAsync(id, ToInput(model), currentUser.UserId, model.Version, cancellationToken);
+        }
+        catch (ConcurrencyConflictException ex)
+        {
+            return ConflictRedirect(ex);
+        }
         if (result.Id is null && result.Errors.Count == 0) return NotFound();
 
         if (!result.Succeeded)
@@ -115,12 +124,20 @@ public sealed class NotificationRulesController(
 
     [HttpPost("/admin/notifications/rules/{id:guid}/enable")]
     [ValidateAntiForgeryToken]
-    public async Task<IActionResult> Enable(Guid id, CancellationToken cancellationToken)
+    public async Task<IActionResult> Enable(Guid id, uint? version, CancellationToken cancellationToken)
     {
         var rule = await rules.GetAsync(id, cancellationToken);
         if (rule is null) return NotFound();
 
-        var result = await rules.SetEnabledAsync(id, true, currentUser.UserId, cancellationToken);
+        NotificationRuleSaveResult result;
+        try
+        {
+            result = await rules.SetEnabledAsync(id, true, currentUser.UserId, version, cancellationToken);
+        }
+        catch (ConcurrencyConflictException ex)
+        {
+            return ConflictRedirect(ex);
+        }
         TempData[result.Succeeded ? ResultBannerKey : ErrorBannerKey] = result.Succeeded
             ? $"Rule '{rule.Name}' turned on"
             : result.Errors[0].Value;
@@ -129,29 +146,49 @@ public sealed class NotificationRulesController(
 
     [HttpPost("/admin/notifications/rules/{id:guid}/disable")]
     [ValidateAntiForgeryToken]
-    public async Task<IActionResult> Disable(Guid id, CancellationToken cancellationToken)
+    public async Task<IActionResult> Disable(Guid id, uint? version, CancellationToken cancellationToken)
     {
         var rule = await rules.GetAsync(id, cancellationToken);
         if (rule is null) return NotFound();
 
-        await rules.SetEnabledAsync(id, false, currentUser.UserId, cancellationToken);
+        try
+        {
+            await rules.SetEnabledAsync(id, false, currentUser.UserId, version, cancellationToken);
+        }
+        catch (ConcurrencyConflictException ex)
+        {
+            return ConflictRedirect(ex);
+        }
         TempData[ResultBannerKey] = $"Rule '{rule.Name}' turned off";
         return Redirect("/admin/notifications/rules");
     }
 
     [HttpPost("/admin/notifications/rules/{id:guid}/delete")]
     [ValidateAntiForgeryToken]
-    public async Task<IActionResult> Delete(Guid id, CancellationToken cancellationToken)
+    public async Task<IActionResult> Delete(Guid id, uint? version, CancellationToken cancellationToken)
     {
         var rule = await rules.GetAsync(id, cancellationToken);
         if (rule is null) return NotFound();
 
-        await rules.DeleteAsync(id, cancellationToken);
+        try
+        {
+            await rules.DeleteAsync(id, version, cancellationToken);
+        }
+        catch (ConcurrencyConflictException ex)
+        {
+            return ConflictRedirect(ex);
+        }
         TempData[ResultBannerKey] = $"Rule '{rule.Name}' deleted";
         return Redirect("/admin/notifications/rules");
     }
 
     // ── Internals ───────────────────────────────────────────────────────────
+
+    private IActionResult ConflictRedirect(ConcurrencyConflictException ex)
+    {
+        TempData[ErrorBannerKey] = ex.Message;
+        return Redirect("/admin/notifications/rules");
+    }
 
     private static NotificationRuleInput ToInput(NotificationRuleFormModel model) => new()
     {

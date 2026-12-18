@@ -675,14 +675,19 @@ public sealed class EmailTemplateService(
         return template.Id;
     }
 
+    public Task<uint> GetRowVersionAsync(Guid templateId, CancellationToken cancellationToken = default) =>
+        dbContext.EmailTemplates.Where(t => t.Id == templateId)
+            .Select(t => EF.Property<uint>(t, RowVersion.Column)).SingleOrDefaultAsync(cancellationToken);
+
     public async Task<bool> UpdateDetailsAsync(
         Guid templateId, string name, string? description, string? userId,
-        CancellationToken cancellationToken = default)
+        uint? expectedVersion = null, CancellationToken cancellationToken = default)
     {
         RequireValidDetails(name, description);
         var template = await dbContext.EmailTemplates
             .SingleOrDefaultAsync(t => t.Id == templateId && t.ArchivedAtUtc == null, cancellationToken);
         if (template is null) return false;
+        RowVersion.Expect(dbContext, template, expectedVersion);
 
         // Key and trigger are immutable: code refers to the key, and changing the trigger would
         // invalidate placeholders already typed into the words.
@@ -703,7 +708,7 @@ public sealed class EmailTemplateService(
             AddEvent(templateId, EmailTemplateEventActions.DescriptionChanged, null, userId);
         }
 
-        await dbContext.SaveChangesAsync(cancellationToken);
+        await RowVersion.SaveAsync(dbContext, cancellationToken);
         return true;
     }
 

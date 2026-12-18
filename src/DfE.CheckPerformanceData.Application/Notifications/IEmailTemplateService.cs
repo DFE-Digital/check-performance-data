@@ -151,7 +151,10 @@ public interface IEmailTemplateService
     /// <summary>Renames or re-describes a template. Key and trigger are immutable.</summary>
     Task<bool> UpdateDetailsAsync(
         Guid templateId, string name, string? description, string? userId,
-        CancellationToken cancellationToken = default);
+        uint? expectedVersion = null, CancellationToken cancellationToken = default);
+
+    /// <summary>The row version of a template. Pass it back to <see cref="UpdateDetailsAsync"/> so a save refuses when the template changed since the form loaded. Zero when it does not exist.</summary>
+    Task<uint> GetRowVersionAsync(Guid templateId, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Inserts an unpublished draft for each system template this environment is missing. Never

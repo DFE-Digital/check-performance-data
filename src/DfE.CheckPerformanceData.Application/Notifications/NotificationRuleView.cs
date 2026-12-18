@@ -31,6 +31,9 @@ public sealed record NotificationRuleView
     public DateTime UpdatedAtUtc { get; init; }
     public string? UpdatedBy { get; init; }
 
+    /// <summary>The row version the edit form carries back. A save refuses when the row changed.</summary>
+    public uint Version { get; init; }
+
     /// <summary>Enabled and not broken — what the publish path will actually consider.</summary>
     public bool IsEffective => IsEnabled && Problem == NotificationRuleProblem.None;
 }

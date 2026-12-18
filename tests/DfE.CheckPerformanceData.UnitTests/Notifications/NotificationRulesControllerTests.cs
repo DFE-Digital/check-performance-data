@@ -297,7 +297,7 @@ public sealed partial class NotificationRulesControllerTests
     [Fact]
     public async Task Edit_Post_Valid_SavesAsTheSignedInAdmin_AndRedirectsToIndexWithABanner()
     {
-        _rules.UpdateAsync(RuleId, Arg.Any<NotificationRuleInput>(), "admin-sub", Arg.Any<CancellationToken>())
+        _rules.UpdateAsync(RuleId, Arg.Any<NotificationRuleInput>(), "admin-sub", Arg.Any<uint?>(), Arg.Any<CancellationToken>())
             .Returns(new NotificationRuleSaveResult { Id = RuleId });
 
         var controller = Build();
@@ -307,13 +307,13 @@ public sealed partial class NotificationRulesControllerTests
         Assert.Equal("/admin/notifications/rules", Assert.IsType<RedirectResult>(result).Url);
         Assert.Equal("Rule 'Guidance changes' updated", controller.TempData["NotificationRulesResult"]);
         await _rules.Received(1).UpdateAsync(
-            RuleId, Arg.Is<NotificationRuleInput>(i => i.Name == "Guidance changes"), "admin-sub", Arg.Any<CancellationToken>());
+            RuleId, Arg.Is<NotificationRuleInput>(i => i.Name == "Guidance changes"), "admin-sub", Arg.Any<uint?>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
     public async Task Edit_Post_UnknownRule_Returns404()
     {
-        _rules.UpdateAsync(RuleId, Arg.Any<NotificationRuleInput>(), "admin-sub", Arg.Any<CancellationToken>())
+        _rules.UpdateAsync(RuleId, Arg.Any<NotificationRuleInput>(), "admin-sub", Arg.Any<uint?>(), Arg.Any<CancellationToken>())
             .Returns(new NotificationRuleSaveResult());
 
         var result = await Build().Edit(RuleId, new NotificationRuleFormModel(), CancellationToken.None);
@@ -327,14 +327,14 @@ public sealed partial class NotificationRulesControllerTests
     public async Task Enable_Conflict_RedirectsWithTheErrorBanner()
     {
         _rules.GetAsync(RuleId, Arg.Any<CancellationToken>()).Returns(View(enabled: false));
-        _rules.SetEnabledAsync(RuleId, true, "admin-sub", Arg.Any<CancellationToken>()).Returns(
+        _rules.SetEnabledAsync(RuleId, true, "admin-sub", Arg.Any<uint?>(), Arg.Any<CancellationToken>()).Returns(
             new NotificationRuleSaveResult
             {
                 Errors = [new(nameof(NotificationRuleInput.ScopePathPrefix), "The rule 'Other' already covers every page")]
             });
 
         var controller = Build();
-        var result = await controller.Enable(RuleId, CancellationToken.None);
+        var result = await controller.Enable(RuleId, null, CancellationToken.None);
 
         Assert.IsType<RedirectResult>(result);
         Assert.Equal(
@@ -345,11 +345,11 @@ public sealed partial class NotificationRulesControllerTests
     public async Task Enable_Success_RedirectsWithTheResultBanner_AndNoErrorBanner()
     {
         _rules.GetAsync(RuleId, Arg.Any<CancellationToken>()).Returns(View(enabled: false));
-        _rules.SetEnabledAsync(RuleId, true, "admin-sub", Arg.Any<CancellationToken>())
+        _rules.SetEnabledAsync(RuleId, true, "admin-sub", Arg.Any<uint?>(), Arg.Any<CancellationToken>())
             .Returns(new NotificationRuleSaveResult { Id = RuleId });
 
         var controller = Build();
-        var result = await controller.Enable(RuleId, CancellationToken.None);
+        var result = await controller.Enable(RuleId, null, CancellationToken.None);
 
         Assert.Equal("/admin/notifications/rules", Assert.IsType<RedirectResult>(result).Url);
         Assert.Equal("Rule 'Page change' turned on", controller.TempData["NotificationRulesResult"]);
@@ -361,7 +361,7 @@ public sealed partial class NotificationRulesControllerTests
     {
         _rules.GetAsync(RuleId, Arg.Any<CancellationToken>()).Returns((NotificationRuleView?)null);
 
-        var result = await Build().Enable(RuleId, CancellationToken.None);
+        var result = await Build().Enable(RuleId, null, CancellationToken.None);
 
         Assert.IsType<NotFoundResult>(result);
         await _rules.DidNotReceiveWithAnyArgs().SetEnabledAsync(default, default, default!, default);
@@ -372,7 +372,7 @@ public sealed partial class NotificationRulesControllerTests
     {
         _rules.GetAsync(RuleId, Arg.Any<CancellationToken>()).Returns((NotificationRuleView?)null);
 
-        var result = await Build().Disable(RuleId, CancellationToken.None);
+        var result = await Build().Disable(RuleId, null, CancellationToken.None);
 
         Assert.IsType<NotFoundResult>(result);
         await _rules.DidNotReceiveWithAnyArgs().SetEnabledAsync(default, default, default!, default);
@@ -382,11 +382,11 @@ public sealed partial class NotificationRulesControllerTests
     public async Task Disable_RedirectsWithABanner()
     {
         _rules.GetAsync(RuleId, Arg.Any<CancellationToken>()).Returns(View());
-        _rules.SetEnabledAsync(RuleId, false, "admin-sub", Arg.Any<CancellationToken>())
+        _rules.SetEnabledAsync(RuleId, false, "admin-sub", Arg.Any<uint?>(), Arg.Any<CancellationToken>())
             .Returns(new NotificationRuleSaveResult { Id = RuleId });
 
         var controller = Build();
-        var result = await controller.Disable(RuleId, CancellationToken.None);
+        var result = await controller.Disable(RuleId, null, CancellationToken.None);
 
         Assert.IsType<RedirectResult>(result);
         Assert.Equal("Rule 'Page change' turned off", controller.TempData["NotificationRulesResult"]);
@@ -397,7 +397,7 @@ public sealed partial class NotificationRulesControllerTests
     {
         _rules.GetAsync(RuleId, Arg.Any<CancellationToken>()).Returns((NotificationRuleView?)null);
 
-        var result = await Build().Delete(RuleId, CancellationToken.None);
+        var result = await Build().Delete(RuleId, null, CancellationToken.None);
 
         Assert.IsType<NotFoundResult>(result);
     }
@@ -406,10 +406,10 @@ public sealed partial class NotificationRulesControllerTests
     public async Task Delete_Known_RedirectsWithABanner()
     {
         _rules.GetAsync(RuleId, Arg.Any<CancellationToken>()).Returns(View());
-        _rules.DeleteAsync(RuleId, Arg.Any<CancellationToken>()).Returns(true);
+        _rules.DeleteAsync(RuleId, Arg.Any<uint?>(), Arg.Any<CancellationToken>()).Returns(true);
 
         var controller = Build();
-        var result = await controller.Delete(RuleId, CancellationToken.None);
+        var result = await controller.Delete(RuleId, null, CancellationToken.None);
 
         Assert.IsType<RedirectResult>(result);
         Assert.Equal("Rule 'Page change' deleted", controller.TempData["NotificationRulesResult"]);

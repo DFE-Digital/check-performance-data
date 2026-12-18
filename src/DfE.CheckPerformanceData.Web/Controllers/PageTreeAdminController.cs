@@ -867,6 +867,7 @@ public sealed class PageTreeAdminController(
             Followers = new PageFollowersPartialModel
             {
                 ListName = listName, CanRenameList = true, CanOpenSubscribers = true,
+                ListVersion = await pageFollowers.GetPageListVersionAsync(id),
                 PageId = id, Rows = result.Items, Total = result.Total, Page = pageNumber,
                 PageSize = pageSize, Filter = filter, BaseUrl = baseUrl, Fragment = fragment,
                 FilterParam = SubscribersFilterParam, PageParam = SubscribersPageParam,

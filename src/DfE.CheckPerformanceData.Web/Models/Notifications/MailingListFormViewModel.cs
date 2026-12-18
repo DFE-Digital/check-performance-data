@@ -11,5 +11,8 @@ public sealed class MailingListFormViewModel
     public string? Key { get; set; }
     public string? Name { get; set; }
     public string? Description { get; set; }
+
+    /// <summary>The row version the form loaded. A save refuses when the list changed since.</summary>
+    public uint? Version { get; set; }
     public NameCollection NameCollection { get; set; } = NameCollection.None;
 }

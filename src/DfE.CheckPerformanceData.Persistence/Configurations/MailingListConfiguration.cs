@@ -10,6 +10,8 @@ internal sealed class MailingListConfiguration : IEntityTypeConfiguration<Mailin
     {
         builder.ToTable("mailing_lists");
 
+        builder.HasXminRowVersion();
+
         builder.HasKey(x => x.Id);
         builder.Property(x => x.Id).HasColumnName("id").ValueGeneratedNever();
         builder.Property(x => x.Key).HasColumnName("key").IsRequired().HasMaxLength(Application.Notifications.MailingListKey.MaxLength);

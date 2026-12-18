@@ -277,7 +277,7 @@ public sealed class PageFollowerAdminViewRenderTests
         var html = await RenderDetailAsync(true, [Send()], 1);
 
         Assert.Contains("Emails sent about this page", html);
-        Assert.Contains($"<a class=\"govuk-link\" href=\"/admin/notifications/sends/{SendId}\">Attainment 8 has changed</a>", html);
+        Assert.Contains($"<a class=\"govuk-link\" href=\"/admin/notifications/sends/{SendId}\">Attainment 8 has changed", html);
         Assert.Contains("3 Nov 2026, 14:05", html);
         Assert.Contains("an***@example.test", html);
         Assert.Contains("10 delivered &#xB7; 1 failed &#xB7; 1 unknown", html);

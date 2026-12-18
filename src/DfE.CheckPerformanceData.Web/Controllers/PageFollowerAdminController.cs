@@ -96,7 +96,8 @@ public sealed class PageFollowerAdminController(
                 PageId = id, Rows = result.Items, Total = result.Total, Page = pageNumber,
                 PageSize = pageSize, Filter = filter, BaseUrl = baseUrl,
                 ReturnUrl = baseUrl + PageFollowerUrls.Query(filter, pageNumber),
-                ListName = listName, CanRenameList = !info.PageDeleted, CanOpenSubscribers = true
+                ListName = listName, CanRenameList = !info.PageDeleted, CanOpenSubscribers = true,
+                ListVersion = await followers.GetPageListVersionAsync(id, cancellationToken)
             }
         });
     }
@@ -142,9 +143,18 @@ public sealed class PageFollowerAdminController(
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     public async Task<IActionResult> ListName(
         [FromRoute] Guid id, [FromForm] string? listName, [FromForm] string? returnUrl,
-        CancellationToken cancellationToken = default)
+        [FromForm] uint? listVersion, CancellationToken cancellationToken = default)
     {
-        var result = await followers.SetPageListNameAsync(id, listName, currentUser.UserId, cancellationToken);
+        PageListNameResult result;
+        try
+        {
+            result = await followers.SetPageListNameAsync(id, listName, currentUser.UserId, listVersion, cancellationToken);
+        }
+        catch (ConcurrencyConflictException ex)
+        {
+            TempData[ErrorKey] = ex.Message;
+            return LocalRedirect(LocalReturnUrl(returnUrl, id));
+        }
         if (result == PageListNameResult.PageNotFound) return NotFound();
 
         var wanted = listName?.Trim() ?? "";

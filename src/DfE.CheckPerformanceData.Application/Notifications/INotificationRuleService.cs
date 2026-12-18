@@ -21,8 +21,11 @@ public interface INotificationRuleService
     Task<NotificationRuleSaveResult> CreateAsync(
         NotificationRuleInput input, string? userId, CancellationToken ct = default);
 
+    /// <param name="expectedVersion">The <see cref="NotificationRuleView.Version"/> the form loaded. When the
+    /// rule changed since, the save throws <see cref="ConcurrencyConflictException"/>. Null skips the check.</param>
     Task<NotificationRuleSaveResult> UpdateAsync(
-        Guid id, NotificationRuleInput input, string? userId, CancellationToken ct = default);
+        Guid id, NotificationRuleInput input, string? userId, uint? expectedVersion = null,
+        CancellationToken ct = default);
 
     /// <summary>
     /// Turning a rule off always succeeds. Turning it on re-runs the scope-conflict check and
@@ -30,9 +33,9 @@ public interface INotificationRuleService
     /// red instead. A null <see cref="NotificationRuleSaveResult.Id"/> with no errors means not found.
     /// </summary>
     Task<NotificationRuleSaveResult> SetEnabledAsync(
-        Guid id, bool enabled, string? userId, CancellationToken ct = default);
+        Guid id, bool enabled, string? userId, uint? expectedVersion = null, CancellationToken ct = default);
 
-    Task<bool> DeleteAsync(Guid id, CancellationToken ct = default);
+    Task<bool> DeleteAsync(Guid id, uint? expectedVersion = null, CancellationToken ct = default);
 
     /// <summary>
     /// The most specific enabled rule whose template exists, is published, and matches the

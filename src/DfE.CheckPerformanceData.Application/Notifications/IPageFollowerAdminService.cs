@@ -35,6 +35,12 @@ public interface IPageFollowerAdminService
     /// <summary>Gives the page's follower list a name. A blank name goes back to the default. A name
     /// that another list has, or will have by default, is refused. Writes one audit entry with the
     /// old and new name.</summary>
+    /// <param name="expectedVersion">The value of <see cref="GetPageListVersionAsync"/> when the form loaded.
+    /// When the list name changed since, the call throws <see cref="ConcurrencyConflictException"/>. Null skips the check.</param>
     Task<PageListNameResult> SetPageListNameAsync(
-        Guid pageId, string? name, string actor, CancellationToken cancellationToken = default);
+        Guid pageId, string? name, string actor, uint? expectedVersion = null,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>A number that changes each time the page list name is saved or cleared. Zero when the page uses its default name.</summary>
+    Task<uint> GetPageListVersionAsync(Guid pageId, CancellationToken cancellationToken = default);
 }

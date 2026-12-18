@@ -35,7 +35,7 @@ public sealed partial class NotificationRulesControllerTests
     public async Task Edit_Post_RefusedForADeletedList_KeepsTheDeletedListOption()
     {
         _rules.GetAsync(RuleId, Arg.Any<CancellationToken>()).Returns(RuleForADeletedList());
-        _rules.UpdateAsync(RuleId, Arg.Any<NotificationRuleInput>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+        _rules.UpdateAsync(RuleId, Arg.Any<NotificationRuleInput>(), Arg.Any<string?>(), Arg.Any<uint?>(), Arg.Any<CancellationToken>())
             .Returns(new NotificationRuleSaveResult
             {
                 Id = RuleId,

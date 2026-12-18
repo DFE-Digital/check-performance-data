@@ -59,6 +59,7 @@
 {
     <form method="post" action="/admin/notifications/pages/@Model.PageId/list-name" novalidate>
         @Html.AntiForgeryToken()
+        <input type="hidden" name="listVersion" value="@Model.ListVersion" />
         <input type="hidden" name="returnUrl" value="@Model.ReturnUrl" />
         <div class="govuk-form-group@(nameProblem is null ? "" : " govuk-form-group--error")">
             <label class="govuk-label" for="@PageFollowerAdminController.ListNameFieldId">Change list name</label>

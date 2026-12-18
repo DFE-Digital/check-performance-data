@@ -724,9 +724,9 @@ public sealed class EmailTemplatesAdminControllerTests
     public async Task SaveDetails_Valid_Redirects()
     {
         var id = Guid.NewGuid();
-        _templates.UpdateDetailsAsync(id, "New name", null, "admin-1", Arg.Any<CancellationToken>()).Returns(true);
+        _templates.UpdateDetailsAsync(id, "New name", null, "admin-1", Arg.Any<uint?>(), Arg.Any<CancellationToken>()).Returns(true);
 
-        var result = await Sut().SaveDetails(id, "New name", null, CancellationToken.None);
+        var result = await Sut().SaveDetails(id, "New name", null, null, CancellationToken.None);
 
         var redirect = Assert.IsType<RedirectResult>(result);
         Assert.Equal($"/admin/notifications/templates/{id}", redirect.Url);
@@ -739,7 +739,7 @@ public sealed class EmailTemplatesAdminControllerTests
         _templates.GetDetailAsync(id, Arg.Any<CancellationToken>())
             .Returns(new EmailTemplateDetail { Summary = Summary(id) });
 
-        var result = await Sut().SaveDetails(id, new string('x', 201), null, CancellationToken.None);
+        var result = await Sut().SaveDetails(id, new string('x', 201), null, null, CancellationToken.None);
 
         var model = Assert.IsType<EmailTemplateDetailsViewModel>(Assert.IsType<ViewResult>(result).Model);
         var error = Assert.Single(model.Errors);
@@ -1431,7 +1431,7 @@ public sealed class EmailTemplatesAdminControllerTests
         GivenArchivedTemplate(id);
         var sut = Sut();
 
-        await AssertRefusedBackToTheReadOnlyPage(id, sut, await sut.SaveDetails(id, "New name", null, CancellationToken.None));
+        await AssertRefusedBackToTheReadOnlyPage(id, sut, await sut.SaveDetails(id, "New name", null, null, CancellationToken.None));
     }
 
     [Fact]

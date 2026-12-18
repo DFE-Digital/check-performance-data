@@ -7,6 +7,9 @@ namespace DfE.CheckPerformanceData.Web.Models.Notifications;
 public sealed class NotificationRuleFormModel
 {
     public Guid? Id { get; set; }
+
+    /// <summary>The row version the form loaded. A save refuses when the rule changed since.</summary>
+    public uint? Version { get; set; }
     public string? Name { get; set; }
     public string? ScopePathPrefix { get; set; }
     public string? EmailTemplateKey { get; set; }

@@ -159,8 +159,17 @@ public sealed class PageFollowerAdminService(
         return new PageListName(taken ? ListNames.DefaultWithPathFor(page.Title, page.Path) : plain, IsCustom: false);
     }
 
+    public async Task<uint> GetPageListVersionAsync(Guid pageId, CancellationToken cancellationToken = default)
+    {
+        return await dbContext.PageFollowerLists
+            .Where(l => l.PageNodeId == pageId)
+            .Select(l => EF.Property<uint>(l, RowVersion.Column))
+            .SingleOrDefaultAsync(cancellationToken);
+    }
+
     public async Task<PageListNameResult> SetPageListNameAsync(
-        Guid pageId, string? name, string actor, CancellationToken cancellationToken = default)
+        Guid pageId, string? name, string actor, uint? expectedVersion = null,
+        CancellationToken cancellationToken = default)
     {
         var ownsTransaction = dbContext.Database.CurrentTransaction is null;
         return await dbContext.ExecuteInTransactionAsync(async () =>
@@ -171,12 +180,12 @@ public sealed class PageFollowerAdminService(
             // The same lock as the mailing list create and rename, so a page list and a mailing
             // list cannot both take one name.
             await ListNameQueries.LockNamesAsync(dbContext, cancellationToken);
-            return await SetPageListNameUnderLockAsync(pageId, name, actor, cancellationToken);
+            return await SetPageListNameUnderLockAsync(pageId, name, actor, expectedVersion, cancellationToken);
         }, cancellationToken);
     }
 
     private async Task<PageListNameResult> SetPageListNameUnderLockAsync(
-        Guid pageId, string? name, string actor, CancellationToken cancellationToken)
+        Guid pageId, string? name, string actor, uint? expectedVersion, CancellationToken cancellationToken)
     {
         // Only a live page can be named. The query filter leaves out deleted pages.
         if (!await dbContext.PageNodes.AnyAsync(p => p.Id == pageId, cancellationToken))
@@ -187,6 +196,10 @@ public sealed class PageFollowerAdminService(
 
         var before = (await GetPageListNameAsync(pageId, cancellationToken))!;
         var row = await dbContext.PageFollowerLists.SingleOrDefaultAsync(l => l.PageNodeId == pageId, cancellationToken);
+
+        // Every writer of a list name holds the names lock, so this check and the save below are one step.
+        if (expectedVersion is { } seen && seen != (row is null ? 0 : RowVersion.Of(dbContext, row)))
+            throw new ConcurrencyConflictException();
 
         if (wanted.Length == 0)
         {

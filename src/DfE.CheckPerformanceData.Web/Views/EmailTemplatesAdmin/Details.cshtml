@@ -32,6 +32,7 @@
 
 <form method="post" action="/admin/notifications/templates/@Model.Id/details">
     @Html.AntiForgeryToken()
+    <input type="hidden" name="version" value="@Model.Version" />
 
     <div class="govuk-form-group @(nameError is not null ? "govuk-form-group--error" : "")">
         <label class="govuk-label govuk-label--s" for="Name">Name</label>

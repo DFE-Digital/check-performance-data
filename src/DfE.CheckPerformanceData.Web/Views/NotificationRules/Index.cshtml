@@ -128,6 +128,7 @@ else
                         <form method="post"
                               action="/admin/notifications/rules/@rule.Id/@(rule.IsEnabled ? "disable" : "enable")">
                             @Html.AntiForgeryToken()
+                            <input type="hidden" name="version" value="@rule.Version" />
                             <button type="submit" class="govuk-button govuk-button--secondary govuk-!-margin-bottom-0"
                                     data-module="govuk-button" data-prevent-double-click="true">
                                 @(rule.IsEnabled ? "Turn off" : "Turn on")
@@ -152,6 +153,7 @@ else
                                              form-action="@($"/admin/notifications/rules/{rule.Id}/delete")"
                                              form-method="post">
                             @Html.AntiForgeryToken()
+                            <input type="hidden" name="version" value="@rule.Version" />
                         </govuk-confirm-modal>
                     </td>
                 </tr>

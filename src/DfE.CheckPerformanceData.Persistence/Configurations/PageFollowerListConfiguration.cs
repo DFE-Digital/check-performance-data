@@ -11,6 +11,8 @@ internal sealed class PageFollowerListConfiguration : IEntityTypeConfiguration<P
     {
         builder.ToTable("page_follower_lists");
 
+        builder.HasXminRowVersion();
+
         builder.HasKey(x => x.PageNodeId);
         builder.Property(x => x.PageNodeId).HasColumnName("page_node_id").ValueGeneratedNever();
         builder.Property(x => x.Name).HasColumnName("name").IsRequired().HasMaxLength(ListNames.MaxLength);

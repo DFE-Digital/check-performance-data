@@ -388,4 +388,36 @@ public sealed class PageFollowerListNameTests(PostgresFixture fixture) : IAsyncL
         await using var check = fixture.CreateContext();
         Assert.Equal("New description", (await check.MailingLists.SingleAsync(l => l.Id == list)).Description);
     }
+
+    [Fact]
+    public async Task Rename_WithAStaleVersion_IsRefused_AndKeepsTheOtherAdminsName()
+    {
+        var (pageId, _) = await SeedPageAsync(Title("versioned"));
+        await using var read = fixture.CreateContext();
+        var loaded = await Pages(read).GetPageListVersionAsync(pageId);
+        Assert.Equal(0u, loaded);
+        await Rename(pageId, Title("theirs"));
+
+        await using var ctx = fixture.CreateContext();
+        await Assert.ThrowsAsync<ConcurrencyConflictException>(() =>
+            Pages(ctx).SetPageListNameAsync(pageId, Title("mine"), "admin-sub", loaded));
+
+        Assert.Equal(new PageListName(Title("theirs"), true), await NameOf(pageId));
+    }
+
+    [Fact]
+    public async Task Rename_WithTheCurrentVersion_Saves_AndTheVersionMoves()
+    {
+        var (pageId, _) = await SeedPageAsync(Title("fresh"));
+        await Rename(pageId, Title("first"));
+        await using var read = fixture.CreateContext();
+        var loaded = await Pages(read).GetPageListVersionAsync(pageId);
+        Assert.NotEqual(0u, loaded);
+
+        await using var ctx = fixture.CreateContext();
+        Assert.Equal(PageListNameResult.Saved, await Pages(ctx).SetPageListNameAsync(pageId, Title("second"), "admin-sub", loaded));
+
+        await using var after = fixture.CreateContext();
+        Assert.NotEqual(loaded, await Pages(after).GetPageListVersionAsync(pageId));
+    }
 }

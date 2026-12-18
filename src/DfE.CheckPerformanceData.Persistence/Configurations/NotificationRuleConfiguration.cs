@@ -10,6 +10,8 @@ internal sealed class NotificationRuleConfiguration : IEntityTypeConfiguration<N
     {
         builder.ToTable("notification_rules");
 
+        builder.HasXminRowVersion();
+
         builder.HasKey(x => x.Id);
         builder.Property(x => x.Id).HasColumnName("id").ValueGeneratedNever();
         builder.Property(x => x.Key).HasColumnName("key").IsRequired().HasMaxLength(64);

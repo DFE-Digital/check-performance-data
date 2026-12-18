@@ -143,10 +143,14 @@ public sealed class MailingListAdminService(
         string name, Guid? excludeListId = null, CancellationToken cancellationToken = default) =>
         ListNameQueries.IsTakenAsync(dbContext, name, excludeListId, null, cancellationToken);
 
+    public Task<uint> GetRowVersionAsync(Guid id, CancellationToken cancellationToken = default) =>
+        dbContext.MailingLists.Where(l => l.Id == id)
+            .Select(l => EF.Property<uint>(l, RowVersion.Column)).SingleOrDefaultAsync(cancellationToken);
+
     public async Task<MailingListUpdateResult> UpdateAsync(
         Guid id, string name, string? description, string? userId,
         NameCollection nameCollection = NameCollection.None,
-        CancellationToken cancellationToken = default)
+        uint? expectedVersion = null, CancellationToken cancellationToken = default)
     {
         if (ValidateDetails(name, description).Count > 0) return MailingListUpdateResult.Invalid;
 
@@ -157,16 +161,17 @@ public sealed class MailingListAdminService(
 
             // The same lock as CreateAsync, so a rename and a create cannot both take one name.
             await LockListNamesAsync(cancellationToken);
-            return await UpdateUnderNameLockAsync(id, name, description, nameCollection, cancellationToken);
+            return await UpdateUnderNameLockAsync(id, name, description, nameCollection, expectedVersion, cancellationToken);
         }, cancellationToken);
     }
 
     private async Task<MailingListUpdateResult> UpdateUnderNameLockAsync(
         Guid id, string name, string? description, NameCollection nameCollection,
-        CancellationToken cancellationToken)
+        uint? expectedVersion, CancellationToken cancellationToken)
     {
         var list = await dbContext.MailingLists.SingleOrDefaultAsync(l => l.Id == id, cancellationToken);
         if (list is null) return MailingListUpdateResult.NotFound;
+        RowVersion.Expect(dbContext, list, expectedVersion);
 
         // An unchanged name is always kept, so a list that already shares a name can still be saved.
         if (ListNames.Normalise(name) != ListNames.Normalise(list.Name)
@@ -181,7 +186,7 @@ public sealed class MailingListAdminService(
         // memberships are untouched, because this call never writes to ListSubscription.
         list.NameCollection = nameCollection;
 
-        await dbContext.SaveChangesAsync(cancellationToken);
+        await RowVersion.SaveAsync(dbContext, cancellationToken);
         return MailingListUpdateResult.Saved;
     }
 

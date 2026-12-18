@@ -43,7 +43,7 @@ public sealed partial class OpenSignupResponseParityTests
     }
 
     [Fact]
-    public async Task ASecondRequestWithNoSourcePage_ClearsThePageParkedByTheFirst()
+    public async Task ASecondRequestWithNoSourcePage_LeavesThePageParkedByTheFirst()
     {
         var address = NewAddress();
 
@@ -59,7 +59,7 @@ public sealed partial class OpenSignupResponseParityTests
         await using var verify = fixture.CreateContext();
         var links = await ConfirmLinksAsync(verify, address);
         Assert.NotEmpty(links);
-        Assert.All(links, t => Assert.Null(t.PendingSourcePageNodeId));
+        Assert.All(links, t => Assert.Equal(_pageId, t.PendingSourcePageNodeId));
     }
 
     private Task<List<SubscriberToken>> ConfirmLinksAsync(

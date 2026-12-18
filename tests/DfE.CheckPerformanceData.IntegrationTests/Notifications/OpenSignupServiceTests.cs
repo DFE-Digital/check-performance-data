@@ -285,7 +285,7 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
     }
 
     [Fact]
-    public async Task Request_Twice_WithALiveLink_KeepsTheLatestSourcePage()
+    public async Task Request_Twice_WithALiveLink_KeepsTheFirstSourcePage()
     {
         var address = NewAddress();
         var first = Guid.NewGuid();
@@ -299,7 +299,7 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
 
         var subscriber = await ctx.Subscribers.SingleAsync(s => s.EmailNormalised == address);
         var row = await ctx.ListSubscriptions.SingleAsync(s => s.SubscriberId == subscriber.Id);
-        Assert.Equal(second, row.SourcePageNodeId);
+        Assert.Equal(first, row.SourcePageNodeId);
     }
 
     [Fact]

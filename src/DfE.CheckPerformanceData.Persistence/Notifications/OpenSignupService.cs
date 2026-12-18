@@ -586,8 +586,9 @@ public sealed class OpenSignupService(
     // True when the subscriber has a confirm link for the target that is unused, unrevoked and not
     // expired, and whose email went or can still be in the queue. A link whose send failed, or
     // whose email was lost (a pod restart, say), does not count, so the request sends a fresh link.
-    // The names on such a link are left as they are. The page the request came from is not a
-    // name, so the newest one is kept.
+    // Such a link is left exactly as it is, names and source page both. It belongs to the request
+    // that made it: where the owner lands after confirming, and the page they joined from, come
+    // from that request, and a later request for the same address cannot change them.
     private async Task<bool> KeepLiveLinkAsync(
         Guid subscriberId, PendingTarget target, CancellationToken cancellationToken)
     {
@@ -606,12 +607,6 @@ public sealed class OpenSignupService(
 
         if (live.Count == 0) return false;
 
-        foreach (var row in live)
-        {
-            row.PendingSourcePageNodeId = target.SourcePageNodeId;
-        }
-
-        await dbContext.SaveChangesAsync(cancellationToken);
         logger.LogInformation(
             "A sign-up request for {Target} matched a confirm link that still works; no email was sent.",
             target.Description);

@@ -14,18 +14,30 @@ public static class SubscriberNameRules
 {
     public const int MaxLength = 50;
 
+    // Raw text longer than this is refused before it is normalised or matched, so the form cannot
+    // make the server work on a huge body. Normalising only shrinks text that a real name holds:
+    // a letter with its marks becomes one letter, and a run of spaces becomes one space. A bound
+    // of four times the limit leaves room for a name typed with marks as separate characters.
+    private const int MaxRawLength = MaxLength * 4;
+
+    // Every pattern has a match timeout. A match that runs out of time counts as a name that does
+    // not pass (the rules fail closed).
+    private static readonly TimeSpan MatchTimeout = TimeSpan.FromMilliseconds(100);
+
     // A combining mark is allowed only straight after a letter or another mark, so an accent
     // typed as a separate character passes, but a mark cannot hide between other characters.
     // Characters that show nothing (the combining grapheme joiner, zero-width spaces and joiners,
     // the word joiner and the byte order mark) are refused, even after a letter.
     private static readonly Regex Allowed = new(
         @"^(?!.*[\u034F\u180B-\u180F\u200B-\u200F\u2060-\u2064\uFEFF])(?:\p{L}\p{M}*|[' ’.\-])+$",
-        RegexOptions.Compiled);
+        RegexOptions.Compiled, MatchTimeout);
 
     // A full stop followed directly by two or more letters reads as a domain, such as
     // "www.evil.example", and a mail client can turn it into a link. Marks between them are
     // skipped. "St. John" and "J.R." pass.
-    private static readonly Regex DomainLike = new(@"\.\p{M}*\p{L}\p{M}*\p{L}", RegexOptions.Compiled);
+    private static readonly Regex DomainLike = new(@"\.\p{M}*\p{L}\p{M}*\p{L}", RegexOptions.Compiled, MatchTimeout);
+
+    private static readonly Regex Whitespace = new(@"\s+", RegexOptions.Compiled, MatchTimeout);
 
     public static NameValidationResult Validate(NameCollection collection, string? first, string? last)
     {
@@ -34,12 +46,12 @@ public static class SubscriberNameRules
             return new NameValidationResult(SubscriberNames.None, []);
         }
 
-        var normalisedFirst = Normalise(first);
-        var normalisedLast = Normalise(last);
+        var normalisedFirst = Normalise(first, out var firstProblem);
+        var normalisedLast = Normalise(last, out var lastProblem);
 
         var errors = new List<NameFieldError>();
-        ValidateField("FirstName", normalisedFirst, collection == NameCollection.Required, errors);
-        ValidateField("LastName", normalisedLast, collection == NameCollection.Required, errors);
+        ValidateField("FirstName", normalisedFirst, firstProblem, collection == NameCollection.Required, errors);
+        ValidateField("LastName", normalisedLast, lastProblem, collection == NameCollection.Required, errors);
 
         if (errors.Count > 0)
         {
@@ -53,8 +65,21 @@ public static class SubscriberNameRules
             []);
     }
 
-    private static void ValidateField(string field, string normalised, bool required, List<NameFieldError> errors)
+    private static void ValidateField(
+        string field, string normalised, NameProblem problem, bool required, List<NameFieldError> errors)
     {
+        if (problem == NameProblem.TooLong)
+        {
+            errors.Add(TooLongError(field));
+            return;
+        }
+
+        if (problem == NameProblem.Unmatchable)
+        {
+            errors.Add(NotAllowedError(field));
+            return;
+        }
+
         if (normalised.Length == 0)
         {
             if (required)
@@ -66,26 +91,48 @@ public static class SubscriberNameRules
 
         if (normalised.Length > MaxLength)
         {
-            errors.Add(new NameFieldError(
-                field, $"{(field == "FirstName" ? "First" : "Last")} name must be {MaxLength} characters or fewer"));
+            errors.Add(TooLongError(field));
             return;
         }
 
-        if (!Allowed.IsMatch(normalised))
+        if (!TryMatch(Allowed, normalised, out var allowed) || !allowed)
         {
-            errors.Add(new NameFieldError(
-                field,
-                $"{(field == "FirstName" ? "First" : "Last")} name must only include letters, spaces, " +
-                "hyphens, apostrophes and full stops"));
+            errors.Add(NotAllowedError(field));
             return;
         }
 
-        if (DomainLike.IsMatch(normalised))
+        if (!TryMatch(DomainLike, normalised, out var domainLike) || domainLike)
         {
             errors.Add(new NameFieldError(
                 field, $"{(field == "FirstName" ? "First" : "Last")} name must not look like a web address"));
         }
     }
+
+    private static NameFieldError TooLongError(string field) =>
+        new(field, $"{(field == "FirstName" ? "First" : "Last")} name must be {MaxLength} characters or fewer");
+
+    private static NameFieldError NotAllowedError(string field) =>
+        new(
+            field,
+            $"{(field == "FirstName" ? "First" : "Last")} name must only include letters, spaces, " +
+            "hyphens, apostrophes and full stops");
+
+    // False when the pattern ran out of time. The caller then treats the name as not passing.
+    private static bool TryMatch(Regex pattern, string text, out bool matched)
+    {
+        try
+        {
+            matched = pattern.IsMatch(text);
+            return true;
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            matched = false;
+            return false;
+        }
+    }
+
+    private enum NameProblem { None, TooLong, Unmatchable }
 
     /// <summary>
     /// The names to store when a signed-in person joins a list. The names come from the sign-in
@@ -111,9 +158,16 @@ public static class SubscriberNameRules
     // accent typed as a separate character into one letter, so the rules see what a reader sees.
     // Text that is not valid Unicode cannot be normalised. It is kept as typed, and the allow-list
     // then refuses it.
-    private static string Normalise(string? value)
+    private static string Normalise(string? value, out NameProblem problem)
     {
+        problem = NameProblem.None;
         if (string.IsNullOrWhiteSpace(value)) return string.Empty;
+
+        if (value.Length > MaxRawLength)
+        {
+            problem = NameProblem.TooLong;
+            return string.Empty;
+        }
 
         string composed;
         try
@@ -125,6 +179,14 @@ public static class SubscriberNameRules
             composed = value;
         }
 
-        return Regex.Replace(composed.Trim(), @"\s+", " ");
+        try
+        {
+            return Whitespace.Replace(composed.Trim(), " ");
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            problem = NameProblem.Unmatchable;
+            return string.Empty;
+        }
     }
 }

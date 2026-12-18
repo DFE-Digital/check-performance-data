@@ -14,11 +14,17 @@ import type {
     EvidenceFile,
 } from "../types/evidence";
 
+import {
+    recordStep,
+} from "./failure-context.ts";
+
 export function getPage(
     baseUrl: string,
     path: string,
     tags: RequestTags = {}
 ): Response {
+
+    recordStep(tags.transaction);
 
     return http.get(
         absoluteUrl(
@@ -39,6 +45,8 @@ export function postForm(
     tags: RequestTags = {},
     establishmentContext?: string
 ): Response {
+
+    recordStep(tags.transaction);
 
     /*
      * k6 form bodies only accept single string values,
@@ -98,6 +106,8 @@ export function postMultipartFile(
     tags: RequestTags = {},
     establishmentContext?: string
 ): Response {
+
+    recordStep(tags.transaction);
 
     return http.post(
         absoluteUrl(

@@ -26,6 +26,11 @@ import type {
     Pupil,
 } from "../types/pupil.ts";
 
+import {
+    PAGE_PAUSE,
+    pauseForPage,
+} from "../lib/page-pause.ts";
+
 export interface PupilSearchStart {
     location: string;
     antiforgeryToken: string;
@@ -102,6 +107,8 @@ export function openPupilSearch({
      * JourneyController.Page dispatches a page whose
      * type is PupilSearch to the pupil-search endpoint.
      */
+    pauseForPage(PAGE_PAUSE);
+
     const dispatcher =
         getPage(
             baseUrl,
@@ -169,6 +176,8 @@ export function selectPupil({
 
     const selectedPupilLabel =
         pupil.searchLabel;
+
+    pauseForPage(PAGE_PAUSE);
 
     const response =
         postForm(
@@ -248,6 +257,8 @@ export function selectSecondPupil({
         searchPage,
         config.expectedHeading
     );
+
+    pauseForPage(PAGE_PAUSE);
 
     const response =
         postForm(

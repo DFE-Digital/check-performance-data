@@ -25,6 +25,11 @@ import type {
     FormData,
 } from "../types/form-data.ts";
 
+import {
+    PAGE_PAUSE,
+    pauseForPage,
+} from "../lib/page-pause.ts";
+
 export interface SaveRequestForLaterOptions {
     baseUrl: string;
     summaryLocation: string;
@@ -118,6 +123,8 @@ export function saveRequestForLater({
     summaryLocation,
 }: SaveRequestForLaterOptions): string {
 
+    pauseForPage(PAGE_PAUSE);
+
     const summaryPage =
         getPage(
             baseUrl,
@@ -143,6 +150,8 @@ export function saveRequestForLater({
             summaryPage,
             summaryLocation
         );
+
+    pauseForPage(PAGE_PAUSE);
 
     const response =
         postForm(

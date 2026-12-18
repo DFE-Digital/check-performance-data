@@ -11,6 +11,115 @@ import {
     safeRedirectLocation,
 } from "./auth.ts";
 
+import {
+    contextText,
+    recordFailure,
+} from "./failure-context.ts";
+
+import type {
+    FailureReason,
+} from "./failure-reasons.ts";
+
+const SLOW_RESPONSE_MS = 1000;
+
+/* Logs a slow response with its step, so the slow page is known. */
+function logIfSlow(response: Response): void {
+    if (response.timings.duration >= SLOW_RESPONSE_MS) {
+        console.log(
+            `Slow response: status=${response.status}, ` +
+            `duration=${response.timings.duration.toFixed(0)} ms, ` +
+            contextText()
+        );
+    }
+}
+
+/*
+ * The Request ID on the error page. The app writes the same id
+ * (TraceIdentifier) to its logs, so it finds the server error.
+ * Anything that does not look like an id is dropped.
+ */
+function requestIdOf(response: Response): string {
+    try {
+        const text = response.html().find("code").first().text().trim();
+
+        return /^[A-Za-z0-9:._|-]{1,100}$/.test(text) ? text : "none";
+    } catch {
+        return "none";
+    }
+}
+
+/*
+ * Counts parts of a page that was not the one expected. Never
+ * reads text: error messages can hold pupil names.
+ */
+function pageShape(response: Response): {
+    detail: string;
+    existingRequest: boolean;
+} {
+    try {
+        const html = response.html();
+        const summary = html.find(".govuk-error-summary").size() > 0;
+        const items = html.find(".govuk-error-summary__list li").size();
+        const existingRequest = summary &&
+            html.find("a[href*='/AmendmentRequests/'][href$='/view']").size() > 0;
+
+        return {
+            detail: `errorSummary=${summary ? "yes" : "no"}, ` +
+                `errorSummaryItems=${items}, ` +
+                `existingRequestLink=${existingRequest ? "yes" : "no"}`,
+            existingRequest,
+        };
+    } catch {
+        return { detail: "page=unreadable", existingRequest: false };
+    }
+}
+
+/* Decides why a check failed, and the details to log. */
+function classify(
+    response: Response,
+    redirectExpected: boolean
+): { reason: FailureReason; detail: string } {
+    if (response.status === 0) {
+        return { reason: "no_response", detail: `errorCode=${response.error_code}` };
+    }
+
+    if (response.status >= 500) {
+        return { reason: "server_error", detail: `requestId=${requestIdOf(response)}` };
+    }
+
+    if (response.status === 200) {
+        const shape = pageShape(response);
+
+        if (!redirectExpected) {
+            return { reason: "wrong_page", detail: shape.detail };
+        }
+
+        return {
+            reason: shape.existingRequest ? "duplicate_request" : "unexpected_page",
+            detail: shape.detail,
+        };
+    }
+
+    return {
+        reason: redirectExpected ? "wrong_redirect" : "wrong_page",
+        detail: "",
+    };
+}
+
+/* Records the failure for the journey's summary line and returns the log text. */
+function failureText(
+    response: Response,
+    redirectExpected: boolean
+): string {
+    const { reason, detail } = classify(response, redirectExpected);
+
+    recordFailure(reason, detail);
+
+    return `, reason=${reason}` +
+        (detail === "" ? "" : `, ${detail}`) +
+        `, ${contextText()}`;
+}
+
 /**
  * Validates an HTML page response.
  *
@@ -58,12 +167,15 @@ export function checkPage(
                 r.timings.duration < 1000,
     });
 
+    logIfSlow(response);
+
     if (!functionalChecksPassed) {
         fail(
             "Page check failed: " +
             `url=${response.url}, ` +
             `status=${response.status}, ` +
-            `expectedHeading=${JSON.stringify(expectedHeading)}`
+            `expectedHeading=${JSON.stringify(expectedHeading)}` +
+            failureText(response, false)
         );
     }
 }
@@ -119,6 +231,8 @@ export function checkRedirect(
                 r.timings.duration < 1000,
     });
 
+    logIfSlow(response);
+
     if (
         !correctStatus ||
         !locationPresent ||
@@ -129,7 +243,8 @@ export function checkRedirect(
             `url=${response.url}, ` +
             `status=${response.status}, ` +
             `location=${JSON.stringify(safeRedirectLocation(location))}, ` +
-            `expected=${JSON.stringify(expectedLocation)}`
+            `expected=${JSON.stringify(expectedLocation)}` +
+            failureText(response, true)
         );
     }
 

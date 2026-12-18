@@ -240,6 +240,8 @@ DfE.CheckPerformanceData.PerformanceTests/
 │   ├── run-id.ts
 │   ├── navigation.ts
 │   ├── assertions.ts
+│   ├── failure-context.ts
+│   ├── failure-reasons.ts
 │   ├── antiforgery.ts
 │   ├── auth.ts
 │   ├── config.ts
@@ -588,6 +590,14 @@ Provides shared response and page assertions.
 
 Failure messages contain the URL, the HTTP status, the expected heading or redirect location, and the configured expectation. They do not contain rendered page text, because that text can hold pupil names and k6 writes failure messages to its logs.
 
+A failure message also gives the failure reason, the UTC time, the journey, the step and the page details. A response of 1 second or more writes a `Slow response` line. See [Journey log output](#journey-log-output).
+
+## `lib/failure-context.ts` and `lib/failure-reasons.ts`
+
+`failure-context.ts` holds the current journey, iteration, step and request reference of each VU. The request helpers in `lib/navigation.ts` record the step. The assertions record why a check failed.
+
+`failure-reasons.ts` lists the failure reasons and their report labels, and makes the `journey_failures` thresholds. It has no k6 imports, so the report can use it.
+
 ## `lib/release-lookup.ts`
 
 Finds the pupil and results files for each window the selected journeys use, before any journey runs. A run of KS4 journeys does not read KS2 files. `setup()` calls `resolveWindowBlobs` for each of those windows.
@@ -682,10 +692,13 @@ Business metrics show the journey outcome and timing. The HTML report shows them
 
 ```text
 journey_duration
+journey_pause_duration
+journey_active_duration
 pupil_search_duration
 evidence_upload_duration
 submission_duration
 submissions
+journey_failures         one sample per failed journey, tagged with its reason and journey
 ```
 
 Download metrics. One sample for each download:
@@ -751,6 +764,7 @@ This allows new journeys to reuse the same HTTP and flow implementation where th
 | `PROFILE` | all | `smoke`, `single`, `regression`, `sequential`, `concurrent` or `load` |
 | `JOURNEY` | single/regression | Journey ID. `all` is accepted with regression |
 | `JOURNEY_WINDOWS` | load/sequential/concurrent/regression | Comma-separated windows: `ks2`, `ks4`, `post16`. Default: all |
+| `PAGE_PAUSE_SECONDS` | all journey profiles | Fixed or random pause between page actions. For example `5` or `3-8`. Default `0`; maximum `300` |
 | `RUN_ID` | Add Pupil | Optional run identifier. Generated in `setup()` when unset |
 | `SEQUENTIAL_ITERATIONS` | sequential | Required positive whole number of journeys to run |
 | `SEQUENTIAL_PAUSE_SECONDS` | sequential | Required pause after each journey; finite number of at least 0, including fractions |
@@ -848,6 +862,44 @@ The selected windows also determine the pupil and results blobs loaded in setup.
 
 `JOURNEY_WEIGHTS` applies inside the selected windows. A listed journey outside `JOURNEY_WINDOWS` fails at init.
 The run stops instead of silently ignoring the journey.
+
+# PAGE_PAUSE_SECONDS
+
+`PAGE_PAUSE_SECONDS` adds think time before user actions in journey tests.
+It does not add pauses to setup, authentication, redirect follow, cleanup or the download scenario.
+
+Set a fixed number of seconds:
+
+```bash
+k6 run -e PROFILE=single -e JOURNEY=ks4-remove-pupil-died -e PAGE_PAUSE_SECONDS=5 tests/journey.ts
+```
+
+Set a range for a random pause on each page:
+
+```bash
+k6 run -e PROFILE=single -e JOURNEY=ks4-remove-pupil-died -e PAGE_PAUSE_SECONDS=3-8 tests/journey.ts
+```
+
+The value defaults to `0`. It accepts fractions, such as `2.5`, and a range must have a smaller first value.
+Each value must stay between `0` and `300` seconds. Invalid values fail at init.
+
+The HTML report records:
+
+- `journey_duration`: wall-clock journey time, including page pauses;
+- `journey_pause_duration`: time spent in page pauses;
+- `journey_active_duration`: wall-clock journey time without page pauses.
+
+`pupil_search_duration`, `evidence_upload_duration` and `submission_duration` exclude the page pauses. You can compare them between runs with different `PAGE_PAUSE_SECONDS` values.
+
+Page pauses increase journey duration and the number of concurrent journeys.
+The load profile estimates the minimum journey VUs from the selected schedule and maximum page pause.
+Increase `LOAD_MAX_VUS` when k6 reports dropped iterations.
+
+The run checks the pauses against the profile's time limit at init. The check uses the maximum pause for each page:
+
+- `smoke` and `single` stop after 30 minutes. `regression` and `sequential` stop after 2 hours. One VU runs the journeys one after another, so their pauses add up.
+- `concurrent` stops after 2 hours. Its journeys run at the same time, so only the longest journey counts.
+- `load` runs for `LOAD_DURATION`. When it ends, k6 stops journeys that are still running. A stopped journey skips its cleanup and leaves its request behind. With page pauses, the run gives these journeys more time to finish. The time is the pauses of the longest journey plus 60 seconds. The run prints this time at setup.
 
 # JOURNEY_WEIGHTS
 
@@ -987,6 +1039,16 @@ The `csv` kind takes the links from the page, so it does not need exercise ids. 
 
 The tests never log a response body or the names of the files in a ZIP. The files hold pupil data.
 
+Setup opens the page of each selected window once, and fails when the page has no link for a selected kind. The run then stops before its iterations. This applies to `tests/downloads.ts` and to the downloads in a mixed load. It does not apply in baseline record mode, which downloads every file in setup.
+
+A link can also go away during a run. The download then fails with "The page has no single-file download link" or "no ZIP link". The message describes what the page showed:
+
+- `tabs`: the number of tabs on the page;
+- `tables`: the number of tables;
+- `sections with no data`: the number of sections that show "No data to check" or a similar message in place of a table.
+
+The message holds counts only, never table content. Sections with no data while the run continues mean the service read no pupils for the school.
+
 ## Run the download profiles
 
 The profiles are listed in [Download profiles](#download-profiles).
@@ -1093,6 +1155,45 @@ Download failed (zip): ks4 - (not chosen): Authentication failed: role=editor, s
 The file names hold the school URN, the window type and the year only.
 
 To keep the log of a long run, add `--console-output=reports/<RUN_ID>.log`. Report files are git-ignored.
+
+---
+
+# Journey log output
+
+Journey lines hold ids and reference numbers only. They never hold a pupil name, a date of birth or page text.
+
+```text
+Using pupil 3f2a9c1e-0b7d-4c5e-9a1f-6d8e2b4c7a90
+Journey failed: reason=duplicate_request, utc=2026-12-18T13:58:17.509Z, journey=ks4-remove-pupil-died, window=ks4, iteration=7, vu=12, step=submit-amendment-request, errorSummary=yes, errorSummaryItems=2, existingRequestLink=yes
+Journey failed: reason=server_error, utc=2026-12-18T13:58:17.510Z, journey=ks4-remove-pupil-died, window=ks4, iteration=9, vu=4, step=remove-select-pupil, requestId=00-abc123-def-01
+Slow response: status=200, duration=1350 ms, utc=2026-12-18T13:58:20.004Z, journey=post16-remove-other, window=post16, iteration=11, vu=3, step=summary-page
+```
+
+Each failed journey writes one `Journey failed` line. The line gives:
+
+- `reason`: why the journey failed. The reasons are listed below.
+- `utc`: the time in UTC. App logs also use UTC. k6 prints `ERRO[1057]`, which is seconds since the start of the run.
+- `journey`, `window`, `iteration` and `vu`: which journey failed.
+- `step`: the transaction tag of the last request.
+- `reference`: the request reference, when the journey has one.
+- `requestId`: for a server error, the Request ID on the error page. The app logs the same id, so use it to find the server error.
+- `errorSummary`, `errorSummaryItems` and `existingRequestLink`: what the page showed in place of the expected page or redirect. These are counts only, because error messages can hold pupil names.
+
+| Reason | Meaning |
+| --- | --- |
+| `server_error` | Status 500 or more |
+| `duplicate_request` | A page in place of the redirect, with an error summary and a link to an existing request |
+| `unexpected_page` | A page in place of the redirect, with no link to an existing request |
+| `wrong_redirect` | A redirect to the wrong place, or another unexpected status |
+| `wrong_page` | A page with the wrong status or heading |
+| `no_response` | No response, for example a timeout |
+| `other` | A failure that no page check recorded, for example sign-in or test data |
+
+The `Page check failed` and `Redirect check failed` errors that k6 prints also include the reason and these fields.
+
+Each response that takes 1 second or more writes a `Slow response` line. It names the step, so you can find the slow page.
+
+To keep the log of a run, add `--console-output=reports/<RUN_ID>.log`. Then search it for `Journey failed`, and search the app logs near each UTC time or for each Request ID.
 
 ---
 
@@ -1222,6 +1323,8 @@ The business metrics section shows:
   - submission duration: each submission request
   - ZIP download duration and single CSV download duration: each file request
 - the download success rate and the number of downloads completed
+
+For a run with journeys, the report then has a **Journey failures** section. It counts failed journeys by reason and by journey. The reasons are in [Journey log output](#journey-log-output). The section uses the `journey_failures` counter. Each reason and journey has a `count>=0` threshold, so that k6 puts its count in the summary. These thresholds always pass, and the threshold table does not show them.
 
 A measure with no samples shows "not recorded". A measure for a kind or type of iteration that the run does not do shows "n/a". A ZIP-only run shows "n/a" for the CSV duration row. For example, a download-only run shows "n/a" for the journey figures.
 

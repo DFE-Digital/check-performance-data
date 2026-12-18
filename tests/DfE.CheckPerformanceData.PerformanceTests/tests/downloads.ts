@@ -14,6 +14,7 @@ import {
     resolveDownloadTargets,
     runDownload,
     validateBaselinePageCoverage,
+    validateDownloadTargets,
 } from "../lib/downloads.ts";
 
 import type {
@@ -120,6 +121,8 @@ export function setup(): TestData {
 
         return { runId, recordedBaseline: recordDownloadBaseline(windows) };
     }
+
+    validateDownloadTargets(resolveDownloadTargets());
 
     return { runId };
 }

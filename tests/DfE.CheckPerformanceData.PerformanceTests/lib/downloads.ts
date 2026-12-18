@@ -751,12 +751,15 @@ export function runDownload(
         /* k6 clears the cookie jar between iterations. */
         authenticate(BASE_URL, "editor");
 
+        const page = openDownloadPage(target.window);
+
         const links = downloadLinks(
-            openDownloadPage(target.window),
+            page,
             profile.windowId
         );
 
         const href = chooseLink(
+            page,
             links,
             target.kind,
             fileIndex
@@ -864,8 +867,34 @@ function isCsvLink(href: string): boolean {
         /\/download\/exercise\/[^/]+\/[^/]+(?:\/)?$/.test(path);
 }
 
+/* Fixed service text that the page shows in place of a table and its CSV link. */
+const EMPTY_SECTION_TEXT = [
+    "No data to check",
+    "There is no data available for this exercise.",
+    "There is no data for you to check.",
+];
+
+/*
+ * Describes the page when it has no download link. Counts page parts
+ * and fixed service text only, never table content: the page holds pupil data.
+ */
+function pageSummary(page: Response): string {
+    const html = page.html();
+
+    const emptySections = html
+        .find(".moj-alert__heading, p.govuk-body")
+        .toArray()
+        .filter((element) => EMPTY_SECTION_TEXT.includes(element.text().trim()))
+        .length;
+
+    return `tabs=${html.find(".govuk-tabs__list-item").size()}, ` +
+        `tables=${html.find("table").size()}, ` +
+        `sections with no data=${emptySections}`;
+}
+
 /* The ZIP link, or the single-file link at fileIndex. */
 function chooseLink(
+    page: Response,
     links: string[],
     kind: DownloadKind,
     fileIndex: number
@@ -874,7 +903,10 @@ function chooseLink(
         const href = links.find(isZipLink);
 
         if (href === undefined) {
-            fail("The page has no Download all CSV files as a ZIP file link");
+            fail(
+                "The page has no Download all CSV files as a ZIP file link " +
+                `(${pageSummary(page)})`
+            );
         }
 
         return href;
@@ -883,10 +915,49 @@ function chooseLink(
     const files = links.filter(isCsvLink);
 
     if (files.length === 0) {
-        fail("The page has no single-file download link");
+        fail(`The page has no single-file download link (${pageSummary(page)})`);
     }
 
     return files[fileIndex % files.length]!;
+}
+
+/**
+ * Opens each selected window's page once, from setup(). Fails when
+ * the page has no link for a selected kind, so the run stops before
+ * its iterations start.
+ *
+ * This finds a window that has no data to download. It cannot find a
+ * link that goes away during the run: runDownload() reports that.
+ */
+export function validateDownloadTargets(
+    targets: DownloadTarget[]
+): void {
+    authenticate(BASE_URL, "editor");
+
+    for (const window of [...new Set(targets.map((target) => target.window))]) {
+        const page = openDownloadPage(window, "validate-download-targets");
+        const links = downloadLinks(page, WINDOW_PROFILES[window].windowId);
+        const kinds = targets
+            .filter((target) => target.window === window)
+            .map((target) => target.kind);
+        const csvCount = links.filter(isCsvLink).length;
+
+        if (kinds.includes("zip") && !links.some(isZipLink)) {
+            throw new Error(
+                `Download setup failed: ${window} has no ZIP link (${pageSummary(page)}). ` +
+                `Remove ${window} from DOWNLOAD_WINDOWS, or load data for it`
+            );
+        }
+
+        if (kinds.includes("csv") && csvCount === 0) {
+            throw new Error(
+                `Download setup failed: ${window} has no single-file CSV link (${pageSummary(page)}). ` +
+                `Remove ${window} from DOWNLOAD_WINDOWS or csv from DOWNLOAD_KINDS, or load data for it`
+            );
+        }
+
+        console.log(`Download setup: ${window} has ${csvCount} CSV links`);
+    }
 }
 
 /* The part of the link after /download/, including the tab key for split exercise datasets. */

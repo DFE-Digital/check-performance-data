@@ -22,6 +22,11 @@ import type {
     EvidenceFile,
 } from "../types/evidence.ts";
 
+import {
+    PAGE_PAUSE,
+    pauseForPage,
+} from "../lib/page-pause.ts";
+
 export interface UploadEvidenceOptions {
     baseUrl: string;
 
@@ -62,6 +67,8 @@ export function uploadEvidenceFile({
     establishmentContext,
     evidenceFile,
 }: UploadEvidenceOptions): UploadEvidenceResult {
+
+    pauseForPage(PAGE_PAUSE);
 
     const uploadResponse =
         postMultipartFile(

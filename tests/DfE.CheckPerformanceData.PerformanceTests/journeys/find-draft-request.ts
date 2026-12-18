@@ -10,6 +10,11 @@ import {
     checkPage,
 } from "../lib/assertions.ts";
 
+import {
+    PAGE_PAUSE,
+    pauseForPage,
+} from "../lib/page-pause.ts";
+
 export interface FindDraftReferenceOptions {
     baseUrl: string;
     windowId: string;
@@ -41,6 +46,8 @@ export function findDraftReference({
     windowId,
     pupilName,
 }: FindDraftReferenceOptions): string {
+
+    pauseForPage(PAGE_PAUSE);
 
     const page =
         getPage(

@@ -30,6 +30,11 @@ import type {
     EvidenceFile,
 } from "../types/evidence.ts";
 
+import {
+    PAGE_PAUSE,
+    pauseForPage,
+} from "../lib/page-pause.ts";
+
 export interface AnswerQuestionPageOptions
     extends JourneyStep {
     baseUrl: string;
@@ -53,6 +58,8 @@ export function answerQuestionPage({
     uploadEvidence,
     evidenceFile,
 }: AnswerQuestionPageOptions): string {
+    pauseForPage(PAGE_PAUSE);
+
     const page =
         getPage(
             baseUrl,
@@ -96,6 +103,8 @@ export function answerQuestionPage({
         token = uploadResult.antiforgeryToken;
         establishmentContext = uploadResult.establishmentContext;
     }
+
+    pauseForPage(PAGE_PAUSE);
 
     const response =
         postForm(

@@ -4,6 +4,14 @@ import {
     Trend,
 } from "k6/metrics";
 
+import {
+    pagePauseMsInJourney,
+} from "./page-pause.ts";
+
+import {
+    JOURNEY_FAILURES_METRIC,
+} from "./failure-reasons.ts";
+
 /*
  * One sample per journey iteration. True when the journey
  * completed and, for amendment journeys, the request was
@@ -32,6 +40,20 @@ export const journeysCompleted =
  */
 export const journeyDuration =
     new Trend("journey_duration");
+
+export const journeyPauseDuration =
+    new Trend("journey_pause_duration");
+
+export const journeyActiveDuration =
+    new Trend("journey_active_duration");
+
+/*
+ * One sample per failed journey, tagged with its reason (see
+ * failure-reasons.ts) and journey id. The HTML report counts
+ * failures by reason and by journey.
+ */
+export const journeyFailures =
+    new Counter(JOURNEY_FAILURES_METRIC);
 
 /*
  * Incremented once for each request that is submitted.
@@ -73,18 +95,23 @@ export const downloadBytes =
 
 /*
  * Runs fn and adds its elapsed time, in milliseconds, to the
- * trend. A sample is recorded only when fn returns, so a
- * failed step adds no sample.
+ * trend. The page pauses inside fn are not counted, so the
+ * value does not change with PAGE_PAUSE_SECONDS. A sample is
+ * recorded only when fn returns, so a failed step adds no sample.
  */
 export function timed<T>(
     trend: Trend,
     fn: () => T
 ): T {
+    const pausedBefore = pagePauseMsInJourney();
     const started = Date.now();
 
     const result = fn();
 
-    trend.add(Date.now() - started);
+    const elapsed = Date.now() - started;
+    const paused = pagePauseMsInJourney() - pausedBefore;
+
+    trend.add(Math.max(0, elapsed - paused));
 
     return result;
 }

@@ -2576,4 +2576,22 @@ public sealed class NotificationsControllerTests
         Assert.Null(seen!.FirstName);
         Assert.Null(seen.LastName);
     }
+
+    // Every action here can show or change a person's follows or address, so each one marks its
+    // response no-store. SignInToJoinList is the one exception: it only redirects to the join page
+    // and carries no personal data.
+    [Fact]
+    public void EveryAction_IsMarkedNoStore()
+    {
+        var missing = typeof(NotificationsController)
+            .GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
+            .Where(m => m.GetCustomAttributes<HttpMethodAttribute>().Any())
+            .Where(m => m.Name != nameof(NotificationsController.SignInToJoinList))
+            .Where(m => m.GetCustomAttribute<RequiresNoStoreAttribute>() is null)
+            .Select(m => m.Name)
+            .OrderBy(n => n)
+            .ToList();
+
+        Assert.Empty(missing);
+    }
 }

@@ -69,8 +69,11 @@ public sealed class NotificationsController(
 
     [HttpPost("how-often")]
     [ValidateAntiForgeryToken]
+    [RequiresNoStore]
     public async Task<IActionResult> SetCadence(string cadence, CancellationToken cancellationToken)
     {
+        Response.NoStore();
+
         var userSub = UserSub();
         if (userSub is null) return Challenge();
 
@@ -83,8 +86,11 @@ public sealed class NotificationsController(
 
     [HttpPost("page/follow")]
     [ValidateAntiForgeryToken]
+    [RequiresNoStore]
     public async Task<IActionResult> FollowPage(Guid pageNodeId, CancellationToken cancellationToken)
     {
+        Response.NoStore();
+
         // A page that does not offer a follow (unknown, unpublished, or with no page-mode Email
         // sign-up widget) is a 404, before anything is stored.
         if (!await sourceCheck.OffersPageFollowAsync(pageNodeId, cancellationToken)) return NotFound();
@@ -98,8 +104,11 @@ public sealed class NotificationsController(
 
     [HttpPost("page/unfollow")]
     [ValidateAntiForgeryToken]
+    [RequiresNoStore]
     public async Task<IActionResult> UnfollowPage(Guid pageNodeId, CancellationToken cancellationToken)
     {
+        Response.NoStore();
+
         var userSub = UserSub();
         if (userSub is null) return Challenge();
 
@@ -341,8 +350,11 @@ public sealed class NotificationsController(
 
     [HttpPost("list/leave")]
     [ValidateAntiForgeryToken]
+    [RequiresNoStore]
     public async Task<IActionResult> LeaveList(string listKey, string? returnPath, CancellationToken cancellationToken)
     {
+        Response.NoStore();
+
         var userSub = UserSub();
         if (userSub is null) return Challenge();
 
@@ -380,8 +392,11 @@ public sealed class NotificationsController(
 
     [HttpPost("stop-all")]
     [ValidateAntiForgeryToken]
+    [RequiresNoStore]
     public async Task<IActionResult> StopAll(CancellationToken cancellationToken)
     {
+        Response.NoStore();
+
         var userSub = UserSub();
         if (userSub is null) return Challenge();
 

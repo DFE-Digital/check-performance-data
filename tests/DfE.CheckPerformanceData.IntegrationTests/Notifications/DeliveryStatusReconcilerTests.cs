@@ -863,6 +863,31 @@ public sealed class DeliveryStatusReconcilerTests(PostgresFixture fixture) : IAs
         Assert.Null((await verify.Subscribers.SingleAsync(s => s.Id == subscriberId)).SuppressedAtUtc);
     }
 
+    // The re-queue and the claim's attempt ceiling must use one value. The cases come from
+    // NotificationOutbox.MaxAttempts, so a literal in the reconciler that differs from it fails here:
+    // the last attempt below the ceiling must re-queue, and the attempt at the ceiling must not.
+    [Theory]
+    [InlineData(-1, true)]
+    [InlineData(0, false)]
+    public async Task Reconcile_TechnicalFailure_RequeuesExactlyBelowTheOutboxAttemptCeiling(
+        int offsetFromCeiling, bool requeued)
+    {
+        var now = DateTime.UtcNow;
+        var client = new RecordingStatusClient();
+        await using var ctx = fixture.CreateContext();
+        var subscriberId = await SeedSubscriberAsync(ctx);
+        var (sendId, messageId) = await SeedSendAsync(
+            ctx, subscriberId, now.AddHours(-1), attempts: NotificationOutbox.MaxAttempts + offsetFromCeiling);
+        client.Statuses[sendId.ToString()] = [new NotifyMessageStatus(messageId, NotifyDeliveryStatus.TechnicalFailure, now)];
+
+        await Sut(ctx, client).ReconcileDueAsync(now);
+
+        await using var verify = fixture.CreateContext();
+        var recipient = await verify.NotificationSendRecipients.SingleAsync(r => r.NotificationSendId == sendId);
+        Assert.Equal(requeued ? "Pending" : "Sent", recipient.Status);
+        Assert.Equal(requeued ? null : NotifyDeliveryStatus.TechnicalFailure, recipient.DeliveryStatus);
+    }
+
     [Fact]
     public async Task Reconcile_TechnicalFailures_AreNeutralInTheTemporaryFailureRun()
     {

@@ -350,13 +350,13 @@ public sealed class PageTreeAdminController(
         // writing to it here only ever leaked the message forward to whoever read that key next.
         // The count is the people who follow the page. Some of them get the change in a summary.
         TempData["PublishNotifyResult"] =
-            $"Page published. {preview_count(outcome.QueuedCount)} {(outcome.QueuedCount == 1 ? "follows" : "follow")} this page. " +
+            $"Page published. {PreviewCount(outcome.QueuedCount)} {(outcome.QueuedCount == 1 ? "follows" : "follow")} this page. " +
             "Each gets an email now or in their next summary email.";
         TempData["PublishNotifyShowHistory"] = user is not null
             && await adminAccess.CanAccessAsync(user, AdminNavKeys.NotificationSends);
         return Redirect($"/admin/pages/{id}/edit");
 
-        static string preview_count(int count) =>
+        static string PreviewCount(int count) =>
             count == 1 ? "1 person" : $"{count:N0} people";
     }
 

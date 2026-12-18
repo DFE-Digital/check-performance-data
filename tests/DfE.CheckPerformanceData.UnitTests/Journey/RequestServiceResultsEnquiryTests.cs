@@ -277,6 +277,17 @@ public sealed class RequestServiceResultsEnquiryTests
     }
 
     [Fact]
+    public async Task Submitting_keeps_the_full_matchref_on_the_enquiry_message()
+    {
+        var journey = Journey();
+        journey.SelectedPupil!.MatchRef = "912345678";
+
+        var message = await SubmitAndCapture(journey);
+
+        Assert.Equal("912345678", message.Pupil.MatchRef);
+    }
+
+    [Fact]
     public async Task Submitting_does_not_send_the_email_itself()
     {
         // The caller sends it, matching SubmitRequestAsync — so the journey controller can decide

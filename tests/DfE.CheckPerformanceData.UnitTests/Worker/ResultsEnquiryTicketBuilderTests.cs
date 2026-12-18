@@ -220,7 +220,7 @@ public sealed class ResultsEnquiryTicketBuilderTests
         Assert.Equal("8604070", Field(ticket, Names.DfeNumberCypmdName));
         Assert.Equal(Reference, Field(ticket, Names.DciRefCypmdName));
         Assert.Equal("1596410810", Field(ticket, Names.CypmdName));
-        Assert.Equal("123456", Field(ticket, Names.LdsMatchedPupilIdName));
+        Assert.Equal("912345678", Field(ticket, Names.LdsMatchedPupilIdName));
         Assert.Equal("BILLY", Field(ticket, Names.ForenameCypmdName));
         Assert.Equal("B", Field(ticket, Names.SurnameCypmdName));
         Assert.Equal("2007-03-12", Field(ticket, Names.DateOfBirthCypmdName));
@@ -230,6 +230,24 @@ public sealed class ResultsEnquiryTicketBuilderTests
         Assert.Equal("AQA", Field(ticket, Names.AoNameCypmdName));
         Assert.Equal("8300H", Field(ticket, Names.SyllabusCodeCypmdName));
         Assert.Equal("5", Field(ticket, Names.CurrentGradeCypmdName));
+    }
+
+    [Theory]
+    [InlineData("912345678")]
+    [InlineData("012345678")]
+    public void The_lds_matched_pupil_id_keeps_all_digits(string matchRef)
+    {
+        var ticket = Build(Message(WhatToChange.IncorrectGrade, matchRef: matchRef));
+
+        Assert.Equal(matchRef, Field(ticket, Names.LdsMatchedPupilIdName));
+    }
+
+    [Fact]
+    public void A_blank_lds_matched_pupil_id_leaves_its_field_out()
+    {
+        var ticket = Build(Message(WhatToChange.IncorrectGrade, matchRef: " "));
+
+        Assert.False(HasField(ticket, Names.LdsMatchedPupilIdName));
     }
 
     [Fact]
@@ -370,7 +388,8 @@ public sealed class ResultsEnquiryTicketBuilderTests
         string currentGrade = "5",
         string ao = "AQA",
         List<AnswerRecord>? answers = null,
-        string windowType = "Post16") => new()
+        string windowType = "Post16",
+        string matchRef = "912345678") => new()
     {
         ChangeRequestId = Guid.NewGuid(),
         ReferenceNumber = Reference,
@@ -383,7 +402,7 @@ public sealed class ResultsEnquiryTicketBuilderTests
         Pupil = new PupilDetails
         {
             Id = "p1", CypmdId = "1596410810", Firstname = "Billy", Surname = "B",
-            DateOfBirth = "12/03/2007", Sex = "M", Age = 19, Upn = "UPN1", MatchRef = 123456
+            DateOfBirth = "12/03/2007", Sex = "M", Age = 19, Upn = "UPN1", MatchRef = matchRef
         },
         Answers = answers ??
         [

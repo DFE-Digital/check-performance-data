@@ -2,6 +2,7 @@ using System.Text.Json.Serialization;
 using DfE.CheckPerformanceData.Application.CheckYourPupilData.Columns;
 using DfE.CheckPerformanceData.Application.Journey;
 using DfE.CheckPerformanceData.Application.LandingPage;
+using DfE.CheckPerformanceData.Application.ResultsEnquiry;
 
 namespace DfE.CheckPerformanceData.Application.CheckYourPupilData;
 
@@ -83,9 +84,10 @@ public sealed class PupilDto
     /// sessions serialised before this field existed still deserialise; 0 = not supplied.</summary>
     public int Pincl { get; set; }
 
-    /// <summary>LDS match reference (MATCHREF) from the pupil record. Not required so sessions
-    /// serialised before this field existed still deserialise; 0 = not supplied.</summary>
-    public int MatchRef { get; set; }
+    /// <summary>LDS match reference (MATCHREF) from the pupil record. An opaque identifier
+    /// string; empty = not supplied. The converter reads older sessions that carried a number.</summary>
+    [JsonConverter(typeof(TolerantStringJsonConverter))]
+    public string MatchRef { get; set; } = string.Empty;
 
     /// <summary>DfE establishment number (LAESTAB) from the pupil record. Not required so
     /// sessions serialised before this field existed still deserialise; empty = not supplied.</summary>

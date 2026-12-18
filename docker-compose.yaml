@@ -38,6 +38,18 @@ services:
       # outbox (DevOutboxEgressTicketSource) even if the worker is switched to the real
       # Zendesk client (ZENDESK_USE_FAKE=false). E2E /dev/egress/seed facts live in the outbox.
       - Egress__UseDevOutbox=${EGRESS_USE_DEV_OUTBOX:-true}
+      # The web app calls Zendesk for egress ticket reads when Egress__UseDevOutbox is false.
+      # It needs the same host and credential settings as the worker to build that client.
+      - ZendeskSettings__Subdomain=${ZendeskSettings_Subdomain}
+      - ZendeskSettings__Domain=${ZendeskSettings_Domain}
+      - ZendeskSettings__Email=${ZendeskSettings_Email}
+      - ZendeskSettings__ApiToken=${ZendeskSettings_ApiToken}
+      - ZendeskSettings__ClientId=${ZendeskSettings_ClientId}
+      - ZendeskSettings__ClientSecret=${ZendeskSettings_ClientSecret}
+      - SchoolCheckingExercise__TargetViewTitle=${SchoolCheckingExercise_TargetViewTitle}
+      - SchoolCheckingExercise__GroupId=${SchoolCheckingExercise_GroupId}
+      - SchoolCheckingExercise__ScrutinyGroupId=${SchoolCheckingExercise_ScrutinyGroupId}
+      - SchoolCheckingExercise__BrandId=${SchoolCheckingExercise_BrandId}
       - ConnectionStrings__Postgres=${POSTGRES_CONNECTION_STRING:-Host=db;Database=cypd;Username=postgres;Password=postgres}
       - ConnectionStrings__AzureStorage=${AZURE_STORAGE_CONNECTION_STRING:-DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://azurite:10000/devstoreaccount1;QueueEndpoint=http://azurite:10001/devstoreaccount1;}
       # Without this the appsettings.json default (127.0.0.1:10000) applies, which in this container is the

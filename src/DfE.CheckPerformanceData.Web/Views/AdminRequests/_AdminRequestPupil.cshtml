@@ -20,7 +20,7 @@
     </govuk-summary-list-row>
     <govuk-summary-list-row>
         <govuk-summary-list-row-key>MatchRef</govuk-summary-list-row-key>
-        <govuk-summary-list-row-value>@(Model.MatchRef > 0 ? Model.MatchRef.ToString() : "Not supplied")</govuk-summary-list-row-value>
+        <govuk-summary-list-row-value>@(string.IsNullOrEmpty(Model.MatchRef) ? "Not supplied" : Model.MatchRef)</govuk-summary-list-row-value>
     </govuk-summary-list-row>
     <govuk-summary-list-row>
         <govuk-summary-list-row-key>Entry date</govuk-summary-list-row-key>

@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+using DfE.CheckPerformanceData.Application.ResultsEnquiry;
 using DfE.CheckPerformanceData.Domain.Enums;
 
 namespace DfE.CheckPerformanceData.Application.Egress;
@@ -29,7 +31,11 @@ public sealed record EgressSourceRecord
     /// <summary>UPN for KS4, ULN for Post16 (PupilDto.Identifier).</summary>
     public string? PupilIdentifier { get; init; }
     public string? PupilCypmdId { get; init; }
-    public int PupilMatchRef { get; init; }
+
+    /// <summary>LDS match reference. An opaque identifier string: keep leading zeros and all
+    /// digits. The converter reads saved runs that carried a number.</summary>
+    [JsonConverter(typeof(TolerantStringJsonConverter))]
+    public string PupilMatchRef { get; init; } = string.Empty;
     public string? PupilLaestab { get; init; }
     public string? PupilEntryDate { get; init; }
     /// <summary>False when the journey blob could not be read — the record then fails validation with a clear reason.</summary>

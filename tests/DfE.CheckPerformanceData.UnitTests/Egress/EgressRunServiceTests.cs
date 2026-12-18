@@ -42,7 +42,7 @@ public sealed class EgressRunServiceTests
         SelectedPupil = new PupilDto
         {
             Id = Guid.NewGuid(), Firstname = "Alice", Surname = "Smith", Sex = "F", DateOfBirth = "07/09/2010", Age = 15,
-            Cypmd_Id = "500001", Identifier = "A860407000011", MatchRef = 555, Laestab = "8604070"
+            Cypmd_Id = "500001", Identifier = "A860407000011", MatchRef = "555", Laestab = "8604070"
         },
         QuestionAnswers = { ["reason"] = new QuestionAnswer { TextValue = reason } }
     };
@@ -98,7 +98,7 @@ public sealed class EgressRunServiceTests
         Assert.Equal(1001, byRef["REF-1"].TicketId);
         Assert.Equal("Smith", byRef["REF-1"].PupilSurname);
         Assert.Equal("8604070", byRef["REF-1"].PupilLaestab);
-        Assert.Equal(555, byRef["REF-1"].PupilMatchRef);
+        Assert.Equal("555", byRef["REF-1"].PupilMatchRef);
         Assert.Equal("pupil-died", byRef["REF-1"].Answer("reason"));
         Assert.Equal(CheckingWindowType.KS4June, byRef["REF-1"].WindowType);
         Assert.True(byRef["REF-1"].JourneyFound);

@@ -67,7 +67,7 @@ public sealed class PupilSearchResultsFilterTests(PostgresFixture fixture)
         SenF = "N",
         EntryDate = "01/09/2021",
         Cypmd_Id = cypmdId,
-        MatchRef = 1,
+        MatchRef = "1",
         Upn = $"A{cypmdId.PadLeft(12, '0')}",
     };
 

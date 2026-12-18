@@ -31,7 +31,7 @@ public sealed class EgressRecordBuilderTests
         OutputType = EgressOutputType.RemoveLearners, WindowType = CheckingWindowType.KS4June,
         SubmittedAtUtc = new DateTime(2026, 6, 5, 9, 0, 0, DateTimeKind.Utc), OrganisationUrn = 142313, OrganisationLaestab = "860/4070",
         PupilFirstname = "Jude", PupilSurname = "Bellingham", PupilSex = "M", PupilDateOfBirth = "07/09/2010", PupilIdentifier = "A860407000011",
-        PupilMatchRef = 555, PupilLaestab = "8604070", JourneyFound = true,
+        PupilMatchRef = "555", PupilLaestab = "8604070", JourneyFound = true,
         Answers = new Dictionary<string, string> { ["reason"] = "pupil-died" },
         TicketFields = ticket ?? RemoveTicket()
     };
@@ -93,6 +93,18 @@ public sealed class EgressRecordBuilderTests
         Assert.Empty(item.Failures);
         Assert.Equal(new RemoveLearnerRow("88856", "31", "4", "KS4", "4070", "BELLINGHAM", "JUDE", "M", "2010-09-07", "2026", "6", "860", "555",
             Guid.Parse("11111111-1111-1111-1111-111111111111"), 88856, "REF-R"), item.RemoveRow);
+    }
+
+    [Theory]
+    [InlineData("912345678")]
+    [InlineData("012345678")]
+    public void The_learner_id_keeps_every_digit_from_the_ticket(string matchRef)
+    {
+        var ticket = With(RemoveTicket(), ZendeskTicketFieldConstants.LdsMatchedPupilIdName, matchRef);
+        var item = Run(Remove(ticket));
+
+        Assert.Empty(item.Failures);
+        Assert.Equal(matchRef, item.RemoveRow!.LearnerId);
     }
 
     [Fact]

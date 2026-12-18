@@ -59,7 +59,7 @@ public sealed class GetPupilTests(PostgresFixture fixture)
         SenF = "N",
         EntryDate = "01/09/2021",
         Cypmd_Id = Guid.NewGuid().ToString(),
-        MatchRef = 1,
+        MatchRef = "1",
         Upn = $"U{Guid.NewGuid():N}"[..13],
     };
 

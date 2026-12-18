@@ -109,7 +109,7 @@ public sealed class EgressRunService(
                 PupilSex = pupil?.Sex,
                 PupilIdentifier = pupil?.Identifier,
                 PupilCypmdId = pupil?.Cypmd_Id,
-                PupilMatchRef = pupil?.MatchRef ?? 0,
+                PupilMatchRef = pupil?.MatchRef ?? string.Empty,
                 PupilLaestab = pupil?.Laestab,
                 PupilEntryDate = pupil?.EntryDate,
                 JourneyFound = journey is not null,

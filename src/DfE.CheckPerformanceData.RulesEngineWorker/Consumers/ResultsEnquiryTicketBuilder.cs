@@ -77,7 +77,7 @@ internal sealed class ResultsEnquiryTicketBuilder(
         // The pupil.
         AddInteger(dto, Names.CypmdName, message.Pupil.CypmdId, message);
         AddInteger(dto, Names.LdsMatchedPupilIdName,
-            message.Pupil.MatchRef > 0 ? message.Pupil.MatchRef.ToString(CultureInfo.InvariantCulture) : null, message);
+            string.IsNullOrWhiteSpace(message.Pupil.MatchRef) ? null : message.Pupil.MatchRef, message);
         Add(dto, Names.ForenameCypmdName, message.Pupil.Firstname.ToUpperInvariant());
         Add(dto, Names.SurnameCypmdName, message.Pupil.Surname.ToUpperInvariant());
         Add(dto, Names.DateOfBirthCypmdName, IsoDate(message.Pupil.DateOfBirth));

@@ -34,7 +34,8 @@ public sealed class RequestBlobClientTests(AzuriteFixture fixture)
                 DateOfBirth = "2010-01-01",
                 Sex = "F",
                 Age = 16,
-                Upn = "A123456789012"
+                Upn = "A123456789012",
+                MatchRef = "012345678"
             },
             Answers = [new AnswerRecord { QuestionId = "q1", QuestionTitle = "Why?", Type = "FreeText", Value = "Joined" }]
         };
@@ -46,6 +47,7 @@ public sealed class RequestBlobClientTests(AzuriteFixture fixture)
         Assert.Equal(document.ChangeRequestId, read.ChangeRequestId);
         Assert.Equal("Kingsmead School", read.School.Name);
         Assert.Equal("Add", read.RequestTypeCode);
+        Assert.Equal("012345678", read.Pupil.MatchRef);
         Assert.Equal("Joined", Assert.Single(read.Answers).Value);
     }
 

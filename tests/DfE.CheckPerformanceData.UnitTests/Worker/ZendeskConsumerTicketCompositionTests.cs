@@ -317,21 +317,24 @@ public sealed class ZendeskConsumerTicketCompositionTests
 
     // --- #781: the fields that the previous system sent ---
 
-    [Fact]
-    public void MergeTicket_SetsCorrectionReason21_AndTheLdsIdOfEachPupil()
+    [Theory]
+    [InlineData("KS2")]
+    [InlineData("KS4")]
+    public void MergeTicket_SetsCorrectionReason21_AndTheLdsIdOfEachPupil(string windowType)
     {
         _ticketFieldService.GetFieldIdFromConfig(ZendeskTicketFieldConstants.LdsMatchedPupilIdName).Returns(30L);
         _ticketFieldService.GetFieldIdFromConfig(ZendeskTicketFieldConstants.CorrectionReason21Name).Returns(60L);
         _ticketFieldService.GetFieldIdFromConfig(ZendeskTicketFieldConstants.LdsMatchedPupilId2Name).Returns(61L);
 
-        var message = WithMatchedPupil(NewMessage("Merge", "KS4June", matchRef: 10001), matchRef: 10002);
+        var message = WithMatchedPupil(
+            NewMessage("Merge", windowType, matchRef: "912345678"), matchRef: "012345678");
         var decision = new Decision(DecisionStatus.Scrutiny, "Scrutiny", "SCR-1", DecisionTrace.Empty);
 
         var ticket = NewConsumer().BuildTicket(message, decision).Ticket;
 
         Assert.Contains(ticket.CustomFields!, f => f.Id == 60 && (string)f.Value! == "5_21");
-        Assert.Contains(ticket.CustomFields!, f => f.Id == 30 && (string)f.Value! == "10001");
-        Assert.Contains(ticket.CustomFields!, f => f.Id == 61 && (string)f.Value! == "10002");
+        Assert.Contains(ticket.CustomFields!, f => f.Id == 30 && (string)f.Value! == "912345678");
+        Assert.Contains(ticket.CustomFields!, f => f.Id == 61 && (string)f.Value! == "012345678");
     }
 
     [Fact]
@@ -342,7 +345,7 @@ public sealed class ZendeskConsumerTicketCompositionTests
 
         var decision = new Decision(DecisionStatus.Scrutiny, "Scrutiny", "SCR-1", DecisionTrace.Empty);
 
-        var ticket = NewConsumer().BuildTicket(NewMessage("Include", "KS4June", matchRef: 10001), decision).Ticket;
+        var ticket = NewConsumer().BuildTicket(NewMessage("Include", "KS4June", matchRef: "912345678"), decision).Ticket;
 
         Assert.DoesNotContain(ticket.CustomFields ?? new(), f => f.Id is 60 or 61);
     }
@@ -428,8 +431,8 @@ public sealed class ZendeskConsumerTicketCompositionTests
         _ticketFieldService.GetFieldIdFromConfig(ZendeskTicketFieldConstants.AdditionalCommentsCypmdName).Returns(0L);
 
         var message = WithMatchedPupil(
-            NewMessage("Merge", "KS4June", matchRef: 10001, answers: [TextArea("how-evidence-supports", "Same pupil.")]),
-            matchRef: 10002);
+            NewMessage("Merge", "KS4June", matchRef: "912345678", answers: [TextArea("how-evidence-supports", "Same pupil.")]),
+            matchRef: "012345678");
         var decision = new Decision(DecisionStatus.Scrutiny, "Scrutiny", "SCR-1", DecisionTrace.Empty);
 
         var ticket = NewConsumer().BuildTicket(message, decision).Ticket;
@@ -505,19 +508,21 @@ public sealed class ZendeskConsumerTicketCompositionTests
 
     // --- US2: LDS matched pupil ID + DfE Establishment Number (FR-007, FR-008) ---
 
-    [Fact]
-    public void LdsMatchedPupilIdAndDfeEstablishmentNumber_AreMappedFromConfiguredFieldIds()
+    [Theory]
+    [InlineData("KS2")]
+    [InlineData("KS4")]
+    public void LdsMatchedPupilIdAndDfeEstablishmentNumber_AreMappedFromConfiguredFieldIds(string windowType)
     {
         _ticketFieldService.GetFieldIdFromConfig(ZendeskTicketFieldConstants.LdsMatchedPupilIdName).Returns(30L);
         _ticketFieldService.GetFieldIdFromConfig(ZendeskTicketFieldConstants.DfeEstablishmentNumberName).Returns(31L);
 
         var consumer = NewConsumer();
         var decision = new Decision(DecisionStatus.AutoApproved, "Deceased", "DEC-1", DecisionTrace.Empty);
-        var msg = NewMessage("Remove - pupil-died", "KS4", laestab: "860/4070", matchRef: 10042);
+        var msg = NewMessage("Remove - pupil-died", windowType, laestab: "860/4070", matchRef: "912345678");
 
         var ticket = consumer.BuildTicket(msg, decision).Ticket;
 
-        Assert.Contains(ticket.CustomFields!, f => f.Id == 30 && (string)f.Value! == "10042");
+        Assert.Contains(ticket.CustomFields!, f => f.Id == 30 && (string)f.Value! == "912345678");
         Assert.Contains(ticket.CustomFields!, f => f.Id == 31 && (string)f.Value! == "8604070");
     }
 
@@ -563,6 +568,22 @@ public sealed class ZendeskConsumerTicketCompositionTests
 
         Assert.DoesNotContain(ticket.CustomFields ?? new(), f => f.Id == 30);
         Assert.DoesNotContain(ticket.CustomFields ?? new(), f => f.Id == 31);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(" ")]
+    public void LdsMatchedPupilId_IsOmittedWhenBlank(string matchRef)
+    {
+        _ticketFieldService.GetFieldIdFromConfig(ZendeskTicketFieldConstants.LdsMatchedPupilIdName).Returns(30L);
+
+        var consumer = NewConsumer();
+        var decision = new Decision(DecisionStatus.AutoApproved, "Deceased", "DEC-1", DecisionTrace.Empty);
+
+        var ticket = consumer.BuildTicket(
+            NewMessage("Remove - pupil-died", "KS4", matchRef: matchRef), decision).Ticket;
+
+        Assert.DoesNotContain(ticket.CustomFields ?? new(), f => f.Id == 30);
     }
 
     // --- US3: admission date + decision reason (FR-012, FR-013) ---
@@ -651,7 +672,7 @@ public sealed class ZendeskConsumerTicketCompositionTests
 
         var consumer = NewConsumer();
         var decision = new Decision(DecisionStatus.AutoApproved, "Deceased", "DEC-1", DecisionTrace.Empty);
-        var msg = NewMessage("Remove - pupil-died", "KS4June", laestab: "860/4070", matchRef: 10042, entryDate: "01/09/2024");
+        var msg = NewMessage("Remove - pupil-died", "KS4June", laestab: "860/4070", matchRef: "912345678", entryDate: "01/09/2024");
 
         var ticket = consumer.BuildTicket(msg, decision).Ticket;
 
@@ -1204,9 +1225,9 @@ public sealed class ZendeskConsumerTicketCompositionTests
     private static readonly DateTime WindowStart = new(2026, 6, 1);
 
     private static RequestDocument NewMessage(string whatToChange, params AnswerRecord[] answers) =>
-        NewMessage(whatToChange, "KS4", laestab: null, matchRef: 0, entryDate: null, upn: "UPN1", cypmdId: "1001", answers: answers);
+        NewMessage(whatToChange, "KS4", laestab: null, matchRef: "", entryDate: null, upn: "UPN1", cypmdId: "1001", answers: answers);
 
-    private static RequestDocument NewMessage(string whatToChange, string windowType, string? laestab = null, int matchRef = 0, string? entryDate = null, string? upn = "UPN1", string cypmdId = "1001", int pincl = 0, int age = 14, params AnswerRecord[] answers) => new()
+    private static RequestDocument NewMessage(string whatToChange, string windowType, string? laestab = null, string matchRef = "", string? entryDate = null, string? upn = "UPN1", string cypmdId = "1001", int pincl = 0, int age = 14, params AnswerRecord[] answers) => new()
     {
         ReferenceNumber = "REF",
         CheckingWindowId = Guid.NewGuid(),
@@ -1240,7 +1261,7 @@ public sealed class ZendeskConsumerTicketCompositionTests
     private static AnswerRecord TextArea(string questionId, string value) =>
         new() { QuestionId = questionId, QuestionTitle = questionId, Type = "TextArea", Value = value, RawValue = value };
 
-    private static RequestDocument WithMatchedPupil(RequestDocument message, int matchRef) =>
+    private static RequestDocument WithMatchedPupil(RequestDocument message, string matchRef) =>
         new()
         {
             ReferenceNumber = message.ReferenceNumber,

@@ -31,7 +31,7 @@ public sealed class EgressPreprocessorTests
         OutputType = EgressOutputType.RemoveLearners, WindowType = CheckingWindowType.KS4June,
         SubmittedAtUtc = new DateTime(2026, 6, 5, 9, 0, 0, DateTimeKind.Utc), OrganisationUrn = 142313, OrganisationLaestab = "860/4070",
         PupilFirstname = "Alice", PupilSurname = "Smith", PupilSex = "F", PupilDateOfBirth = "07/09/2010", PupilIdentifier = "A860407000011",
-        PupilMatchRef = 555, PupilLaestab = "8604070", JourneyFound = true, Answers = new Dictionary<string, string> { ["reason"] = "pupil-died" },
+        PupilMatchRef = "555", PupilLaestab = "8604070", JourneyFound = true, Answers = new Dictionary<string, string> { ["reason"] = "pupil-died" },
         TicketFields = new Dictionary<string, string?>
         {
             [ZendeskTicketFieldConstants.CorrectionTypeName] = "31_",

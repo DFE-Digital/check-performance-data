@@ -453,6 +453,24 @@ public sealed class CsvSchemaFileProcessorTests(AzuriteFixture fixture)
         Assert.False(string.IsNullOrEmpty(pupil["P_INCL_DESC"]?.Value<string>()));
     }
 
+    [Theory]
+    [InlineData("ks2", "pupils_schema.json", "UPN,CYPMD_ID,MATCHREF,SURNAME,FORENAME,PINCL_Flag,LAESTAB,URN\nA1,1,912345678,Smith,Al,201,8604070,100001\n", "912345678")]
+    [InlineData("ks2", "pupils-december_schema.json", "UPN,CYPMD_ID,MATCHREF,SURNAME,FORENAME,PINCL_Flag,LAESTAB,URN\nA1,1,012345678,Smith,Al,202,8604070,100001\n", "012345678")]
+    [InlineData("ks4june", "pupils_schema.json", "UPN,CYPMD_ID,MATCHREF,SURNAME,FORENAME,P_INCL,LAESTAB,URN\nA1,1,012345678,Smith,Al,401,8604070,100001\n", "012345678")]
+    [InlineData("ks4autumn", "pupils_schema.json", "UPN,CYPMD_ID,MATCHREF,SURNAME,FORENAME,P_INCL,LAESTAB,URN\nA1,1,912345678,Smith,Al,401,8604070,100001\n", "912345678")]
+    public async Task A_shipped_pupil_schema_keeps_matchref_as_a_string(
+        string folder, string file, string csv, string expected)
+    {
+        var schema = await File.ReadAllTextAsync(
+            Path.Combine(AppContext.BaseDirectory, "Data", "Ingress", folder, file));
+
+        var (last, pupil) = await RunInclusionRuleAsync(csv, schema);
+
+        Assert.False(last.IsError, last.Message);
+        Assert.Equal(JTokenType.String, pupil!["MATCHREF"]!.Type);
+        Assert.Equal(expected, pupil["MATCHREF"]!.Value<string>());
+    }
+
     [Fact]
     public async Task A_dataset_with_no_marker_does_not_claim_inclusion_when_the_schema_declares_it()
     {

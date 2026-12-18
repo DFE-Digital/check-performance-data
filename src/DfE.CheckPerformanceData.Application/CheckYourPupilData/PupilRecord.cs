@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using DfE.CheckPerformanceData.Application.ResultsEnquiry;
 
 namespace DfE.CheckPerformanceData.Application.CheckYourPupilData;
 
@@ -32,8 +33,11 @@ public sealed class PupilRecord : IPupilRecord
     [JsonPropertyName("UPN")]
     public string Upn { get; init; } = string.Empty;
 
+    /// <summary>LDS match reference. An opaque identifier string: keep leading zeros and all
+    /// digits. The converter reads older numeric JSON files; empty = not supplied.</summary>
     [JsonPropertyName("MATCHREF")]
-    public int MatchRef { get; init; }
+    [JsonConverter(typeof(TolerantStringJsonConverter))]
+    public string MatchRef { get; init; } = string.Empty;
 
     [JsonPropertyName("CYPMD_ID")]
     public string Cypmd_Id { get; init; } = string.Empty;

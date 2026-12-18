@@ -66,7 +66,7 @@ public sealed class PupilSearchExclusionTests(PostgresFixture fixture)
         SenF = "N",
         EntryDate = "01/09/2021",
         Cypmd_Id = Guid.NewGuid().ToString(),
-        MatchRef = 1,
+        MatchRef = "1",
         Upn = upn,
     };
 

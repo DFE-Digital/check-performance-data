@@ -52,7 +52,7 @@ public class PupilRecordDeserializationTests
         Assert.Equal(Guid.Parse("11111111-1111-1111-1111-111111111111"), pupil.Id);
         Assert.Equal(Guid.Parse("22222222-2222-2222-2222-222222222222"), pupil.CheckingWindowId);
         Assert.Equal("A860407000001B", pupil.Upn);
-        Assert.Equal(29601694, pupil.MatchRef);
+        Assert.Equal("29601694", pupil.MatchRef);
         Assert.Equal("000123", pupil.Cypmd_Id);
         Assert.Equal("Smith", pupil.Surname);
         Assert.Equal("Alice", pupil.Firstname);
@@ -108,7 +108,7 @@ public class PupilRecordDeserializationTests
 
         Assert.Equal(Guid.Parse("a9dd11a0-b625-41d8-82db-6d32f941930b"), pupil.Id);
         Assert.Equal("X11111111111", pupil.Upn);
-        Assert.Equal(29601694, pupil.MatchRef);
+        Assert.Equal("29601694", pupil.MatchRef);
         Assert.Equal("A B C D", pupil.Firstname);
         Assert.Equal(401, pupil.Pincl);                              // quoted "401" -> int
         Assert.Equal("2000-01-01 00:00:00.0000000", pupil.DateOfBirth); // timestamp kept raw
@@ -175,6 +175,27 @@ public class PupilRecordDeserializationTests
         var pupil = DeserializeSingle(json);
 
         Assert.False(pupil.NewMobile);
+    }
+
+    [Theory]
+    [InlineData("\"912345678\"", "912345678")]
+    [InlineData("\"012345678\"", "012345678")]
+    [InlineData("912345678", "912345678")]
+    public void Binds_matchref_as_an_identifier_string(string rawJsonValue, string expected)
+    {
+        var pupil = DeserializeSingle($$"""[ { "MATCHREF": {{rawJsonValue}} } ]""");
+
+        Assert.Equal(expected, pupil.MatchRef);
+    }
+
+    [Fact]
+    public void Binds_null_matchref_as_empty_string()
+    {
+        const string json = """[ { "MATCHREF": null } ]""";
+
+        var pupil = DeserializeSingle(json);
+
+        Assert.Equal(string.Empty, pupil.MatchRef);
     }
 
     [Fact]

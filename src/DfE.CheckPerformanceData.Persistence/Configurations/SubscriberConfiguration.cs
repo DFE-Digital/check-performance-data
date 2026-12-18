@@ -22,7 +22,7 @@ internal sealed class SubscriberConfiguration : IEntityTypeConfiguration<Subscri
         builder.Property(x => x.UserSub).HasColumnName("user_sub").HasMaxLength(200).IsPersonalData();
         builder.Property(x => x.EmailNormalised)
             .HasColumnName("email_normalised").IsRequired().HasMaxLength(320).IsPersonalData();
-        builder.Property(x => x.DisplayName).HasColumnName("display_name").HasMaxLength(200).IsPersonalData();
+        builder.Property(x => x.DisplayName).HasColumnName("display_name").HasMaxLength(SubscriberDisplayName.MaxLength).IsPersonalData();
         builder.Property(x => x.Origin).HasColumnName("origin").IsRequired().HasMaxLength(20);
         builder.Property(x => x.ConfirmedAtUtc)
             .HasColumnName("confirmed_at_utc").HasColumnType("timestamp with time zone");

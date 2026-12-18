@@ -14,8 +14,10 @@ internal static class SubscriberSnapshot
 {
     public static void Apply(Subscriber subscriber, SubscriberIdentity identity, DateTime nowUtc)
     {
-        // A missing name claim keeps the stored name. It is not a request to remove it.
-        subscriber.DisplayName = identity.DisplayName ?? subscriber.DisplayName;
+        // A missing name claim keeps the stored name. It is not a request to remove it. The name is
+        // cleaned and cut to the column length (SubscriberDisplayName), not held to the typed-name
+        // rules: the identity provider owns it, and it must never stop a follow or a sign-in.
+        subscriber.DisplayName = SubscriberDisplayName.Normalise(identity.DisplayName) ?? subscriber.DisplayName;
 
         // The organisation is one fact about the subscriber, not several independent ones: each
         // update replaces the whole snapshot (name, URN, LA, type and UKPRN together) with what the

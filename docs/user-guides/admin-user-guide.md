@@ -374,7 +374,7 @@ A session screen shows every search one visitor made, with the time, query, scop
 
 ### Email rules
 
-An email rule says when the service sends an email, to whom, and with which email template. Open *Email rules* under the notifications section to see them. Each rule shows a sentence that says what it does, and whether it is *On*, *Off* or *Not sending*. A rule says *Not sending* when its template is missing, has no version in use, or belongs to another kind of rule. The number of rules on a page follows the *CMS:PageLength* system setting, like the other lists in the notifications section.
+An email rule says when the service sends an email, to whom, and with which email template. Open *Email rules* under the notifications section to see them. Each rule shows a sentence that says what it does, and whether it is *On*, *Off* or *Not sending*. A rule says *Not sending* when its template is missing, has no version in use, or belongs to another kind of rule. The number of rules on a page follows the *CMS:PageLength* system setting, like the other lists in the notifications section. This includes the versions and the history of an email template, and the mailing lists and followed pages of one subscriber.
 
 To add a rule, select **Add an email rule**. Enter a rule name, then answer **When should this rule send?**
 
@@ -1590,7 +1590,7 @@ This appendix explains every setting on the *System settings* screen. The settin
 
 | Setting | What it does | Default |
 |---|---|---|
-| `CMS:PageLength` | The number of rows shown on each page of a list. | 20 |
+| `CMS:PageLength` | The number of rows shown on each page of a list. A page with two lists, such as the version history of an email template or the page of one subscriber, pages each list separately. | 20 |
 | `CMS:SearchDebugOn` | When on, the service records why each page did or did not appear in a search, for people fixing search problems. | Off |
 | `CMS:ShowDeleteAllButton` | When on, the Content staging screen offers the Clear all CMS content button. It never appears in production, QA or preproduction, whatever this says. | Off |
 

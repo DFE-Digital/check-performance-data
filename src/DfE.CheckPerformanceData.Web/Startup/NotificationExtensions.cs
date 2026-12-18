@@ -93,6 +93,12 @@ public static class NotificationExtensions
             sp.GetRequiredService<Notify.SignupConfirmationQueue>());
         services.AddHostedService<Notify.SignupConfirmationBackgroundService>();
 
+        // The page follow queues its welcome email and redirects; a background service sends it.
+        services.AddSingleton<Notify.PageFollowWelcomeQueue>();
+        services.AddSingleton<IPageFollowWelcomeQueue>(sp =>
+            sp.GetRequiredService<Notify.PageFollowWelcomeQueue>());
+        services.AddHostedService<Notify.PageFollowWelcomeBackgroundService>();
+
         return services;
     }
 }

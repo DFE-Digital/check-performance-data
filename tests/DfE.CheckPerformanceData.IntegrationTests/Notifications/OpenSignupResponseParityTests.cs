@@ -105,7 +105,7 @@ public sealed partial class OpenSignupResponseParityTests(PostgresFixture fixtur
         var controller = new NotificationsController(
             Substitute.For<ISubscriptionService>(), Substitute.For<ISubscriberTokenService>(), signup, reader,
             Substitute.For<IPageNodeService>(), Substitute.For<ICurrentUserService>(), new FakeSourceCheck(),
-            Substitute.For<ITokenPreferencesService>(), Substitute.For<IPageFollowWelcomeService>(),
+            Substitute.For<ITokenPreferencesService>(), Substitute.For<IPageFollowWelcomeQueue>(),
             new ListJoinIntents(TimeProvider.System),
             new EphemeralDataProtectionProvider(), NullLogger<NotificationsController>.Instance,
             Substitute.For<IDigestSendTimeTextProvider>());

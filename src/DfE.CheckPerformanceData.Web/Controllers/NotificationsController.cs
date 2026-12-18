@@ -35,7 +35,7 @@ public sealed class NotificationsController(
     ICurrentUserService currentUser,
     IOpenSignupSourceCheck sourceCheck,
     ITokenPreferencesService tokenPreferences,
-    IPageFollowWelcomeService welcome,
+    IPageFollowWelcomeQueue welcome,
     ListJoinIntents joinIntents,
     IDataProtectionProvider dataProtection,
     ILogger<NotificationsController> logger,
@@ -960,7 +960,16 @@ public sealed class NotificationsController(
         var created = await subscriptions.FollowPageAsync(await IdentityAsync(userSub), pageNodeId, cancellationToken);
         if (created)
         {
-            await welcome.SendAsync(userSub, pageNodeId, cancellationToken);
+            // Queued, not sent here: a slow GOV.UK Notify call must not delay the redirect. The
+            // welcome is optional, so a full queue drops it. The banner promises only the page-change
+            // email, never the welcome.
+            if (!welcome.TryEnqueue(new PageFollowWelcome(userSub, pageNodeId)))
+            {
+                logger.LogWarning(
+                    "The welcome queue is full; no page-follow welcome was queued for page {PageNodeId}.",
+                    pageNodeId);
+            }
+
             return FollowingBanner;
         }
 

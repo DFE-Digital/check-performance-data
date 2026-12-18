@@ -34,7 +34,7 @@ public sealed class NotificationsControllerTests
     private readonly ICurrentUserService _currentUser = Substitute.For<ICurrentUserService>();
     private readonly IOpenSignupSourceCheck _sourceCheck = Substitute.For<IOpenSignupSourceCheck>();
     private readonly ITokenPreferencesService _tokenPreferences = Substitute.For<ITokenPreferencesService>();
-    private readonly IPageFollowWelcomeService _welcome = Substitute.For<IPageFollowWelcomeService>();
+    private readonly IPageFollowWelcomeQueue _welcome = Substitute.For<IPageFollowWelcomeQueue>();
     private readonly ListJoinIntents _joinIntents = new(new FakeTimeProvider(DateTimeOffset.UtcNow));
     private readonly Microsoft.AspNetCore.DataProtection.IDataProtectionProvider _protection =
         new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider();
@@ -60,6 +60,7 @@ public sealed class NotificationsControllerTests
         _currentUser.DisplayName.Returns("Head");
         _currentUser.OrganisationName.Returns("Test School");
         _currentUser.Ukprn.Returns("10001234");
+        _welcome.TryEnqueue(default!).ReturnsForAnyArgs(true);
         _sourceCheck.IsPublishedPageAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(true);
         _sourceCheck.OffersPageFollowAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(true);
 
@@ -151,7 +152,7 @@ public sealed class NotificationsControllerTests
     }
 
     [Fact]
-    public async Task FollowPage_ForANewFollow_SendsTheWelcomeEmail()
+    public async Task FollowPage_ForANewFollow_QueuesTheWelcomeEmail_AndDoesNotWaitForIt()
     {
         var pageId = Guid.NewGuid();
         _subscriptions.FollowPageAsync(Arg.Any<SubscriberIdentity>(), pageId, Arg.Any<CancellationToken>())
@@ -159,7 +160,25 @@ public sealed class NotificationsControllerTests
 
         await Sut().FollowPage(pageId, CancellationToken.None);
 
-        await _welcome.Received(1).SendAsync(UserSub, pageId, Arg.Any<CancellationToken>());
+        _welcome.Received(1).TryEnqueue(Arg.Is<PageFollowWelcome>(w => w.UserSub == UserSub && w.PageNodeId == pageId));
+    }
+
+    [Fact]
+    public async Task FollowPage_WhenTheWelcomeQueueIsFull_StillFollows_AndLogsIdsOnly()
+    {
+        var pageId = Guid.NewGuid();
+        _subscriptions.FollowPageAsync(Arg.Any<SubscriberIdentity>(), pageId, Arg.Any<CancellationToken>())
+            .Returns(true);
+        var sut = Sut();
+        _welcome.TryEnqueue(default!).ReturnsForAnyArgs(false);
+
+        await sut.FollowPage(pageId, CancellationToken.None);
+
+        var entry = Assert.Single(_logger.Entries);
+        Assert.Equal(LogLevel.Warning, entry.Level);
+        Assert.Contains(pageId.ToString(), entry.Message);
+        Assert.DoesNotContain("head@school.test", entry.Message);
+        Assert.DoesNotContain(UserSub, entry.Message);
     }
 
     [Fact]
@@ -171,7 +190,7 @@ public sealed class NotificationsControllerTests
 
         await Sut().FollowPage(pageId, CancellationToken.None);
 
-        await _welcome.DidNotReceiveWithAnyArgs().SendAsync(default!, default, default);
+        _welcome.DidNotReceiveWithAnyArgs().TryEnqueue(default!);
     }
 
     // An account with no email address cannot follow anything: nothing is stored, so the banner
@@ -190,7 +209,7 @@ public sealed class NotificationsControllerTests
         Assert.Equal(
             "We could not follow this page because your account has no email address.",
             sut.TempData["NotificationBanner"]);
-        await _welcome.DidNotReceiveWithAnyArgs().SendAsync(default!, default, default);
+        _welcome.DidNotReceiveWithAnyArgs().TryEnqueue(default!);
     }
 
     [Fact]
@@ -226,7 +245,7 @@ public sealed class NotificationsControllerTests
     }
 
     [Fact]
-    public async Task SignInToFollow_ForANewFollow_SendsTheWelcomeEmail()
+    public async Task SignInToFollow_ForANewFollow_QueuesTheWelcomeEmail_AndDoesNotWaitForIt()
     {
         var pageId = Guid.NewGuid();
         _subscriptions.FollowPageAsync(Arg.Any<SubscriberIdentity>(), pageId, Arg.Any<CancellationToken>())
@@ -236,7 +255,7 @@ public sealed class NotificationsControllerTests
 
         await Sut().SignInToFollow(pageId, CancellationToken.None, intent);
 
-        await _welcome.Received(1).SendAsync(UserSub, pageId, Arg.Any<CancellationToken>());
+        _welcome.Received(1).TryEnqueue(Arg.Is<PageFollowWelcome>(w => w.UserSub == UserSub && w.PageNodeId == pageId));
     }
 
     // A GET alone never follows. A link on another site can open this route in a signed-in
@@ -252,7 +271,7 @@ public sealed class NotificationsControllerTests
         Assert.Equal("~/Views/Notifications/ConfirmFollowPage.cshtml", view.ViewName);
         Assert.Equal(pageId, Assert.IsType<FollowPageViewModel>(view.Model).PageId);
         await _subscriptions.DidNotReceiveWithAnyArgs().FollowPageAsync(default!, default, default);
-        await _welcome.DidNotReceiveWithAnyArgs().SendAsync(default!, default, default);
+        _welcome.DidNotReceiveWithAnyArgs().TryEnqueue(default!);
     }
 
     [Fact]
@@ -265,7 +284,7 @@ public sealed class NotificationsControllerTests
 
         Assert.Equal("~/Views/Notifications/ConfirmFollowPage.cshtml", Assert.IsType<ViewResult>(result).ViewName);
         await _subscriptions.DidNotReceiveWithAnyArgs().FollowPageAsync(default!, default, default);
-        await _welcome.DidNotReceiveWithAnyArgs().SendAsync(default!, default, default);
+        _welcome.DidNotReceiveWithAnyArgs().TryEnqueue(default!);
     }
 
     [Fact]
@@ -282,7 +301,7 @@ public sealed class NotificationsControllerTests
         Assert.IsType<SeeOtherRedirectResult>(first);
         Assert.Equal("~/Views/Notifications/ConfirmFollowPage.cshtml", Assert.IsType<ViewResult>(second).ViewName);
         await _subscriptions.Received(1).FollowPageAsync(Arg.Any<SubscriberIdentity>(), pageId, Arg.Any<CancellationToken>());
-        await _welcome.Received(1).SendAsync(UserSub, pageId, Arg.Any<CancellationToken>());
+        _welcome.Received(1).TryEnqueue(Arg.Is<PageFollowWelcome>(w => w.UserSub == UserSub && w.PageNodeId == pageId));
     }
 
     [Fact]
@@ -532,7 +551,7 @@ public sealed class NotificationsControllerTests
 
         Assert.IsType<NotFoundResult>(result);
         await _subscriptions.DidNotReceiveWithAnyArgs().FollowPageAsync(default!, default, default);
-        await _welcome.DidNotReceiveWithAnyArgs().SendAsync(default!, default, default);
+        _welcome.DidNotReceiveWithAnyArgs().TryEnqueue(default!);
     }
 
     [Fact]
@@ -2564,7 +2583,7 @@ public sealed class NotificationsControllerTests
 
         Assert.IsType<ChallengeResult>(result);
         await _subscriptions.DidNotReceiveWithAnyArgs().FollowPageAsync(default!, default, default);
-        await _welcome.DidNotReceiveWithAnyArgs().SendAsync(default!, default, default);
+        _welcome.DidNotReceiveWithAnyArgs().TryEnqueue(default!);
     }
 
     [Fact]

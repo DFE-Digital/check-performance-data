@@ -35,6 +35,8 @@ public sealed class PupilRecordSchemaIngressTests(AzuriteFixture fixture)
     // Ingress stamps this property on a pupil file, so only a pupil schema declares it.
     private const string PupilFileMarker = "INCLUDED";
 
+    private const string NoSuchColumn = "The file has no such column, and the schema requires it.";
+
     private static readonly string IngressFolder = Path.Combine(AppContext.BaseDirectory, "Data", "Ingress");
 
     private static readonly SampleDataGenerators Generators = new(SampleDataGeneratorCatalogue.All);
@@ -200,7 +202,7 @@ public sealed class PupilRecordSchemaIngressTests(AzuriteFixture fixture)
         var run = await ValidateAsync(schemaFile, rows => rows.ForEach(row => row.Remove(column)));
 
         Assert.True(run.Last.IsError, run.Last.Message);
-        Assert.Contains($"Row {FirstDataRow}, {column}: ", await ErrorLogAsync(run));
+        Assert.Contains($"Row {FirstDataRow}, {column}: {NoSuchColumn}", await ErrorLogAsync(run));
         Assert.False(await run.Container.GetBlobClient(PupilsBlob).ExistsAsync());
     }
 

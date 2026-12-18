@@ -921,4 +921,40 @@ public sealed class NotifySettingsControllerTests
 
         Assert.Equal(14, model.UnconfirmedDeleteDays);
     }
+    // Every settings page shows the key name and its last four characters, the Notify ids, or an
+    // email address. A shared browser's cache must not keep any of them.
+    [Fact]
+    public void EveryGetAction_IsMarkedNoStore()
+    {
+        var unmarked = typeof(NotifySettingsController)
+            .GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
+            .Where(m => m.GetCustomAttribute<HttpGetAttribute>() is not null)
+            .Where(m => m.GetCustomAttribute<DfE.CheckPerformanceData.Web.Extensions.RequiresNoStoreAttribute>() is null)
+            .Select(m => m.Name)
+            .ToList();
+
+        Assert.Empty(unmarked);
+    }
+
+    public static TheoryData<string> GetActions() =>
+        new(typeof(NotifySettingsController)
+            .GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
+            .Where(m => m.GetCustomAttribute<HttpGetAttribute>() is not null)
+            .Select(m => m.Name));
+
+    [Theory]
+    [MemberData(nameof(GetActions))]
+    public async Task EveryGetAction_SendsCacheControlNoStore(string action)
+    {
+        _store.GetAsync(Arg.Any<CancellationToken>())
+            .Returns(Snapshot(version: 3, hasApiKey: true, name: "live", last4: "abcd", templateId: "t-1", replyToId: "r-1"));
+        var sut = Sut();
+        var method = typeof(NotifySettingsController).GetMethods()
+            .Single(m => m.Name == action && m.GetCustomAttribute<HttpGetAttribute>() is not null);
+
+        var result = await (Task<IActionResult>)method.Invoke(sut, [])!;
+
+        Assert.IsType<ViewResult>(result);
+        Assert.Equal("no-store", sut.Response.Headers.CacheControl.ToString());
+    }
 }

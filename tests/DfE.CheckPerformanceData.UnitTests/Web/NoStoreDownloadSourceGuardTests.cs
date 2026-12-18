@@ -117,6 +117,31 @@ public sealed class NoStoreDownloadSourceGuardTests
             + Environment.NewLine + string.Join(Environment.NewLine, unmarked));
     }
 
+    // Notification admin controllers whose pages each show a Notify key, a Notify id, or a
+    // person's email address or name. Every GET page on them must carry the marker, so a new page
+    // added to one of them cannot leave the shared cache open.
+    public static TheoryData<Type> NotificationAdminControllersWithPersonalData() => new(
+        typeof(NotifySettingsController),
+        typeof(SubscriberAdminController),
+        typeof(EmailLogController),
+        typeof(NotificationSuppressionsController),
+        typeof(PageFollowerAdminController));
+
+    [Theory]
+    [MemberData(nameof(NotificationAdminControllersWithPersonalData))]
+    public void Every_get_page_of_a_notification_admin_controller_with_personal_data_is_marked(Type controller)
+    {
+        var unmarked = controller
+            .GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
+            .Where(method => method.GetCustomAttribute<HttpGetAttribute>() is not null && !IsMarked(method))
+            .Select(Describe)
+            .ToList();
+
+        Assert.True(unmarked.Count == 0,
+            "A GET page that shows a key, an id or personal data must carry [RequiresNoStore]:"
+            + Environment.NewLine + string.Join(Environment.NewLine, unmarked));
+    }
+
     [Fact]
     public void Every_marked_action_calls_the_helper_exactly_once()
     {
@@ -271,16 +296,6 @@ public sealed class NoStoreDownloadSourceGuardTests
             "shows send names and counts only; the recipient page is marked",
         [$"{typeof(NotificationStatsController).FullName}.Index"] =
             "shows aggregate counts only",
-        [$"{typeof(NotifySettingsController).FullName}.ApiKey"] =
-            "shows settings and template ids; the API key box never echoes a value",
-        [$"{typeof(NotifySettingsController).FullName}.Ids"] =
-            "shows settings and template ids; the API key box never echoes a value",
-        [$"{typeof(NotifySettingsController).FullName}.RemoveApiKey"] =
-            "shows settings and template ids; the API key box never echoes a value",
-        [$"{typeof(NotifySettingsController).FullName}.Sending"] =
-            "shows settings and template ids; the API key box never echoes a value",
-        [$"{typeof(NotifySettingsController).FullName}.UnconfirmedSignups"] =
-            "shows settings and template ids; the API key box never echoes a value",
         [$"{typeof(PageTreeAdminController).FullName}.Create"] =
             "edits the page tree and its content; the follower tab and the notify pages are marked",
         [$"{typeof(PageTreeAdminController).FullName}.DeleteConfirm"] =

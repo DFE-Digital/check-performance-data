@@ -84,12 +84,22 @@ public sealed class NotifySettingsController(
     }
 
     [HttpGet("/admin/notifications/settings/api-key")]
-    public async Task<IActionResult> ApiKey() => View(await ApiKeyFormAsync(version: null, error: null));
+    [RequiresNoStore]
+    public async Task<IActionResult> ApiKey()
+    {
+        // The page shows the key's name and last four characters.
+        Response.NoStore();
+        return View(await ApiKeyFormAsync(version: null, error: null));
+    }
 
     [HttpPost("/admin/notifications/settings/api-key")]
     [ValidateAntiForgeryToken]
+    [RequiresNoStore]
     public async Task<IActionResult> ApiKey(int version, string? apiKey)
     {
+        // A refused save shows the settings form again.
+        Response.NoStore();
+
         if (string.IsNullOrWhiteSpace(apiKey))
         {
             // The submitted value is never re-rendered, even on error — see the form model, which
@@ -118,8 +128,12 @@ public sealed class NotifySettingsController(
     }
 
     [HttpGet("/admin/notifications/settings/api-key/remove")]
+    [RequiresNoStore]
     public async Task<IActionResult> RemoveApiKey()
     {
+        // The page shows the stored key's last four characters.
+        Response.NoStore();
+
         // Gated on whether a key is stored, not on whether it currently resolves through Admin —
         // an unreadable stored key still needs to be removable, and its last 4 characters are
         // plain metadata on the row rather than anything that needs decrypting.
@@ -195,8 +209,12 @@ public sealed class NotifySettingsController(
     }
 
     [HttpGet("/admin/notifications/settings/ids")]
+    [RequiresNoStore]
     public async Task<IActionResult> Ids()
     {
+        // The page shows the Notify template id and reply-to id.
+        Response.NoStore();
+
         var snapshot = await settingsStore.GetAsync();
         return View(new NotifyIdsFormModel
         {
@@ -208,8 +226,12 @@ public sealed class NotifySettingsController(
 
     [HttpPost("/admin/notifications/settings/ids")]
     [ValidateAntiForgeryToken]
+    [RequiresNoStore]
     public async Task<IActionResult> Ids(int version, string? genericEmailTemplateId, string? replyToId)
     {
+        // A refused save shows the settings form again.
+        Response.NoStore();
+
         string? templateError = null;
         string? replyToError = null;
 
@@ -256,16 +278,24 @@ public sealed class NotifySettingsController(
     }
 
     [HttpGet("/admin/notifications/settings/sending")]
+    [RequiresNoStore]
     public async Task<IActionResult> Sending()
     {
+        // Every settings page is no-store, so no page of this area stays in a shared cache.
+        Response.NoStore();
+
         var snapshot = await settingsStore.GetAsync();
         return View(new NotifySendingFormModel { Version = snapshot.Version, SendingEnabled = snapshot.SendingEnabled });
     }
 
     [HttpPost("/admin/notifications/settings/sending")]
     [ValidateAntiForgeryToken]
+    [RequiresNoStore]
     public async Task<IActionResult> Sending(int version, bool? sendingEnabled)
     {
+        // A refused save shows the settings form again.
+        Response.NoStore();
+
         if (sendingEnabled is null)
         {
             return View(new NotifySendingFormModel
@@ -292,8 +322,12 @@ public sealed class NotifySettingsController(
     }
 
     [HttpGet("/admin/notifications/settings/unconfirmed-signups")]
+    [RequiresNoStore]
     public async Task<IActionResult> UnconfirmedSignups()
     {
+        // Every settings page is no-store, so no page of this area stays in a shared cache.
+        Response.NoStore();
+
         var (storedEnabled, storedDays) = await StoredPurgeValuesAsync();
         return View(new NotifyUnconfirmedSignupsFormModel
         {
@@ -318,8 +352,12 @@ public sealed class NotifySettingsController(
     // settings table, so each change is recorded with who made it.
     [HttpPost("/admin/notifications/settings/unconfirmed-signups")]
     [ValidateAntiForgeryToken]
+    [RequiresNoStore]
     public async Task<IActionResult> UnconfirmedSignups(string? version, string? deleteEnabled, string? days)
     {
+        // A refused save shows the settings form again.
+        Response.NoStore();
+
         var enabled = string.Equals(deleteEnabled, "true", StringComparison.OrdinalIgnoreCase);
         var validation = UnconfirmedSignupPurgeRules.ValidateDays(days, ConfirmationLifetime);
         if (!validation.IsValid)

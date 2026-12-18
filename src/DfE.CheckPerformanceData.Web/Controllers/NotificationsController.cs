@@ -297,14 +297,9 @@ public sealed class NotificationsController(
 
         if (!await sourceCheck.OffersListAsync(from, listKey, cancellationToken)) return NotOfferedView(listKey);
 
-        // The join page posts no return path, only the page that offers the list. Back to that page,
-        // from its stored path. A return path in the request is honoured only when it is local
-        // (see RedirectToLocal); the page id never becomes a URL by itself.
-        if (string.IsNullOrWhiteSpace(returnPath) && from is { } sourcePage)
-        {
-            var node = await pageNodes.GetNodeByIdAsync(sourcePage);
-            if (node is not null) returnPath = "/" + node.Path.TrimStart('/');
-        }
+        // The join page posts no return path, only the page that offers the list. Back to that page.
+        // A return path in the request is honoured only when it is local (see RedirectToLocal).
+        if (string.IsNullOrWhiteSpace(returnPath)) returnPath = await SourcePagePathAsync(from, cancellationToken);
 
         return await JoinSignedInAsync(userSub, listKey, from, returnPath, cancellationToken);
     }
@@ -581,7 +576,9 @@ public sealed class NotificationsController(
 
             if (await reader.IsOnListAsync(userSub, list.Id, cancellationToken)) return RedirectToAction(nameof(Index));
 
-            if (asked) return await JoinSignedInAsync(userSub, list.Key, from, null, cancellationToken);
+            if (asked)
+                return await JoinSignedInAsync(
+                    userSub, list.Key, from, await SourcePagePathAsync(from, cancellationToken), cancellationToken);
 
             return View("~/Views/Notifications/JoinList.cshtml", new JoinListViewModel
             {
@@ -759,7 +756,8 @@ public sealed class NotificationsController(
         if (userSub is null) return Challenge();
 
         var list = await reader.GetListByKeyAsync(listKey, cancellationToken);
-        if (list is not { IsActive: true }) return SeeOtherToPreferences();
+        if (list is null) return SeeOtherToPreferences();
+        if (!list.IsActive) return await NotJoinedViewAsync(listKey, cancellationToken);
 
         if (!await sourceCheck.OffersListAsync(from, list.Key, cancellationToken)) return NotOfferedView(listKey);
 
@@ -779,7 +777,7 @@ public sealed class NotificationsController(
         if (joined == JoinListResult.NotJoined) return await NotJoinedViewAsync(listKey, cancellationToken);
 
         TempData["NotificationBanner"] = "You have been added to the mailing list.";
-        return SeeOtherToPreferences();
+        return RedirectToLocal(await SourcePagePathAsync(from, cancellationToken));
     }
 
     /// <summary>
@@ -995,6 +993,15 @@ public sealed class NotificationsController(
         return node is null
             ? SeeOtherToPreferences()
             : new SeeOtherRedirectResult("/" + node.Path.TrimStart('/'));
+    }
+
+    // The stored path of the published page that offers the list, or null when there is none. The
+    // page id never becomes a URL by itself, and the path of a draft is not for the public.
+    private async Task<string?> SourcePagePathAsync(Guid? from, CancellationToken cancellationToken)
+    {
+        if (from is not { } pageId || !await sourceCheck.IsPublishedPageAsync(pageId, cancellationToken)) return null;
+        var node = await pageNodes.GetNodeByIdAsync(pageId);
+        return node is null ? null : "/" + node.Path.TrimStart('/');
     }
 
     // A caller-supplied return path is only honoured when it is a local, rooted path. The rule is

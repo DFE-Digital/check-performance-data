@@ -1086,6 +1086,88 @@ public sealed class NotificationsControllerTests
             SourcePage);
     }
 
+    private void PublishTheSourcePageAt(string path) =>
+        _pageNodes.GetNodeByIdAsync(SourcePage).Returns(new PageNodeDto
+        {
+            Id = SourcePage, Segment = "ks4", Path = path, Title = "KS4", PageType = "content"
+        });
+
+    private void ActiveNamesList() =>
+        _reader.GetListByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(new MailingListDto
+        {
+            Id = Guid.NewGuid(), Key = "ks4", Name = "KS4 updates", IsActive = true,
+            NameCollection = NameCollection.Required
+        });
+
+    [Fact]
+    public async Task JoinListPage_BackFromSignIn_GoesBackToThePageThatOffersTheList()
+    {
+        ActiveList();
+        OfferTheListOnTheSourcePage();
+        PublishTheSourcePageAt("guidance/ks4");
+        var value = _joinIntents.Issue(_session, "ks4");
+
+        var result = await Sut().JoinListPage("ks4", CancellationToken.None, SourcePage, intent: value);
+
+        Assert.Equal("/guidance/ks4", Assert.IsType<SeeOtherRedirectResult>(result).Url);
+    }
+
+    [Fact]
+    public async Task JoinListWithNames_GoesBackToThePageThatOffersTheList()
+    {
+        ActiveNamesList();
+        OfferTheListOnTheSourcePage();
+        PublishTheSourcePageAt("guidance/ks4");
+
+        var result = await Sut().JoinListWithNames("ks4", "Zebedee", "Quennell", CancellationToken.None, SourcePage);
+
+        Assert.Equal("/guidance/ks4", Assert.IsType<SeeOtherRedirectResult>(result).Url);
+    }
+
+    [Fact]
+    public async Task JoinListWithNames_WithNoSourcePage_GoesToThePreferencesPage()
+    {
+        ActiveNamesList();
+        _sourceCheck.OffersListAsync(null, "ks4", Arg.Any<CancellationToken>()).Returns(true);
+
+        var result = await Sut().JoinListWithNames("ks4", "Zebedee", "Quennell", CancellationToken.None);
+
+        Assert.Equal("/notifications", Assert.IsType<SeeOtherRedirectResult>(result).Url);
+    }
+
+    [Fact]
+    public async Task JoinListWithNames_FromAPageThatIsNotPublished_GoesToThePreferencesPage()
+    {
+        ActiveNamesList();
+        OfferTheListOnTheSourcePage();
+        PublishTheSourcePageAt("guidance/draft");
+        var sut = Sut();
+        _sourceCheck.IsPublishedPageAsync(SourcePage, Arg.Any<CancellationToken>()).Returns(false);
+
+        var result = await sut.JoinListWithNames("ks4", "Zebedee", "Quennell", CancellationToken.None, SourcePage);
+
+        Assert.Equal("/notifications", Assert.IsType<SeeOtherRedirectResult>(result).Url);
+    }
+
+    [Fact]
+    public async Task JoinListWithNames_WhenTheListIsClosed_ShowsTheClosedPage()
+    {
+        _reader.GetListByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(new MailingListDto
+        {
+            Id = Guid.NewGuid(), Key = "ks4", Name = "KS4 updates", IsActive = false
+        });
+        var sut = Sut();
+
+        var result = await sut.JoinListWithNames("ks4", "Zebedee", "Quennell", CancellationToken.None, SourcePage);
+
+        var model = Assert.IsType<JoinListViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.True(model.IsClosed);
+        Assert.False(sut.TempData.ContainsKey("NotificationBanner"));
+        await _subscriptions.DidNotReceive().JoinListAsync(
+            Arg.Any<SubscriberIdentity>(), Arg.Any<string>(), Arg.Any<SubscriberNames?>(),
+            Arg.Any<CancellationToken>(), Arg.Any<Guid?>());
+    }
+
     [Fact]
     public async Task RequestJoinList_PassesTheSourcePageThatAllowsTheForm()
     {

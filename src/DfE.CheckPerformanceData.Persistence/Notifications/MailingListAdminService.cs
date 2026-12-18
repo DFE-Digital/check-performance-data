@@ -34,7 +34,7 @@ public sealed class MailingListAdminService(
     }
 
     public async Task<MailingListIndexResult> GetIndexAsync(
-        string? query, bool includeClosed, CancellationToken cancellationToken = default)
+        string? query, bool includeClosed, int page, int pageSize, CancellationToken cancellationToken = default)
     {
         var term = string.IsNullOrWhiteSpace(query) ? null : query.Trim();
         var summaries = SummaryQuery(_clock.GetUtcNow().UtcDateTime)
@@ -48,7 +48,7 @@ public sealed class MailingListAdminService(
 
         var items = await summaries
             .OrderBy(l => l.Name.ToLower()).ThenBy(l => l.Key)
-            .ToListAsync(cancellationToken);
+            .ToAdminPageAsync(page, pageSize, cancellationToken);
         var unfiltered = await dbContext.MailingLists.CountAsync(cancellationToken);
         return new MailingListIndexResult(items, unfiltered);
     }

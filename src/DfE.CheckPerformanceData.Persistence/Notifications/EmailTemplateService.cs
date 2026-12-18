@@ -36,33 +36,44 @@ public sealed class EmailTemplateService(
     private static DateTime TruncateToMicroseconds(DateTime value) =>
         new(value.Ticks - (value.Ticks % (TimeSpan.TicksPerMillisecond / 1000)), value.Kind);
 
-    public Task<IReadOnlyList<EmailTemplateSummary>> GetAllAsync(
-        CancellationToken cancellationToken = default) =>
-        GetListAsync(TemplateListFilter.Active, cancellationToken);
-
-    public async Task<IReadOnlyList<EmailTemplateSummary>> GetListAsync(
-        TemplateListFilter filter, CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<EmailTemplateSummary>> GetAllAsync(
+        CancellationToken cancellationToken = default)
     {
-        var query = dbContext.EmailTemplates.AsQueryable();
-        query = filter switch
-        {
-            TemplateListFilter.Active => query.Where(t => t.ArchivedAtUtc == null),
-            TemplateListFilter.Archived => query.Where(t => t.ArchivedAtUtc != null),
-            _ => query
-        };
-
-        var templates = await query
-            .Select(t => new { t.Id, t.Key, t.Name, t.Description, t.Trigger, t.ArchivedAtUtc, t.ArchivedBy })
+        var templates = await Filtered(TemplateListFilter.Active)
+            .Select(t => new { t.Id, t.Key, t.Name, t.Description, t.Trigger })
             .ToListAsync(cancellationToken);
 
         var windows = await EmailTemplateLiveVersions.WindowsAsync(dbContext, null, cancellationToken);
         var now = Now;
 
         return templates
-            .Select(t => Summarise(t.Id, t.Key, t.Name, t.Description, t.Trigger, windows, now)
-                with { ArchivedAtUtc = t.ArchivedAtUtc, ArchivedBy = t.ArchivedBy })
+            .Select(t => Summarise(t.Id, t.Key, t.Name, t.Description, t.Trigger, windows, now))
             .OrderBy(t => t.Name, StringComparer.OrdinalIgnoreCase)
             .ToList();
+    }
+
+    private IQueryable<EmailTemplate> Filtered(TemplateListFilter filter) => filter switch
+    {
+        TemplateListFilter.Active => dbContext.EmailTemplates.Where(t => t.ArchivedAtUtc == null),
+        TemplateListFilter.Archived => dbContext.EmailTemplates.Where(t => t.ArchivedAtUtc != null),
+        _ => dbContext.EmailTemplates
+    };
+
+    public async Task<AdminListPage<EmailTemplateSummary>> GetListAsync(
+        TemplateListFilter filter, int page, int pageSize, CancellationToken cancellationToken = default)
+    {
+        var rows = await Filtered(filter)
+            .OrderBy(t => t.Name.ToLower()).ThenBy(t => t.Id)
+            .Select(t => new { t.Id, t.Key, t.Name, t.Description, t.Trigger, t.ArchivedAtUtc, t.ArchivedBy })
+            .ToAdminPageAsync(page, pageSize, cancellationToken);
+
+        // The publish windows of the templates on this page only.
+        var windows = await EmailTemplateLiveVersions.WindowsAsync(
+            dbContext, rows.Items.Select(t => t.Id).ToList(), cancellationToken);
+        var now = Now;
+
+        return rows.Select(t => Summarise(t.Id, t.Key, t.Name, t.Description, t.Trigger, windows, now)
+            with { ArchivedAtUtc = t.ArchivedAtUtc, ArchivedBy = t.ArchivedBy });
     }
 
     public async Task<EmailTemplateSummary?> GetByKeyAsync(

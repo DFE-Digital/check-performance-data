@@ -4,7 +4,8 @@ namespace DfE.CheckPerformanceData.Web.Models.EmailTemplates;
 
 public sealed record EmailTemplateIndexViewModel
 {
-    public required IReadOnlyList<EmailTemplateSummary> Templates { get; init; }
+    /// <summary>The page of templates to show, paged by the CMS:PageLength setting.</summary>
+    public required AdminListPage<EmailTemplateSummary> Templates { get; init; }
 
     /// <summary>Which templates the list shows. Active unless the visitor chose otherwise.</summary>
     public TemplateListFilter Filter { get; init; } = TemplateListFilter.Active;
@@ -14,7 +15,7 @@ public sealed record EmailTemplateIndexViewModel
     {
         get
         {
-            var count = Templates.Count;
+            var count = Templates.Total;
             var noun = count == 1 ? "template" : "templates";
             var qualifier = Filter switch
             {
@@ -32,6 +33,9 @@ public sealed record EmailTemplateIndexViewModel
         TemplateListFilter.Archived => "There are no archived templates.",
         _ => "There are no email templates yet."
     };
+
+    /// <summary>The link to another page of the list. It keeps the filter.</summary>
+    public string PageUrl(int page) => $"/admin/notifications/templates?show={Filter.ToQueryValue()}&page={page}";
 
     public static string TriggerLabel(string trigger) =>
         EmailTemplateCatalogue.ForTrigger(trigger)?.Label ?? trigger;

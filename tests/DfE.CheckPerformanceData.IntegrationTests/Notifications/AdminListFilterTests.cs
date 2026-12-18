@@ -45,11 +45,11 @@ public sealed class AdminListFilterTests(PostgresFixture fixture) : IAsyncLifeti
         await AddListAsync("shut", "Shut", active: false);
         await using var ctx = fixture.CreateContext();
 
-        var open = await Lists(ctx).GetIndexAsync(_tag, includeClosed: false);
-        var all = await Lists(ctx).GetIndexAsync(_tag, includeClosed: true);
+        var open = await Lists(ctx).GetIndexAsync(_tag, includeClosed: false, 1, 100);
+        var all = await Lists(ctx).GetIndexAsync(_tag, includeClosed: true, 1, 100);
 
-        Assert.Equal([$"{_tag}-open"], open.Lists.Select(l => l.Key));
-        Assert.Equal(2, all.Lists.Count);
+        Assert.Equal([$"{_tag}-open"], open.Lists.Items.Select(l => l.Key));
+        Assert.Equal(2, all.Lists.Items.Count);
         Assert.True(all.Unfiltered >= 2);
     }
 
@@ -64,12 +64,12 @@ public sealed class AdminListFilterTests(PostgresFixture fixture) : IAsyncLifeti
         await AddListAsync("three", "Gamma");
         await using var ctx = fixture.CreateContext();
 
-        var page = await Lists(ctx).GetIndexAsync(search, false);
+        var page = await Lists(ctx).GetIndexAsync(search, false, 1, 100);
 
         // The name carries the tag, the key carries it too, so only the two Alpha rows match.
-        Assert.Contains(page.Lists, l => l.Key == $"{_tag}-one");
-        Assert.Contains(page.Lists, l => l.Key == $"{_tag}-alpha-two");
-        Assert.DoesNotContain(page.Lists, l => l.Key == $"{_tag}-three");
+        Assert.Contains(page.Lists.Items, l => l.Key == $"{_tag}-one");
+        Assert.Contains(page.Lists.Items, l => l.Key == $"{_tag}-alpha-two");
+        Assert.DoesNotContain(page.Lists.Items, l => l.Key == $"{_tag}-three");
     }
 
     [Fact]
@@ -80,9 +80,9 @@ public sealed class AdminListFilterTests(PostgresFixture fixture) : IAsyncLifeti
         await AddListAsync("b", "bravo");
         await using var ctx = fixture.CreateContext();
 
-        var all = await Lists(ctx).GetIndexAsync(_tag, false);
+        var all = await Lists(ctx).GetIndexAsync(_tag, false, 1, 100);
 
-        Assert.Equal([$"{_tag}-a", $"{_tag}-b", $"{_tag}-c"], all.Lists.Select(l => l.Key));
+        Assert.Equal([$"{_tag}-a", $"{_tag}-b", $"{_tag}-c"], all.Lists.Items.Select(l => l.Key));
     }
 
     [Fact]

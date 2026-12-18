@@ -40,10 +40,11 @@ public sealed class MailingListAdminController(
         $"A list with the key '{key}' already exists. Keys cannot be reused, even by a closed list.";
 
     [HttpGet("/admin/notifications/lists")]
-    public async Task<IActionResult> Index(string? q, bool closed, CancellationToken cancellationToken)
+    public async Task<IActionResult> Index(string? q, bool closed, int page, CancellationToken cancellationToken)
     {
         var query = string.IsNullOrWhiteSpace(q) ? null : q.Trim();
-        var result = await lists.GetIndexAsync(query, closed, cancellationToken);
+        var pageSize = await settings.GetIntAsync(SettingKeys.CmsPageLength);
+        var result = await lists.GetIndexAsync(query, closed, page, pageSize, cancellationToken);
 
         var suppressedCount = await suppressions.CountAsync(cancellationToken);
         return View(new MailingListIndexViewModel

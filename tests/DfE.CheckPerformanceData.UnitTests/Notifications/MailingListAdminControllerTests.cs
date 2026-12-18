@@ -174,13 +174,14 @@ public sealed class MailingListAdminControllerTests
     [Fact]
     public async Task Index_ShowsTheListsTheServiceReturns_WithTheTotals()
     {
-        _lists.GetIndexAsync("ks4", true, Arg.Any<CancellationToken>())
-            .Returns(new MailingListIndexResult([Summary(total: 5)], Unfiltered: 30));
+        _lists.GetIndexAsync("ks4", true, 1, 20, Arg.Any<CancellationToken>())
+            .Returns(new MailingListIndexResult(
+                new AdminListPage<MailingListSummary>([Summary(total: 5)], 1, 1, 20), Unfiltered: 30));
         _suppressions.CountAsync(Arg.Any<CancellationToken>()).Returns(3);
 
-        var model = IndexModel(await Build().Index("  ks4 ", true, CancellationToken.None));
+        var model = IndexModel(await Build().Index("  ks4 ", true, 1, CancellationToken.None));
 
-        Assert.Equal(5, Assert.Single(model.Lists).TotalMembers);
+        Assert.Equal(5, Assert.Single(model.Lists.Items).TotalMembers);
         Assert.Equal(3, model.SuppressedCount);
         Assert.Equal("ks4", model.Query);
         Assert.True(model.ShowClosed);
@@ -190,13 +191,42 @@ public sealed class MailingListAdminControllerTests
     [Fact]
     public async Task Index_WithNoSearch_AsksForOpenListsOnly()
     {
-        _lists.GetIndexAsync(null, false, Arg.Any<CancellationToken>())
-            .Returns(new MailingListIndexResult([], 0));
+        _lists.GetIndexAsync(null, false, 1, 20, Arg.Any<CancellationToken>())
+            .Returns(new MailingListIndexResult(new AdminListPage<MailingListSummary>([], 0, 1, 20), 0));
 
-        var model = IndexModel(await Build().Index(null, false, CancellationToken.None));
+        var model = IndexModel(await Build().Index(null, false, 1, CancellationToken.None));
 
         Assert.Null(model.Query);
-        Assert.Empty(model.Lists);
+        Assert.Empty(model.Lists.Items);
+    }
+
+    // The service pages and clamps (AdminListPagingTests). The controller passes the page asked for
+    // and the CMS:PageLength setting, and the pager links keep the search and the closed filter.
+    [Fact]
+    public async Task Index_PageSize_ComesFromTheCmsPageLengthSetting_AndThePagerKeepsTheFilter()
+    {
+        var controller = Build();
+        _settings.GetIntAsync(SettingKeys.CmsPageLength).Returns(7);
+        _lists.GetIndexAsync("year 6", true, 2, 7, Arg.Any<CancellationToken>())
+            .Returns(new MailingListIndexResult(
+                new AdminListPage<MailingListSummary>([Summary(total: 1)], 9, 2, 7), Unfiltered: 30));
+
+        var model = IndexModel(await controller.Index("year 6", true, 2, CancellationToken.None));
+
+        Assert.Equal(2, model.Lists.Page);
+        Assert.Equal(2, model.Lists.TotalPages);
+        Assert.Equal("/admin/notifications/lists?q=year%206&closed=true&page=1", model.PageUrl(1));
+    }
+
+    [Fact]
+    public async Task Index_PagerLink_WithNoFilter_CarriesOnlyThePage()
+    {
+        _lists.GetIndexAsync(null, false, 1, 20, Arg.Any<CancellationToken>())
+            .Returns(new MailingListIndexResult(new AdminListPage<MailingListSummary>([], 0, 1, 20), 0));
+
+        var model = IndexModel(await Build().Index(null, false, 1, CancellationToken.None));
+
+        Assert.Equal("/admin/notifications/lists?page=3", model.PageUrl(3));
     }
 
     private static MailingListIndexViewModel IndexModel(IActionResult result) =>

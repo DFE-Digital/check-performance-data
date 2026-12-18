@@ -40,8 +40,8 @@ public sealed class EmailTemplateArchivedListTests(PostgresFixture fixture) : IA
     private async Task<IReadOnlyList<EmailTemplateSummary>> ListAsync(TemplateListFilter filter)
     {
         await using var ctx = fixture.CreateContext();
-        var all = await new EmailTemplateService(ctx).GetListAsync(filter);
-        return all.Where(t => t.Id == _activeId || t.Id == _archivedId).ToList();
+        var all = await new EmailTemplateService(ctx).GetListAsync(filter, 1, 10_000);
+        return all.Items.Where(t => t.Id == _activeId || t.Id == _archivedId).ToList();
     }
 
     [Fact]

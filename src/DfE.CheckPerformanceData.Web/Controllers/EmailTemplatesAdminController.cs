@@ -1,3 +1,4 @@
+using DfE.CheckPerformanceData.Application.Settings;
 using DfE.CheckPerformanceData.Application.Admin;
 using DfE.CheckPerformanceData.Application.CurrentUser;
 using DfE.CheckPerformanceData.Application.Notifications;
@@ -20,16 +21,18 @@ public sealed class EmailTemplatesAdminController(
     IEmailTemplatePreviewService previews,
     IAdminAccessPolicy adminAccess,
     ICurrentUserService currentUser,
+    ISettingService settings,
     IOptions<NotifySettings> notifySettings) : Controller
 {
     private const string ResultBannerKey = "EmailTemplateResult";
 
     [HttpGet("/admin/notifications/templates")]
-    public async Task<IActionResult> Index(string? show, CancellationToken cancellationToken)
+    public async Task<IActionResult> Index(string? show, int page, CancellationToken cancellationToken)
     {
         var filter = TemplateListFilters.Parse(show);
-        var all = await templates.GetListAsync(filter, cancellationToken);
-        return View(new EmailTemplateIndexViewModel { Templates = all, Filter = filter });
+        var pageSize = await settings.GetIntAsync(SettingKeys.CmsPageLength);
+        var rows = await templates.GetListAsync(filter, page, pageSize, cancellationToken);
+        return View(new EmailTemplateIndexViewModel { Templates = rows, Filter = filter });
     }
 
     [HttpGet("/admin/notifications/templates/new")]

@@ -39,12 +39,39 @@ public sealed class MailingListAdminViewRenderTests
             JoinedLast7Days = last7, JoinedLast30Days = last30, CreatedAtUtc = DateTime.UtcNow
         };
 
+    private static AdminListPage<MailingListSummary> Page(params MailingListSummary[] rows) =>
+        new(rows, rows.Length, 1, 20);
+
+    [Fact]
+    public async Task Index_WithMoreThanOnePage_ShowsAPagerThatKeepsTheSearchAndClosedFilter()
+    {
+        var model = new MailingListIndexViewModel
+        {
+            Lists = new AdminListPage<MailingListSummary>([Summary()], Total: 45, Page: 2, PageSize: 20),
+            SuppressedCount = 0, AllListsCount = 45, Query = "ks", ShowClosed = true
+        };
+
+        var html = await RenderAsync("Index", model);
+
+        Assert.Contains("govuk-pagination", html);
+        Assert.Contains("href=\"/admin/notifications/lists?q=ks&amp;closed=true&amp;page=3\" rel=\"next\"", html);
+        Assert.Contains("href=\"/admin/notifications/lists?q=ks&amp;closed=true&amp;page=1\" rel=\"prev\"", html);
+    }
+
+    [Fact]
+    public async Task Index_WithOnePage_ShowsNoPager()
+    {
+        var html = await RenderAsync("Index", new MailingListIndexViewModel { Lists = Page(Summary()), SuppressedCount = 0 });
+
+        Assert.DoesNotContain("govuk-pagination", html);
+    }
+
     [Fact]
     public async Task Index_ShowsTheTotalAsTheHeadline_AndAnOpenOrClosedTag()
     {
         var model = new MailingListIndexViewModel
         {
-            Lists = [Summary(total: 12, isActive: true), Summary(key: "closed", name: "Closed list", isActive: false)],
+            Lists = Page(Summary(total: 12, isActive: true), Summary(key: "closed", name: "Closed list", isActive: false)),
             SuppressedCount = 0
         };
 
@@ -58,7 +85,7 @@ public sealed class MailingListAdminViewRenderTests
     [Fact]
     public async Task Index_WithNoLists_OffersToCreateOne()
     {
-        var html = await RenderAsync("Index", new MailingListIndexViewModel { Lists = [], SuppressedCount = 0 });
+        var html = await RenderAsync("Index", new MailingListIndexViewModel { Lists = Page(), SuppressedCount = 0 });
 
         Assert.Contains("There are no mailing lists yet.", html);
         Assert.Contains("/admin/notifications/lists/new", html);
@@ -69,7 +96,7 @@ public sealed class MailingListAdminViewRenderTests
     {
         var model = new MailingListIndexViewModel
         {
-            Lists = [Summary()], SuppressedCount = 0, AllListsCount = 1, Query = "ks", ShowClosed = true
+            Lists = Page(Summary()), SuppressedCount = 0, AllListsCount = 1, Query = "ks", ShowClosed = true
         };
 
         var html = await RenderAsync("Index", model);
@@ -87,7 +114,7 @@ public sealed class MailingListAdminViewRenderTests
     {
         var model = new MailingListIndexViewModel
         {
-            Lists = [], SuppressedCount = 0, AllListsCount = 3, Query = "zzz"
+            Lists = Page(), SuppressedCount = 0, AllListsCount = 3, Query = "zzz"
         };
 
         var html = await RenderAsync("Index", model);
@@ -136,7 +163,7 @@ public sealed class MailingListAdminViewRenderTests
     [Fact]
     public async Task Index_ShowsTheSuppressedAddressesLinkWithItsCount()
     {
-        var model = new MailingListIndexViewModel { Lists = [], SuppressedCount = 4 };
+        var model = new MailingListIndexViewModel { Lists = Page(), SuppressedCount = 4 };
 
         var html = await RenderAsync("Index", model);
 
@@ -303,11 +330,9 @@ public sealed class MailingListAdminViewRenderTests
     {
         var model = new MailingListIndexViewModel
         {
-            Lists =
-            [
+            Lists = Page(
                 Summary(key: "asks", name: "Asks list") with { NameCollection = NameCollection.Required },
-                Summary(key: "none", name: "None list") with { NameCollection = NameCollection.None }
-            ],
+                Summary(key: "none", name: "None list") with { NameCollection = NameCollection.None }),
             SuppressedCount = 0
         };
 

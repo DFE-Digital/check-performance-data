@@ -24,22 +24,39 @@ public sealed class EmailTemplateIndexViewRenderTests
 
     private static Task<string> RenderAsync(TemplateListFilter filter, params EmailTemplateSummary[] templates) =>
         RazorPartialRenderer.RenderAsync(ViewPath,
-            new EmailTemplateIndexViewModel { Templates = templates, Filter = filter },
-            configureServices: services =>
+            new EmailTemplateIndexViewModel { Templates = new AdminListPage<EmailTemplateSummary>(templates, templates.Length, 1, 20), Filter = filter },
+            configureServices: Services);
+
+    private static void Services(IServiceCollection services)
+    {
+        // The page shows the Notify service line through a view component.
+        var runtime = Substitute.For<INotifyRuntime>();
+        runtime.GetStateAsync(Arg.Any<CancellationToken>()).Returns(new NotifyRuntimeState(
+            Mode: NotifyMode.Live, KeySource: ValueSource.Configuration, KeyName: null, KeyLast4: null,
+            TemplateId: null, TemplateIdSource: ValueSource.None,
+            ReplyToId: null, ReplyToIdSource: ValueSource.None,
+            SendingEnabled: true, ServiceLabel: "Test service", ConfiguredValueWarnings: [],
+            DirectSends: DirectSendBehaviour.Send, Outbox: OutboxBehaviour.Send));
+        services.AddSingleton(runtime);
+        var access = Substitute.For<IAdminAccessPolicy>();
+        access.CanAccessAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<string>()).Returns(true);
+        services.AddSingleton(access);
+    }
+
+    [Fact]
+    public async Task WithMoreThanOnePage_ThePagerKeepsTheFilter_AndTheCountIsTheTotal()
+    {
+        var html = await RazorPartialRenderer.RenderAsync(ViewPath,
+            new EmailTemplateIndexViewModel
             {
-                // The page shows the Notify service line through a view component.
-                var runtime = Substitute.For<INotifyRuntime>();
-                runtime.GetStateAsync(Arg.Any<CancellationToken>()).Returns(new NotifyRuntimeState(
-                    Mode: NotifyMode.Live, KeySource: ValueSource.Configuration, KeyName: null, KeyLast4: null,
-                    TemplateId: null, TemplateIdSource: ValueSource.None,
-                    ReplyToId: null, ReplyToIdSource: ValueSource.None,
-                    SendingEnabled: true, ServiceLabel: "Test service", ConfiguredValueWarnings: [],
-                    DirectSends: DirectSendBehaviour.Send, Outbox: OutboxBehaviour.Send));
-                services.AddSingleton(runtime);
-                var access = Substitute.For<IAdminAccessPolicy>();
-                access.CanAccessAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<string>()).Returns(true);
-                services.AddSingleton(access);
-            });
+                Templates = new AdminListPage<EmailTemplateSummary>([Template("Digest")], Total: 41, Page: 1, PageSize: 20),
+                Filter = TemplateListFilter.Archived
+            },
+            configureServices: Services);
+
+        Assert.Contains("Showing 41 archived templates", html);
+        Assert.Contains("href=\"/admin/notifications/templates?show=archived&amp;page=2\" rel=\"next\"", html);
+    }
 
     [Fact]
     public async Task TheFilterIsAGetFormWithThreeRadios_AndTheChosenOneChecked()

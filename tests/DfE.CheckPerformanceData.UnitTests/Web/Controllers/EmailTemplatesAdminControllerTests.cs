@@ -27,12 +27,14 @@ public sealed class EmailTemplatesAdminControllerTests
     private readonly IEmailTemplatePreviewService _previews = Substitute.For<IEmailTemplatePreviewService>();
     private readonly IAdminAccessPolicy _adminAccess = Substitute.For<IAdminAccessPolicy>();
     private readonly ICurrentUserService _currentUser = Substitute.For<ICurrentUserService>();
+    private readonly ISettingService _settings = Substitute.For<ISettingService>();
 
     public EmailTemplatesAdminControllerTests()
     {
         _templates.ValidateDetails(Arg.Any<string?>(), Arg.Any<string?>())
             .Returns(call => EmailTemplateDetailsRules.Validate(call.ArgAt<string?>(0), call.ArgAt<string?>(1)));
         _currentUser.UserId.Returns("admin-1");
+        _settings.GetIntAsync(SettingKeys.CmsPageLength).Returns(20);
         // The schedule extras come from the service (tested there). The default here is a context
         // worked out from the version, with no warning.
         _templates.GetScheduleContextAsync(
@@ -54,7 +56,7 @@ public sealed class EmailTemplatesAdminControllerTests
             .Returns(canPublish);
 
         var controller = new EmailTemplatesAdminController(
-            _templates, _previews, _adminAccess, _currentUser,
+            _templates, _previews, _adminAccess, _currentUser, _settings,
             Options.Create(new NotifySettings { ApiKey = "x", GenericEmailTemplateId = Guid.NewGuid().ToString() }));
 
         var httpContext = new DefaultHttpContext
@@ -208,18 +210,21 @@ public sealed class EmailTemplatesAdminControllerTests
 
     // ── Index ────────────────────────────────────────────────────────────────
 
+    private static AdminListPage<EmailTemplateSummary> PageOf(params EmailTemplateSummary[] rows) =>
+        new(rows, rows.Length, 1, 20);
+
     [Fact]
     public async Task Index_ListsActiveTemplatesByDefault()
     {
         var id = Guid.NewGuid();
-        _templates.GetListAsync(TemplateListFilter.Active, Arg.Any<CancellationToken>())
-            .Returns([Summary(id)]);
+        _templates.GetListAsync(TemplateListFilter.Active, 1, 20, Arg.Any<CancellationToken>())
+            .Returns(PageOf(Summary(id)));
 
-        var result = await Sut().Index(null, CancellationToken.None);
+        var result = await Sut().Index(null, 1, CancellationToken.None);
 
         var view = Assert.IsType<ViewResult>(result);
         var model = Assert.IsType<EmailTemplateIndexViewModel>(view.Model);
-        Assert.Single(model.Templates);
+        Assert.Single(model.Templates.Items);
         Assert.Equal(TemplateListFilter.Active, model.Filter);
     }
 
@@ -229,27 +234,47 @@ public sealed class EmailTemplatesAdminControllerTests
     [InlineData("active", TemplateListFilter.Active)]
     public async Task Index_AsksForTheChosenFilter(string show, TemplateListFilter expected)
     {
-        _templates.GetListAsync(expected, Arg.Any<CancellationToken>())
-            .Returns([Summary(Guid.NewGuid())]);
+        _templates.GetListAsync(expected, 1, 20, Arg.Any<CancellationToken>())
+            .Returns(PageOf(Summary(Guid.NewGuid())));
 
-        var result = await Sut().Index(show, CancellationToken.None);
+        var result = await Sut().Index(show, 1, CancellationToken.None);
 
         var model = Assert.IsType<EmailTemplateIndexViewModel>(Assert.IsType<ViewResult>(result).Model);
         Assert.Equal(expected, model.Filter);
-        await _templates.Received(1).GetListAsync(expected, Arg.Any<CancellationToken>());
+        await _templates.Received(1).GetListAsync(expected, 1, 20, Arg.Any<CancellationToken>());
     }
 
     [Fact]
     public async Task Index_WithAnInvalidFilter_FallsBackToActive()
     {
-        _templates.GetListAsync(TemplateListFilter.Active, Arg.Any<CancellationToken>())
-            .Returns([]);
+        _templates.GetListAsync(TemplateListFilter.Active, 1, 20, Arg.Any<CancellationToken>())
+            .Returns(PageOf());
 
-        var result = await Sut().Index("nonsense", CancellationToken.None);
+        var result = await Sut().Index("nonsense", 1, CancellationToken.None);
 
         var model = Assert.IsType<EmailTemplateIndexViewModel>(Assert.IsType<ViewResult>(result).Model);
         Assert.Equal(TemplateListFilter.Active, model.Filter);
-        await _templates.Received(1).GetListAsync(TemplateListFilter.Active, Arg.Any<CancellationToken>());
+        await _templates.Received(1).GetListAsync(TemplateListFilter.Active, 1, 20, Arg.Any<CancellationToken>());
+    }
+
+    // The service pages and clamps (AdminListPagingTests). The controller passes the page asked for
+    // and the CMS:PageLength setting.
+    [Theory]
+    [InlineData(7)]
+    [InlineData(50)]
+    public async Task Index_PageSize_ComesFromTheCmsPageLengthSetting(int configured)
+    {
+        _settings.GetIntAsync(SettingKeys.CmsPageLength).Returns(configured);
+        _templates.GetListAsync(TemplateListFilter.All, 3, configured, Arg.Any<CancellationToken>())
+            .Returns(new AdminListPage<EmailTemplateSummary>([Summary(Guid.NewGuid())], 200, 3, configured));
+
+        var result = await Sut().Index("all", 3, CancellationToken.None);
+
+        var model = Assert.IsType<EmailTemplateIndexViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Equal(3, model.Templates.Page);
+        Assert.Equal(200, model.Templates.Total);
+        Assert.Equal("Showing 200 templates", model.CountText);
+        Assert.Equal("/admin/notifications/templates?show=all&page=4", model.PageUrl(4));
     }
 
     // ── Create ───────────────────────────────────────────────────────────────

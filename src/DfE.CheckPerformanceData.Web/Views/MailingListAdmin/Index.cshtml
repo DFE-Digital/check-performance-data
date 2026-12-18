@@ -57,7 +57,7 @@
     </div>
 </form>
 
-@if (Model.Lists.Count == 0)
+@if (Model.Lists.Total == 0)
 {
     <p class="govuk-body">@(Model.AllListsCount == 0 ? "There are no mailing lists yet." : "No mailing lists match your search.")</p>
 }
@@ -78,7 +78,7 @@ else
             </tr>
         </thead>
         <tbody class="govuk-table__body">
-            @foreach (var list in Model.Lists)
+            @foreach (var list in Model.Lists.Items)
             {
                 <tr class="govuk-table__row">
                     <td class="govuk-table__cell">
@@ -112,4 +112,11 @@ else
             }
         </tbody>
     </table>
+
+    @await Component.InvokeAsync("Pager", new
+    {
+        currentPage = Model.Lists.Page,
+        totalPages = Model.Lists.TotalPages,
+        urlBuilder = (Func<int, string>)Model.PageUrl
+    })
 }

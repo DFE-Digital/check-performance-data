@@ -108,6 +108,29 @@ public sealed class ImpersonationContextMiddlewareTests
         AssertHeldThroughTheAction(events);
     }
 
+    [Fact]
+    public async Task Marked_read_gives_the_action_a_session_that_refuses_a_write()
+    {
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            RunAsync(HttpMethods.Get, "Observability", "Stream", marked: true,
+                inAction: c => c.Session.Set("key", [1])));
+    }
+
+    [Fact]
+    public async Task Unmarked_read_gives_the_action_a_session_that_accepts_a_write()
+    {
+        byte[]? stored = null;
+
+        await RunAsync(HttpMethods.Get, "Observability", "Index", marked: false,
+            inAction: c =>
+            {
+                c.Session.Set("key", [1]);
+                c.Session.TryGetValue("key", out stored);
+            });
+
+        Assert.Equal([1], stored);
+    }
+
     private static void AssertHeldThroughTheAction(List<string> events)
     {
         Assert.Equal(1, events.Count(e => e == "release"));
@@ -117,7 +140,8 @@ public sealed class ImpersonationContextMiddlewareTests
     }
 
     private static async Task<List<string>> RunAsync(
-        string method, string controller, string action, bool marked, bool impersonating = false)
+        string method, string controller, string action, bool marked, bool impersonating = false,
+        Action<HttpContext>? inAction = null)
     {
         var events = new List<string>();
         var protection = new EphemeralDataProtectionProvider();
@@ -151,9 +175,10 @@ public sealed class ImpersonationContextMiddlewareTests
                 new("active-generation", new("7654321", "100002", 4, 11)), default);
         }
 
-        var middleware = new ImpersonationContextMiddleware(_ =>
+        var middleware = new ImpersonationContextMiddleware(actionContext =>
         {
             events.Add("action");
+            inAction?.Invoke(actionContext);
             return Task.CompletedTask;
         });
         await middleware.InvokeAsync(context, sessionService, new RecordingSessionLock(events),

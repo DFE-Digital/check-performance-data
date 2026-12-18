@@ -112,6 +112,8 @@ public sealed class ImpersonationContextMiddleware(RequestDelegate next)
         {
             // The response stays open, so the lock must not wait for it to end.
             await context.Session.CommitAsync(context.RequestAborted);
+            var unlocked = context.Features.GetRequiredFeature<ISessionFeature>();
+            unlocked.Session = new LongLivedReadSession(unlocked.Session);
             await lease.DisposeAsync();
         }
 

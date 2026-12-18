@@ -256,7 +256,7 @@
                     <td class="govuk-table__cell">
                         @if (Model.CanOpenSends)
                         {
-                            <a class="govuk-link" href="/admin/notifications/sends/@send.SendId">@send.Subject</a>
+                            <a class="govuk-link" href="/admin/notifications/sends/@send.SendId">@send.Subject<span class="govuk-visually-hidden"> sent @send.CreatedAtUtc.ToString("d MMMM yyyy HH:mm", CultureInfo.InvariantCulture) UTC</span></a>
                         }
                         else
                         {
@@ -591,7 +591,7 @@ else
                     <td class="govuk-table__cell">
                         @if (Model.CanOpenSends)
                         {
-                            <a class="govuk-link" href="/admin/notifications/sends/@row.SendId">@row.Subject</a>
+                            <a class="govuk-link" href="/admin/notifications/sends/@row.SendId">@row.Subject<span class="govuk-visually-hidden"> sent @row.CreatedAtUtc.ToString("d MMMM yyyy HH:mm", CultureInfo.InvariantCulture) UTC</span></a>
                         }
                         else
                         {
@@ -629,7 +629,7 @@ else
                             // the same word the send history uses for it — see
                             // NotificationSendProgresses.
                             var progress = NotificationSendProgresses.Derive(
-                                row.Cancelled ? DateTime.UtcNow : null, row.Pending, row.InFlight,
+                                row.Cancelled ? Model.NowUtc : null, row.Pending, row.InFlight,
                                 row.Delivery.Attempted + row.Skipped, row.HeldWaiting);
                         }
                         <strong class="govuk-tag @NotificationSendDisplay.ProgressTag(progress)">

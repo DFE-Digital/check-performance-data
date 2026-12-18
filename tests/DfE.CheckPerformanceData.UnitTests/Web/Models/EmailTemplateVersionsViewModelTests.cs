@@ -23,7 +23,7 @@ public sealed class EmailTemplateVersionsViewModelTests
     {
         var v1 = Version(1, publishFromUtc: null);
         var v2 = Version(2, publishFromUtc: Now.AddMinutes(-1));
-        var model = new EmailTemplateVersionsViewModel { Id = Guid.NewGuid(), Name = "T", Versions = [v2, v1] };
+        var model = new EmailTemplateVersionsViewModel { NowUtc = DateTime.UtcNow, Id = Guid.NewGuid(), Name = "T", Versions = [v2, v1] };
 
         Assert.False(model.IsDraft(v1));
         Assert.False(model.IsDraft(v2));
@@ -34,7 +34,7 @@ public sealed class EmailTemplateVersionsViewModelTests
     {
         var v1 = Version(1, publishFromUtc: Now.AddMinutes(-1));
         var v2 = Version(2, publishFromUtc: null);
-        var model = new EmailTemplateVersionsViewModel { Id = Guid.NewGuid(), Name = "T", Versions = [v2, v1] };
+        var model = new EmailTemplateVersionsViewModel { NowUtc = DateTime.UtcNow, Id = Guid.NewGuid(), Name = "T", Versions = [v2, v1] };
 
         Assert.True(model.IsDraft(v2));
         Assert.False(model.IsDraft(v1));
@@ -43,7 +43,7 @@ public sealed class EmailTemplateVersionsViewModelTests
     [Fact]
     public void WithNoVersions_NothingIsTheDraft()
     {
-        var model = new EmailTemplateVersionsViewModel { Id = Guid.NewGuid(), Name = "T", Versions = [] };
+        var model = new EmailTemplateVersionsViewModel { NowUtc = DateTime.UtcNow, Id = Guid.NewGuid(), Name = "T", Versions = [] };
 
         Assert.False(model.IsDraft(Version(1, publishFromUtc: null)));
     }

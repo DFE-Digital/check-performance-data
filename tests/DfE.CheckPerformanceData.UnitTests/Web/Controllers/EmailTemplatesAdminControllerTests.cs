@@ -30,6 +30,17 @@ public sealed class EmailTemplatesAdminControllerTests
     public EmailTemplatesAdminControllerTests()
     {
         _currentUser.UserId.Returns("admin-1");
+        // The schedule extras come from the service (tested there). The default here is a context
+        // worked out from the version, with no warning.
+        _templates.GetScheduleContextAsync(
+                Arg.Any<Guid>(), Arg.Any<EmailTemplateVersionDto>(), Arg.Any<DateTime?>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                var version = call.Arg<EmailTemplateVersionDto>();
+                var now = DateTime.UtcNow;
+                return new TemplateScheduleContext(
+                    now, !version.IsLive && version.PublishFromUtc is { } from && from > now, null);
+            });
         _templates.CheckTemplateArchiveAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>())
             .Returns(new TemplateArchiveOutcome { Status = TemplateArchiveStatus.Allowed });
     }
@@ -921,12 +932,13 @@ public sealed class EmailTemplatesAdminControllerTests
     public async Task Schedule_WarnsWhenNothingWouldFollowTheLiveVersion()
     {
         var id = Guid.NewGuid();
-        var endUtc = DateTime.UtcNow.AddDays(1);
-        var live = Published(versionId: 1) with { PublishToUtc = endUtc };
+        var live = Published(versionId: 1) with { PublishToUtc = DateTime.UtcNow.AddDays(1) };
         _templates.GetDetailAsync(id, Arg.Any<CancellationToken>()).Returns(new EmailTemplateDetail { Summary = Summary(id) });
         _templates.GetVersionAsync(id, 1, Arg.Any<CancellationToken>()).Returns(live);
-        _templates.GetVersionsAsync(id, Arg.Any<CancellationToken>()).Returns((IReadOnlyList<EmailTemplateVersionDto>)[live]);
-
+        // The service decides the warning (EmailTemplateScheduleContextTests); the page shows it.
+        _templates.GetScheduleContextAsync(id, live, live.PublishToUtc, Arg.Any<CancellationToken>())
+            .Returns(new TemplateScheduleContext(
+                DateTime.UtcNow, false, "No other version will be used after this one stops. Emails will not be sent."));
         var result = await Sut().Schedule(id, 1, CancellationToken.None);
 
         var model = Assert.IsType<EmailTemplateScheduleViewModel>(Assert.IsType<ViewResult>(result).Model);

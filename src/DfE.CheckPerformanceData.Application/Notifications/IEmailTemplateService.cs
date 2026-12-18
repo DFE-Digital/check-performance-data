@@ -128,6 +128,18 @@ public interface IEmailTemplateService
         string name, string? description, string trigger, string? userId,
         CancellationToken cancellationToken = default);
 
+    /// <summary>The service's clock, so a page that shows a version's status uses the same instant
+    /// the service decides with.</summary>
+    DateTime GetNowUtc();
+
+    /// <summary>Works out the schedule page's extras for a version. <paramref name="proposedEndUtc"/>
+    /// is the end being considered for a live version, or null. When it is set, the warning says
+    /// whether ending the version then leaves nothing in use (resolved with the public resolver
+    /// over this template's windows).</summary>
+    Task<TemplateScheduleContext> GetScheduleContextAsync(
+        Guid templateId, EmailTemplateVersionDto version, DateTime? proposedEndUtc,
+        CancellationToken cancellationToken = default);
+
     /// <summary>Renames or re-describes a template. Key and trigger are immutable.</summary>
     Task<bool> UpdateDetailsAsync(
         Guid templateId, string name, string? description, string? userId,

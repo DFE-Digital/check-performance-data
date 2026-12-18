@@ -36,7 +36,7 @@ public sealed class EmailTemplateVersionsViewRenderTests
     private static Task<string> RenderAsync(bool canManage, params EmailTemplateVersionDto[] versions) =>
         RazorPartialRenderer.RenderAsync(ViewPath, new EmailTemplateVersionsViewModel
         {
-            Id = Guid.NewGuid(),
+            NowUtc = DateTime.UtcNow, Id = Guid.NewGuid(),
             Name = "Page published",
             Versions = versions,
             CanManageDates = canManage
@@ -122,7 +122,7 @@ public sealed class EmailTemplateVersionsViewRenderTests
 
     private static EmailTemplateVersionsViewModel ArchivedModel(params EmailTemplateVersionDto[] versions) => new()
     {
-        Id = Guid.NewGuid(),
+        NowUtc = DateTime.UtcNow, Id = Guid.NewGuid(),
         Name = "Page published",
         Versions = versions,
         CanManageDates = true,
@@ -158,6 +158,7 @@ public sealed class EmailTemplateVersionsViewRenderTests
     {
         var model = new EmailTemplateVersionsViewModel
         {
+            NowUtc = DateTime.UtcNow,
             Id = Guid.NewGuid(),
             Name = "Page published",
             Versions = [Version(1)],

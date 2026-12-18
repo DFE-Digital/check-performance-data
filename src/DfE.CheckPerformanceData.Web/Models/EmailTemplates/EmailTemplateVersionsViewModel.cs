@@ -8,6 +8,9 @@ public sealed record EmailTemplateVersionsViewModel
     public required string Name { get; init; }
     public required IReadOnlyList<EmailTemplateVersionDto> Versions { get; init; }
 
+    /// <summary>The instant the status of each version is worked out at, from the service.</summary>
+    public required DateTime NowUtc { get; init; }
+
     /// <summary>How many deleted versions are hidden from this list — shown as a line under the
     /// table so the gap in the version numbering is explained.</summary>
     public int DeletedCount { get; init; }

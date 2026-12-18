@@ -106,7 +106,7 @@ public sealed class EmailTemplatesAdminController(
 
         // No draft and the words of the live version: there is nothing to publish. Publishing the
         // current draft here instead could publish one that another editor started since.
-        if (detail.Draft is null && TextUnchanged(detail.Published, form.Subject, form.Body))
+        if (detail.Draft is null && EmailTemplateText.IsUnchanged(detail.Published, form.Subject, form.Body))
         {
             TempData[ResultBannerKey] = "There are no unpublished changes to publish.";
             return Redirect($"/admin/notifications/templates/{id}");
@@ -157,7 +157,7 @@ public sealed class EmailTemplatesAdminController(
             return View("Edit", await BuildEditViewModelAsync(detail, cancellationToken, form, errors));
         }
 
-        if (detail.Draft is not null || !TextUnchanged(detail.Published, form.Subject, form.Body))
+        if (detail.Draft is not null || !EmailTemplateText.IsUnchanged(detail.Published, form.Subject, form.Body))
         {
             var status = await templates.SaveDraftAtRevisionAsync(
                 id, form.Subject ?? string.Empty, form.Body ?? string.Empty, currentUser.UserId, form.Revision,
@@ -227,7 +227,7 @@ public sealed class EmailTemplatesAdminController(
 
         return View(new EmailTemplateVersionsViewModel
         {
-            Id = id, Name = detail.Summary.Name, Versions = versions,
+            Id = id, Name = detail.Summary.Name, Versions = versions, NowUtc = templates.GetNowUtc(),
             DeletedCount = deletedCount, CanManageDates = canManageDates,
             ArchivedAtUtc = detail.Summary.ArchivedAtUtc, ArchivedBy = detail.Summary.ArchivedBy,
             History = await templates.GetHistoryAsync(id, cancellationToken)
@@ -540,7 +540,7 @@ public sealed class EmailTemplatesAdminController(
             return View("Edit", await BuildEditViewModelAsync(detail, cancellationToken, form, errors));
         }
 
-        var saved = detail.Draft is not null || !TextUnchanged(detail.Published, form.Subject, form.Body);
+        var saved = detail.Draft is not null || !EmailTemplateText.IsUnchanged(detail.Published, form.Subject, form.Body);
         if (saved)
         {
             var status = await templates.SaveDraftAtRevisionAsync(
@@ -616,22 +616,11 @@ public sealed class EmailTemplatesAdminController(
         string templateName, Guid id, EmailTemplateVersionDto versionDto, CancellationToken cancellationToken,
         EmailTemplateScheduleForm? form = null, IReadOnlyList<TemplateValidationError>? errors = null)
     {
-        var now = DateTime.UtcNow;
-        var status = PageVersionStatus.Of(versionDto.IsLive, versionDto.PublishFromUtc, now);
-        var canCancel = !versionDto.IsLive && versionDto.PublishFromUtc is { } from && from > now;
-
-        string? noSuccessorWarning = null;
-        if (versionDto.IsLive)
-        {
-            var proposedEnd = form?.EndAt is { Length: > 0 } text && EmailTemplateScheduleForm.TryParseUtc(text, out var parsed, out _)
-                ? parsed
-                : versionDto.PublishToUtc;
-
-            if (proposedEnd is { } endUtc)
-            {
-                noSuccessorWarning = await NoSuccessorWarningAsync(id, versionDto.VersionId, endUtc, cancellationToken);
-            }
-        }
+        var proposedEnd = form?.EndAt is { Length: > 0 } text && EmailTemplateScheduleForm.TryParseUtc(text, out var parsed, out _)
+            ? parsed
+            : versionDto.PublishToUtc;
+        var context = await templates.GetScheduleContextAsync(id, versionDto, proposedEnd, cancellationToken);
+        var status = PageVersionStatus.Of(versionDto.IsLive, versionDto.PublishFromUtc, context.NowUtc);
 
         return new EmailTemplateScheduleViewModel
         {
@@ -642,7 +631,7 @@ public sealed class EmailTemplatesAdminController(
             IsLive = versionDto.IsLive,
             CurrentFromUtc = versionDto.PublishFromUtc,
             CurrentToUtc = versionDto.PublishToUtc,
-            CanCancel = canCancel,
+            CanCancel = context.CanCancel,
             Form = form ?? new EmailTemplateScheduleForm
             {
                 // No option preselected: GDS radios must start with nothing ticked rather than
@@ -652,26 +641,8 @@ public sealed class EmailTemplatesAdminController(
                 EndAt = EmailTemplateScheduleForm.DateTimeLocalValue(versionDto.PublishToUtc)
             },
             Errors = errors ?? [],
-            NoSuccessorWarning = noSuccessorWarning
+            NoSuccessorWarning = context.NoSuccessorWarning
         };
-    }
-
-    // Whether ending the live version at proposedEndUtc would leave anything else in use at that
-    // instant — resolved with the same public resolver CMS pages use, over this template's current
-    // windows with the version under discussion's end replaced by the value being considered.
-    private async Task<string?> NoSuccessorWarningAsync(
-        Guid id, int versionId, DateTime proposedEndUtc, CancellationToken cancellationToken)
-    {
-        var versions = await templates.GetVersionsAsync(id, cancellationToken);
-        var windows = versions
-            .Select(v => new PageVersionWindow(
-                v.VersionId, v.PublishFromUtc, v.VersionId == versionId ? proposedEndUtc : v.PublishToUtc))
-            .ToList();
-
-        var successor = LiveVersionResolver.Resolve(windows, proposedEndUtc);
-        return successor is null
-            ? "No other version will be used after this one stops. Emails that use this template will not be sent until you publish or schedule another version."
-            : null;
     }
 
     private static List<TemplateValidationError> ValidateNameAndDescription(string? name, string? description)
@@ -689,14 +660,4 @@ public sealed class EmailTemplatesAdminController(
     }
 
     private static string? NullIfBlank(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
-
-    // Whether a posted Subject/Body is the same text that is already published — used to skip
-    // creating a draft that would just be a copy of what is already live. Line endings are
-    // normalised first because a textarea can round-trip "\n" as "\r\n" with no real change.
-    private static bool TextUnchanged(EmailTemplateVersionDto? published, string? subject, string? body) =>
-        published is not null &&
-        NormaliseLineEndings(subject) == NormaliseLineEndings(published.Subject) &&
-        NormaliseLineEndings(body) == NormaliseLineEndings(published.Body);
-
-    private static string NormaliseLineEndings(string? s) => (s ?? string.Empty).Replace("\r\n", "\n");
 }

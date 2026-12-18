@@ -577,6 +577,34 @@ public sealed class EmailTemplateService(
             return outcome;
         }, cancellationToken);
 
+    public DateTime GetNowUtc() => _timeProvider.GetUtcNow().UtcDateTime;
+
+    public async Task<TemplateScheduleContext> GetScheduleContextAsync(
+        Guid templateId, EmailTemplateVersionDto version, DateTime? proposedEndUtc,
+        CancellationToken cancellationToken = default)
+    {
+        var now = GetNowUtc();
+        var canCancel = !version.IsLive && version.PublishFromUtc is { } from && from > now;
+
+        string? warning = null;
+        if (version.IsLive && proposedEndUtc is { } endUtc)
+        {
+            // The version's end is replaced by the one being considered, then the public resolver
+            // says what would be in use at that instant.
+            var versions = await GetVersionsAsync(templateId, cancellationToken);
+            var windows = versions
+                .Select(v => new PageVersionWindow(
+                    v.VersionId, v.PublishFromUtc, v.VersionId == version.VersionId ? endUtc : v.PublishToUtc))
+                .ToList();
+            if (LiveVersionResolver.Resolve(windows, endUtc) is null)
+            {
+                warning = "No other version will be used after this one stops. Emails that use this template will not be sent until you publish or schedule another version.";
+            }
+        }
+
+        return new TemplateScheduleContext(now, canCancel, warning);
+    }
+
     public async Task<Guid> CreateAsync(
         string name, string? description, string trigger, string? userId,
         CancellationToken cancellationToken = default)

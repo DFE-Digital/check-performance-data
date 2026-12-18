@@ -40,6 +40,14 @@ internal sealed class NotificationSendConfiguration : IEntityTypeConfiguration<N
         // The sends still open: the summary gather looks for finished ones on every pass.
         builder.HasIndex(x => x.CreatedAtUtc, "ix_notification_sends_open")
             .HasFilter("completed_at_utc IS NULL AND cancelled_at_utc IS NULL");
+        // The settle looks at every send not yet finished, stopped ones included, on each drain
+        // pass to find drained sends. Without this index it reads every send.
+        builder.HasIndex(x => x.Id, "ix_notification_sends_incomplete")
+            .HasFilter("completed_at_utc IS NULL");
+        // The settle also looks at every stopped send on each pass, to end rows left waiting on
+        // one. Stopped sends are few, so the index stays small.
+        builder.HasIndex(x => x.Id, "ix_notification_sends_stopped")
+            .HasFilter("cancelled_at_utc IS NOT NULL");
         builder.HasIndex(x => x.PageNodeId).HasDatabaseName("ix_notification_sends_page_node_id");
 
         // The version-deletion guard asks whether any send used a version before allowing it to be
@@ -134,6 +142,11 @@ internal sealed class NotificationSendRecipientConfiguration
         // Named, so EF keeps it apart from any other index on the column.
         builder.HasIndex(x => x.CreatedAtUtc, "ix_notification_send_recipients_pending_created_at")
             .HasFilter("status = 'Pending'");
+
+        // Rows still waiting or being sent, by send. The settle asks, for each open send, whether
+        // any such row is left. Without this index that check reads every row of the table.
+        builder.HasIndex(x => x.NotificationSendId, "ix_notification_send_recipients_in_flight")
+            .HasFilter("status IN ('Pending', 'Sending')");
 
         builder.HasIndex(x => x.NotifyMessageId)
             .HasDatabaseName("ix_notification_send_recipients_notify_message_id");

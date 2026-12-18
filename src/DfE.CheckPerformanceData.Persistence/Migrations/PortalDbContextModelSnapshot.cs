@@ -2836,8 +2836,14 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                         .HasFilter("delivery_reconciled_at_utc IS NULL")
                         .HasAnnotation("Npgsql:IndexNullSortOrder", new[] { NullSortOrder.NullsFirst, NullSortOrder.NullsLast });
 
+                    b.HasIndex(new[] { "Id" }, "ix_notification_sends_incomplete")
+                        .HasFilter("completed_at_utc IS NULL");
+
                     b.HasIndex(new[] { "CreatedAtUtc" }, "ix_notification_sends_open")
                         .HasFilter("completed_at_utc IS NULL AND cancelled_at_utc IS NULL");
+
+                    b.HasIndex(new[] { "Id" }, "ix_notification_sends_stopped")
+                        .HasFilter("cancelled_at_utc IS NOT NULL");
 
                     b.ToTable("notification_sends", (string)null);
                 });
@@ -2952,6 +2958,9 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                         .HasDatabaseName("ix_notification_send_recipients_subscriber_sent");
 
                     b.HasIndex(new[] { "ClaimedAtUtc" }, "ix_notification_send_recipients_claimed_at_utc");
+
+                    b.HasIndex(new[] { "NotificationSendId" }, "ix_notification_send_recipients_in_flight")
+                        .HasFilter("status IN ('Pending', 'Sending')");
 
                     b.HasIndex(new[] { "CreatedAtUtc" }, "ix_notification_send_recipients_pending_created_at")
                         .HasFilter("status = 'Pending'");

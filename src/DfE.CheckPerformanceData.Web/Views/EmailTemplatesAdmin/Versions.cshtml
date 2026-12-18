@@ -48,7 +48,7 @@
         </tr>
     </thead>
     <tbody class="govuk-table__body">
-        @foreach (var version in Model.Versions)
+        @foreach (var version in Model.Versions.Items)
         {
             var status = PageVersionStatus.Of(version.IsLive, version.PublishFromUtc, Model.NowUtc);
             var isDraft = Model.IsDraft(version);
@@ -128,13 +128,23 @@
     </tbody>
 </table>
 
+<div data-testid="versions-pager">
+    @await Component.InvokeAsync("Pager", new
+    {
+        currentPage = Model.Versions.Page,
+        totalPages = Model.Versions.TotalPages,
+        urlBuilder = (Func<int, string>)Model.VersionsPageUrl,
+        ariaLabel = "Versions pages"
+    })
+</div>
+
 @if (Model.DeletedCount > 0)
 {
     <p class="govuk-body">@Model.DeletedCount deleted version@(Model.DeletedCount == 1 ? "" : "s") not shown.</p>
 }
 
 <h2 class="govuk-heading-m">Template history</h2>
-@if (Model.History.Count == 0)
+@if (Model.History.Total == 0)
 {
     <p class="govuk-body">No history recorded.</p>
 }
@@ -150,7 +160,7 @@ else
             </tr>
         </thead>
         <tbody class="govuk-table__body">
-            @foreach (var entry in Model.History)
+            @foreach (var entry in Model.History.Items)
             {
                 <tr class="govuk-table__row">
                     <td class="govuk-table__cell">@entry.OccurredAtUtc.ToUtcString()</td>
@@ -160,4 +170,14 @@ else
             }
         </tbody>
     </table>
+
+    <div data-testid="history-pager">
+        @await Component.InvokeAsync("Pager", new
+        {
+            currentPage = Model.History.Page,
+            totalPages = Model.History.TotalPages,
+            urlBuilder = (Func<int, string>)Model.HistoryPageUrl,
+            ariaLabel = "Template history pages"
+        })
+    </div>
 }

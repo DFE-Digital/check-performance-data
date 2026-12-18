@@ -122,16 +122,47 @@ public sealed class EmailTemplateService(
     public async Task<IReadOnlyList<EmailTemplateVersionDto>> GetVersionsAsync(
         Guid templateId, CancellationToken cancellationToken = default)
     {
-        var rows = await dbContext.EmailTemplateVersions
-            .Where(v => v.EmailTemplateId == templateId && v.DeletedAtUtc == null)
+        var rows = await NonDeletedVersions(templateId)
             .OrderByDescending(v => v.VersionId)
             .ToListAsync(cancellationToken);
         if (rows.Count == 0) return [];
 
         var now = Now;
         var windows = rows.Select(v => new PageVersionWindow(v.VersionId, v.PublishFromUtc, v.PublishToUtc)).ToList();
+        return await WithDeleteStateAsync(rows, EmailTemplateLiveVersions.LiveAt(windows, now), now, cancellationToken);
+    }
+
+    public async Task<EmailTemplateVersionPage> GetVersionPageAsync(
+        Guid templateId, int page, int pageSize, CancellationToken cancellationToken = default)
+    {
+        // A version's state depends on the other versions. The live version is the pick over every
+        // window, and the draft is the highest version. So this reads the window of each version
+        // first: three small columns for each row. Then it reads the full rows of one page only.
+        // A row thus shows the same state on each page as it does in the full list.
+        var windows = (await EmailTemplateLiveVersions.WindowsAsync(dbContext, [templateId], cancellationToken))
+            .GetValueOrDefault(templateId, []);
+        var now = Now;
         var liveVersionId = EmailTemplateLiveVersions.LiveAt(windows, now);
 
+        // The version number is unique for each template, so it is a full order.
+        var paged = await NonDeletedVersions(templateId)
+            .OrderByDescending(v => v.VersionId)
+            .ToAdminPageAsync(page, pageSize, cancellationToken);
+        var rows = await WithDeleteStateAsync(paged.Items, liveVersionId, now, cancellationToken);
+
+        return new EmailTemplateVersionPage(
+            new AdminListPage<EmailTemplateVersionDto>(rows, paged.Total, paged.Page, paged.PageSize),
+            windows.Count == 0 ? 0 : windows.Max(w => w.VersionId));
+    }
+
+    private IQueryable<EmailTemplateVersion> NonDeletedVersions(Guid templateId) =>
+        dbContext.EmailTemplateVersions.Where(v => v.EmailTemplateId == templateId && v.DeletedAtUtc == null);
+
+    // Adds whether each version can be deleted, and how many emails used it. Only the given rows are
+    // counted, so a page of versions counts the sends of that page only.
+    private async Task<List<EmailTemplateVersionDto>> WithDeleteStateAsync(
+        IReadOnlyList<EmailTemplateVersion> rows, int? liveVersionId, DateTime now, CancellationToken cancellationToken)
+    {
         var versionIds = rows.Select(v => v.Id).ToList();
         var sendCounts = await dbContext.NotificationSends
             .Where(s => s.EmailTemplateVersionId != null && versionIds.Contains(s.EmailTemplateVersionId!.Value))
@@ -799,17 +830,19 @@ public sealed class EmailTemplateService(
         }, cancellationToken);
     }
 
-    public async Task<IReadOnlyList<EmailTemplateHistoryEntry>> GetHistoryAsync(
-        Guid templateId, CancellationToken cancellationToken = default) =>
-        await dbContext.EmailTemplateEvents
+    public Task<AdminListPage<EmailTemplateHistoryEntry>> GetHistoryPageAsync(
+        Guid templateId, int page, int pageSize, CancellationToken cancellationToken = default) =>
+        dbContext.EmailTemplateEvents
             .AsNoTracking()
             .Where(e => e.EmailTemplateId == templateId)
+            // The id breaks a tie between two events at the same instant, so each event is on one page.
             .OrderByDescending(e => e.OccurredAtUtc)
+            .ThenByDescending(e => e.Id)
             .Select(e => new EmailTemplateHistoryEntry
             {
                 OccurredAtUtc = e.OccurredAtUtc, Actor = e.Actor, Action = e.Action, Detail = e.Detail
             })
-            .ToListAsync(cancellationToken);
+            .ToAdminPageAsync(page, pageSize, cancellationToken);
 
     // Written in the same SaveChanges as the change it describes, so a history line can never exist
     // without its change, and a change can never go unrecorded.

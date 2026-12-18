@@ -43,7 +43,7 @@ public sealed class EmailTemplateHistoryTests(PostgresFixture fixture) : IAsyncL
     private async Task<List<EmailTemplateHistoryEntry>> HistoryAsync(Guid id)
     {
         await using var ctx = fixture.CreateContext();
-        return [.. await Sut(ctx).GetHistoryAsync(id)];
+        return [.. (await Sut(ctx).GetHistoryPageAsync(id, 1, 1000)).Items];
     }
 
     private async Task PublishVersionAsync(Guid id)

@@ -230,21 +230,25 @@ public sealed class EmailTemplatesAdminController(
     }
 
     [HttpGet("/admin/notifications/templates/{id:guid}/versions")]
-    public async Task<IActionResult> Versions(Guid id, CancellationToken cancellationToken)
+    public async Task<IActionResult> Versions(
+        Guid id, int versionsPage, int historyPage, CancellationToken cancellationToken)
     {
         var detail = await templates.GetDetailAsync(id, cancellationToken);
         if (detail is null) return NotFound();
 
-        var versions = await templates.GetVersionsAsync(id, cancellationToken);
+        // The versions and the history are two paged tables, each with its own page number.
+        var pageSize = await settings.GetIntAsync(SettingKeys.CmsPageLength);
+        var versions = await templates.GetVersionPageAsync(id, versionsPage, pageSize, cancellationToken);
         var deletedCount = await templates.GetDeletedVersionCountAsync(id, cancellationToken);
         var canManageDates = await adminAccess.CanAccessAsync(User, AdminNavKeys.NotificationTemplatePublish);
 
         return View(new EmailTemplateVersionsViewModel
         {
-            Id = id, Name = detail.Summary.Name, Versions = versions, NowUtc = templates.GetNowUtc(),
+            Id = id, Name = detail.Summary.Name, Versions = versions.Versions,
+            HighestVersionId = versions.HighestVersionId, NowUtc = templates.GetNowUtc(),
             DeletedCount = deletedCount, CanManageDates = canManageDates,
             ArchivedAtUtc = detail.Summary.ArchivedAtUtc, ArchivedBy = detail.Summary.ArchivedBy,
-            History = await templates.GetHistoryAsync(id, cancellationToken)
+            History = await templates.GetHistoryPageAsync(id, historyPage, pageSize, cancellationToken)
         });
     }
 

@@ -6,7 +6,13 @@ public sealed record EmailTemplateVersionsViewModel
 {
     public required Guid Id { get; init; }
     public required string Name { get; init; }
-    public required IReadOnlyList<EmailTemplateVersionDto> Versions { get; init; }
+
+    /// <summary>The page of versions to show, newest first, paged by the CMS:PageLength setting.</summary>
+    public required AdminListPage<EmailTemplateVersionDto> Versions { get; init; }
+
+    /// <summary>The highest of all the template's versions, not only of this page. 0 when there are
+    /// none.</summary>
+    public int HighestVersionId { get; init; }
 
     /// <summary>The instant the status of each version is worked out at, from the service.</summary>
     public required DateTime NowUtc { get; init; }
@@ -24,15 +30,25 @@ public sealed record EmailTemplateVersionsViewModel
     public string? ArchivedBy { get; init; }
     public bool IsArchived => ArchivedAtUtc is not null;
 
-    /// <summary>What happened to the template as a whole, newest first.</summary>
-    public IReadOnlyList<EmailTemplateHistoryEntry> History { get; init; } = [];
+    /// <summary>The page of what happened to the template as a whole, newest first.</summary>
+    public AdminListPage<EmailTemplateHistoryEntry> History { get; init; } = new([], 0, 1, AdminListPaging.DefaultPageSize);
+
+    /// <summary>The link to another page of the versions. It keeps the page of the history.</summary>
+    public string VersionsPageUrl(int page) => PageUrl(page, History.Page);
+
+    /// <summary>The link to another page of the history. It keeps the page of the versions.</summary>
+    public string HistoryPageUrl(int page) => PageUrl(Versions.Page, page);
+
+    private string PageUrl(int versionsPage, int historyPage) =>
+        $"/admin/notifications/templates/{Id}/versions?versionsPage={versionsPage}&historyPage={historyPage}";
 
     // The draft is the HIGHEST version, and only when that version has no dates — the same rule
-    // EmailTemplateService uses to decide what SaveDraftAsync updates. Scheduling version 2 leaves
+    // EmailTemplateService uses to decide what SaveDraftAsync updates. The highest version comes from
+    // every version, because the highest version is not on a later page. Scheduling version 2 leaves
     // version 1 undated-but-superseded too, so "highest undated" alone would wrongly point Edit at it
     // once version 1's own window lapses.
     public bool IsDraft(EmailTemplateVersionDto version) =>
-        Versions.Count > 0 && version.PublishFromUtc is null && version.VersionId == Versions.Max(v => v.VersionId);
+        HighestVersionId > 0 && version.PublishFromUtc is null && version.VersionId == HighestVersionId;
 
     // A stored "saved by" or "dates set by" value is a DfE Sign-in subject id — a GUID with nothing
     // readable in it — and this admin area has no directory lookup to turn one into a name. Showing

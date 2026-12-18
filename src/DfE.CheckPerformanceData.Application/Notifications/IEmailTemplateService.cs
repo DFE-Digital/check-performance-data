@@ -29,6 +29,12 @@ public interface IEmailTemplateService
     Task<EmailTemplateVersionDto?> GetVersionAsync(
         Guid templateId, int versionId, CancellationToken cancellationToken = default);
 
+    /// <summary>One page of the template's versions, newest first. The live version and the draft
+    /// are worked out over every version, so a row shows the same state on each page. A page out of
+    /// range shows the nearest page.</summary>
+    Task<EmailTemplateVersionPage> GetVersionPageAsync(
+        Guid templateId, int page, int pageSize, CancellationToken cancellationToken = default);
+
     /// <summary>
     /// The version an administrator is working on: the highest one if it is unpublished, otherwise
     /// a fresh copy of the published one. Never returns the published version itself for editing,
@@ -116,9 +122,10 @@ public interface IEmailTemplateService
     Task<TemplateRestoreOutcome> RestoreTemplateAsync(
         Guid templateId, string? userId, CancellationToken cancellationToken = default);
 
-    /// <summary>What happened to the template as a whole, newest first. Works for archived templates.</summary>
-    Task<IReadOnlyList<EmailTemplateHistoryEntry>> GetHistoryAsync(
-        Guid templateId, CancellationToken cancellationToken = default);
+    /// <summary>One page of what happened to the template as a whole, newest first. Works for
+    /// archived templates. A page out of range shows the nearest page.</summary>
+    Task<AdminListPage<EmailTemplateHistoryEntry>> GetHistoryPageAsync(
+        Guid templateId, int page, int pageSize, CancellationToken cancellationToken = default);
 
     /// <summary>How many versions of this template are deleted and so hidden from the history —
     /// shown as a line under the table so the gap in the numbering is explained.</summary>

@@ -18,12 +18,20 @@ public sealed class EmailTemplateVersionsViewModelTests
         Subject = "S", Body = "B", MinorVersion = 0, CreatedAtUtc = Now, CreatedBy = "admin"
     };
 
+    private static AdminListPage<T> OnePage<T>(params T[] items) => new(items, items.Length, 1, 20);
+
+    private static EmailTemplateVersionsViewModel Model(params EmailTemplateVersionDto[] versions) => new()
+    {
+        NowUtc = DateTime.UtcNow, Id = Guid.NewGuid(), Name = "T", Versions = OnePage(versions),
+        HighestVersionId = versions.Length == 0 ? 0 : versions.Max(v => v.VersionId)
+    };
+
     [Fact]
     public void AfterPublishingV2_V1IsNotTheDraft()
     {
         var v1 = Version(1, publishFromUtc: null);
         var v2 = Version(2, publishFromUtc: Now.AddMinutes(-1));
-        var model = new EmailTemplateVersionsViewModel { NowUtc = DateTime.UtcNow, Id = Guid.NewGuid(), Name = "T", Versions = [v2, v1] };
+        var model = Model(v2, v1);
 
         Assert.False(model.IsDraft(v1));
         Assert.False(model.IsDraft(v2));
@@ -34,7 +42,7 @@ public sealed class EmailTemplateVersionsViewModelTests
     {
         var v1 = Version(1, publishFromUtc: Now.AddMinutes(-1));
         var v2 = Version(2, publishFromUtc: null);
-        var model = new EmailTemplateVersionsViewModel { NowUtc = DateTime.UtcNow, Id = Guid.NewGuid(), Name = "T", Versions = [v2, v1] };
+        var model = Model(v2, v1);
 
         Assert.True(model.IsDraft(v2));
         Assert.False(model.IsDraft(v1));
@@ -43,9 +51,36 @@ public sealed class EmailTemplateVersionsViewModelTests
     [Fact]
     public void WithNoVersions_NothingIsTheDraft()
     {
-        var model = new EmailTemplateVersionsViewModel { NowUtc = DateTime.UtcNow, Id = Guid.NewGuid(), Name = "T", Versions = [] };
+        var model = Model();
 
         Assert.False(model.IsDraft(Version(1, publishFromUtc: null)));
+    }
+
+    // On a later page the highest version is not on the page. The draft is still the highest
+    // version of the template, so no row on this page is the draft.
+    [Fact]
+    public void OnALaterPage_TheHighestRowOfThePageIsNotTheDraft()
+    {
+        var v1 = Version(1, publishFromUtc: null);
+        var model = Model(v1) with { Versions = new AdminListPage<EmailTemplateVersionDto>([v1], 21, 2, 20), HighestVersionId = 21 };
+
+        Assert.False(model.IsDraft(v1));
+    }
+
+    // The page has two paged tables. Each pager's links keep the other table's page.
+    [Fact]
+    public void PageLinks_KeepTheOtherTablesPage()
+    {
+        var id = Guid.NewGuid();
+        var model = Model() with
+        {
+            Id = id,
+            Versions = new AdminListPage<EmailTemplateVersionDto>([], 60, 3, 20),
+            History = new AdminListPage<EmailTemplateHistoryEntry>([], 60, 2, 20)
+        };
+
+        Assert.Equal($"/admin/notifications/templates/{id}/versions?versionsPage=1&historyPage=2", model.VersionsPageUrl(1));
+        Assert.Equal($"/admin/notifications/templates/{id}/versions?versionsPage=3&historyPage=3", model.HistoryPageUrl(3));
     }
 
     // No directory lookup turns a stored DfE Sign-in subject id back into a name, so the version

@@ -38,9 +38,15 @@ public sealed class EmailTemplateVersionsViewRenderTests
         {
             NowUtc = DateTime.UtcNow, Id = Guid.NewGuid(),
             Name = "Page published",
-            Versions = versions,
+            Versions = OnePage(versions),
+            HighestVersionId = Highest(versions),
             CanManageDates = canManage
         });
+
+    private static AdminListPage<T> OnePage<T>(params T[] items) => new(items, items.Length, 1, 20);
+
+    private static int Highest(EmailTemplateVersionDto[] versions) =>
+        versions.Length == 0 ? 0 : versions.Max(v => v.VersionId);
 
     [Fact]
     public async Task Actions_AreOneColumn_NotSeparateColumns()
@@ -124,7 +130,8 @@ public sealed class EmailTemplateVersionsViewRenderTests
     {
         NowUtc = DateTime.UtcNow, Id = Guid.NewGuid(),
         Name = "Page published",
-        Versions = versions,
+        Versions = OnePage(versions),
+        HighestVersionId = Highest(versions),
         CanManageDates = true,
         ArchivedAtUtc = new DateTime(2026, 12, 3, 14, 0, 0, DateTimeKind.Utc),
         ArchivedBy = "someone"
@@ -161,9 +168,9 @@ public sealed class EmailTemplateVersionsViewRenderTests
             NowUtc = DateTime.UtcNow,
             Id = Guid.NewGuid(),
             Name = "Page published",
-            Versions = [Version(1)],
+            Versions = OnePage(Version(1)),
             CanManageDates = true,
-            History =
+            History = OnePage<EmailTemplateHistoryEntry>(
             [
                 new EmailTemplateHistoryEntry
                 {
@@ -180,7 +187,7 @@ public sealed class EmailTemplateVersionsViewRenderTests
                     OccurredAtUtc = new DateTime(2026, 12, 1, 9, 0, 0, DateTimeKind.Utc), Actor = null,
                     Action = EmailTemplateEventActions.Created
                 }
-            ]
+            ])
         };
 
         var html = await RenderModelAsync(model);
@@ -203,5 +210,30 @@ public sealed class EmailTemplateVersionsViewRenderTests
 
         Assert.Contains("Template history", html);
         Assert.Contains("No history recorded.", html);
+    }
+
+    // Both tables are paged. Each pager has its own name, and its links keep the other table's page.
+    [Fact]
+    public async Task TwoPagers_EachKeepTheOtherTablesPage_AndHaveTheirOwnName()
+    {
+        var id = Guid.NewGuid();
+        var history = Enumerable.Range(0, 20).Select(i => new EmailTemplateHistoryEntry
+        {
+            OccurredAtUtc = new DateTime(2026, 12, 1, 9, 0, 0, DateTimeKind.Utc), Action = EmailTemplateEventActions.Created
+        }).ToArray();
+        var model = new EmailTemplateVersionsViewModel
+        {
+            NowUtc = DateTime.UtcNow, Id = id, Name = "Page published",
+            Versions = new AdminListPage<EmailTemplateVersionDto>([Version(21)], 41, 2, 20),
+            HighestVersionId = 41,
+            History = new AdminListPage<EmailTemplateHistoryEntry>(history, 45, 3, 20)
+        };
+
+        var html = await RenderModelAsync(model);
+
+        Assert.Contains("aria-label=\"Versions pages\"", html);
+        Assert.Contains("aria-label=\"Template history pages\"", html);
+        Assert.Contains($"/admin/notifications/templates/{id}/versions?versionsPage=3&amp;historyPage=3", html);
+        Assert.Contains($"/admin/notifications/templates/{id}/versions?versionsPage=2&amp;historyPage=2", html);
     }
 }

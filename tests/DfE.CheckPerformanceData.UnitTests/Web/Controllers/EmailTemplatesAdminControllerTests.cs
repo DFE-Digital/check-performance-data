@@ -776,13 +776,37 @@ public sealed class EmailTemplatesAdminControllerTests
     {
         var id = Guid.NewGuid();
         _templates.GetDetailAsync(id, Arg.Any<CancellationToken>()).Returns(new EmailTemplateDetail { Summary = Summary(id) });
-        _templates.GetVersionsAsync(id, Arg.Any<CancellationToken>())
-            .Returns([Draft(versionId: 2), Draft(versionId: 1)]);
+        GivenVersionPage(id, Draft(versionId: 2), Draft(versionId: 1));
 
-        var result = await Sut().Versions(id, CancellationToken.None);
+        var result = await Sut().Versions(id, 1, 1, CancellationToken.None);
 
         var model = Assert.IsType<EmailTemplateVersionsViewModel>(Assert.IsType<ViewResult>(result).Model);
-        Assert.Equal(2, model.Versions[0].VersionId);
+        Assert.Equal(2, model.Versions.Items[0].VersionId);
+        Assert.Equal(2, model.HighestVersionId);
+    }
+
+    private void GivenVersionPage(Guid id, params EmailTemplateVersionDto[] versions) =>
+        _templates.GetVersionPageAsync(id, Arg.Any<int>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(new EmailTemplateVersionPage(
+                new AdminListPage<EmailTemplateVersionDto>(versions, versions.Length, 1, 20),
+                versions.Length == 0 ? 0 : versions.Max(v => v.VersionId)));
+
+    // Each table asks for its own page, by the CMS:PageLength setting.
+    [Fact]
+    public async Task Versions_AsksForEachTablesOwnPage_ByThePageLengthSetting()
+    {
+        var id = Guid.NewGuid();
+        _settings.GetIntAsync(SettingKeys.CmsPageLength).Returns(7);
+        _templates.GetDetailAsync(id, Arg.Any<CancellationToken>()).Returns(new EmailTemplateDetail { Summary = Summary(id) });
+        GivenVersionPage(id, Draft(versionId: 1));
+        var history = new AdminListPage<EmailTemplateHistoryEntry>([], 30, 4, 7);
+        _templates.GetHistoryPageAsync(id, 4, 7, Arg.Any<CancellationToken>()).Returns(history);
+
+        var result = await Sut().Versions(id, 3, 4, CancellationToken.None);
+
+        await _templates.Received(1).GetVersionPageAsync(id, 3, 7, Arg.Any<CancellationToken>());
+        var model = Assert.IsType<EmailTemplateVersionsViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Same(history, model.History);
     }
 
     [Fact]
@@ -790,7 +814,7 @@ public sealed class EmailTemplatesAdminControllerTests
     {
         _templates.GetDetailAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns((EmailTemplateDetail?)null);
 
-        var result = await Sut().Versions(Guid.NewGuid(), CancellationToken.None);
+        var result = await Sut().Versions(Guid.NewGuid(), 1, 1, CancellationToken.None);
 
         Assert.IsType<NotFoundResult>(result);
     }
@@ -1211,10 +1235,10 @@ public sealed class EmailTemplatesAdminControllerTests
     {
         var id = Guid.NewGuid();
         _templates.GetDetailAsync(id, Arg.Any<CancellationToken>()).Returns(new EmailTemplateDetail { Summary = Summary(id) });
-        _templates.GetVersionsAsync(id, Arg.Any<CancellationToken>()).Returns((IReadOnlyList<EmailTemplateVersionDto>)[Draft(versionId: 2)]);
+        GivenVersionPage(id, Draft(versionId: 2));
         _templates.GetDeletedVersionCountAsync(id, Arg.Any<CancellationToken>()).Returns(3);
 
-        var result = await Sut().Versions(id, CancellationToken.None);
+        var result = await Sut().Versions(id, 1, 1, CancellationToken.None);
 
         var model = Assert.IsType<EmailTemplateVersionsViewModel>(Assert.IsType<ViewResult>(result).Model);
         Assert.Equal(3, model.DeletedCount);
@@ -1512,14 +1536,14 @@ public sealed class EmailTemplatesAdminControllerTests
     {
         var id = Guid.NewGuid();
         GivenArchivedTemplate(id);
-        _templates.GetVersionsAsync(id, Arg.Any<CancellationToken>()).Returns([Draft()]);
-        IReadOnlyList<EmailTemplateHistoryEntry> history =
+        GivenVersionPage(id, Draft());
+        var history = new AdminListPage<EmailTemplateHistoryEntry>(
         [
             new() { OccurredAtUtc = ArchivedAt, Action = EmailTemplateEventActions.Archived, Actor = "someone" }
-        ];
-        _templates.GetHistoryAsync(id, Arg.Any<CancellationToken>()).Returns(history);
+        ], 1, 1, 20);
+        _templates.GetHistoryPageAsync(id, Arg.Any<int>(), Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(history);
 
-        var result = await Sut().Versions(id, CancellationToken.None);
+        var result = await Sut().Versions(id, 1, 1, CancellationToken.None);
 
         var model = Assert.IsType<EmailTemplateVersionsViewModel>(Assert.IsType<ViewResult>(result).Model);
         Assert.True(model.IsArchived);

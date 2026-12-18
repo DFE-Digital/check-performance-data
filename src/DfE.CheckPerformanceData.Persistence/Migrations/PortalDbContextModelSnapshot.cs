@@ -2962,8 +2962,8 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                     b.HasIndex(new[] { "NotificationSendId" }, "ix_notification_send_recipients_in_flight")
                         .HasFilter("status IN ('Pending', 'Sending')");
 
-                    b.HasIndex(new[] { "CreatedAtUtc" }, "ix_notification_send_recipients_pending_created_at")
-                        .HasFilter("status = 'Pending'");
+                    b.HasIndex(new[] { "CreatedAtUtc" }, "ix_notification_send_recipients_in_flight_created_at")
+                        .HasFilter("status IN ('Pending', 'Sending')");
 
                     b.HasIndex(new[] { "ClaimedAtUtc" }, "ix_notification_send_recipients_sending")
                         .HasFilter("status = 'Sending'");

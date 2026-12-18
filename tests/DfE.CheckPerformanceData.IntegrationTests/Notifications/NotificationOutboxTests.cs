@@ -2564,14 +2564,30 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
     }
 
     [Fact]
-    public async Task Claim_ReadsTheWaitingAndInProgressRowsThroughTheirPartialIndexes()
+    public async Task Claim_ReadsTheWaitingAndInProgressRowsInOrder_WithoutSortingThem()
     {
         // History that the claim must not scan: many finished rows with an old claim time, one
         // per past send, which the full claimed_at_utc index would match for the in-progress branch.
+        // Then a large backlog of waiting rows, one per send, so a plan that reads every waiting
+        // row and sorts them costs much more than a plan that reads the oldest few in order.
         var follower = await FollowerAsync();
         await using (var seed = fixture.CreateContext())
         {
             await Sut(seed).EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null);
+            await seed.Database.ExecuteSqlInterpolatedAsync($"""
+                WITH backlog AS (
+                    INSERT INTO notification_sends
+                        (id, kind, page_node_id, subject, created_at_utc, recipient_count)
+                    SELECT gen_random_uuid(), 'PageChange', {_pageId}, 'Waiting send',
+                           now() - interval '1 hour', 1
+                    FROM generate_series(1, 2000)
+                    RETURNING id)
+                INSERT INTO notification_send_recipients
+                    (id, notification_send_id, subscriber_id, status, attempts, created_at_utc)
+                SELECT gen_random_uuid(), b.id, {follower}, 'Pending', 0,
+                       now() - interval '1 hour' + random() * interval '1 hour'
+                FROM backlog b
+                """);
             await seed.Database.ExecuteSqlInterpolatedAsync($"""
                 WITH history AS (
                     INSERT INTO notification_sends
@@ -2587,7 +2603,7 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
                        now() - interval '30 days', now() - interval '30 days'
                 FROM history h
                 """);
-            await seed.Database.ExecuteSqlRawAsync("ANALYZE notification_send_recipients");
+            await seed.Database.ExecuteSqlRawAsync("ANALYZE notification_sends, notification_send_recipients");
         }
 
         var capture = new ClaimCommandCapture();
@@ -2616,17 +2632,91 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         await tx.RollbackAsync();
         var text = string.Join(Environment.NewLine, plan);
 
-        // The waiting branch reads one of the two partial indexes on Pending rows, and the
-        // in-progress branch reads the partial index on Sending rows. The planner can also read
-        // both branches through the one partial index on Pending and Sending rows. Which it picks
-        // depends on the statistics; each of them stays small as finished rows pile up.
-        var inFlight = text.Contains("ix_notification_send_recipients_in_flight");
-        Assert.True(
-            inFlight
-                || text.Contains("ix_notification_send_recipients_claimable")
-                || text.Contains("ix_notification_send_recipients_pending_created_at"),
-            text);
-        Assert.True(inFlight || text.Contains("ix_notification_send_recipients_sending"), text);
+        // Both branches read the one partial index on waiting and in-progress rows that is kept
+        // in created_at_utc order, so the claim stops after the rows it takes. A plan that reads
+        // every waiting row (through the settle's by-send index, or a bitmap of the two branch
+        // indexes) must sort them all before the LIMIT, and shows a Sort on created_at_utc.
+        Assert.Contains("ix_notification_send_recipients_in_flight_created_at", text);
+        Assert.DoesNotMatch(@"Sort Key: r(_\d+)?\.created_at_utc", text);
         Assert.DoesNotContain("ix_notification_send_recipients_claimed_at_utc", text);
+    }
+
+    private sealed class SettleCompletionCapture : DbCommandInterceptor
+    {
+        public string? Sql { get; private set; }
+        public List<NpgsqlParameter> Parameters { get; } = [];
+
+        public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<int> result,
+            CancellationToken cancellationToken = default)
+        {
+            if (command.CommandText.Contains("SET completed_at_utc", StringComparison.Ordinal))
+            {
+                Sql = command.CommandText;
+                Parameters.Clear();
+                Parameters.AddRange(command.Parameters.Cast<NpgsqlParameter>().Select(p => p.Clone()));
+            }
+            return base.NonQueryExecutingAsync(command, eventData, result, cancellationToken);
+        }
+    }
+
+    [Fact]
+    public async Task Settle_ChecksForRowsLeft_WithoutReadingTheRowsOfFinishedSends()
+    {
+        // History the settle must not read: many finished sends, each with a sent row. The open
+        // send has one waiting row. Without a partial index on waiting and in-progress rows, the
+        // check for rows left would read the full by-send unique index, one entry per email sent.
+        var follower = await FollowerAsync();
+        await using (var seed = fixture.CreateContext())
+        {
+            await Sut(seed).EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null);
+            await seed.Database.ExecuteSqlInterpolatedAsync($"""
+                WITH history AS (
+                    INSERT INTO notification_sends
+                        (id, kind, page_node_id, subject, created_at_utc, recipient_count, completed_at_utc)
+                    SELECT gen_random_uuid(), 'PageChange', {_pageId}, 'Old send',
+                           now() - interval '30 days', 1, now() - interval '30 days'
+                    FROM generate_series(1, 2000)
+                    RETURNING id)
+                INSERT INTO notification_send_recipients
+                    (id, notification_send_id, subscriber_id, status, attempts, created_at_utc,
+                     claimed_at_utc, sent_at_utc)
+                SELECT gen_random_uuid(), h.id, {follower}, 'Sent', 1, now() - interval '30 days',
+                       now() - interval '30 days', now() - interval '30 days'
+                FROM history h
+                """);
+            await seed.Database.ExecuteSqlRawAsync("ANALYZE notification_sends, notification_send_recipients");
+        }
+
+        var capture = new SettleCompletionCapture();
+        await using (var ctx = fixture.CreateRetryingContext(capture))
+        {
+            await Sut(ctx).SettleAsync();
+        }
+        Assert.NotNull(capture.Sql);
+
+        await using var conn = new NpgsqlConnection(fixture.ConnectionString);
+        await conn.OpenAsync();
+        await using var tx = await conn.BeginTransactionAsync();
+        await using (var off = new NpgsqlCommand("SET LOCAL enable_seqscan = off", conn, tx))
+        {
+            await off.ExecuteNonQueryAsync();
+        }
+        await using var explain = new NpgsqlCommand("EXPLAIN " + capture.Sql, conn, tx);
+        explain.Parameters.AddRange(capture.Parameters.ToArray());
+        var plan = new List<string>();
+        await using (var reader = await explain.ExecuteReaderAsync())
+        {
+            while (await reader.ReadAsync()) plan.Add(reader.GetString(0));
+        }
+        await tx.RollbackAsync();
+        var text = string.Join(Environment.NewLine, plan);
+
+        // Either partial index on waiting and in-progress rows serves the check. Both hold only
+        // those rows, so the check never reads the rows of finished sends.
+        Assert.Contains("ix_notification_send_recipients_in_flight", text);
+        Assert.DoesNotContain("ux_notification_send_recipients_send_subscriber", text);
+        Assert.DoesNotContain("Seq Scan on notification_send_recipients", text);
+        Assert.Contains("ix_notification_sends_incomplete", text);
     }
 }

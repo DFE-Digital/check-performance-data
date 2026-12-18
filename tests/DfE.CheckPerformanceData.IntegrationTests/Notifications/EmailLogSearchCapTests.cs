@@ -93,14 +93,14 @@ public sealed class EmailLogSearchCapTests(PostgresFixture fixture) : IAsyncLife
 
     // With sequential scans off, the planner uses an index when one can serve the statement. A plan
     // that still scans the table means no index fits the lookup: the reconciler's two updates, and
-    // the outbox claim's oldest-pending-first order.
+    // the outbox claim's oldest-first order over waiting and in-progress rows.
     [Theory]
     [InlineData("UPDATE email_log_entries SET delivery_status = 'delivered' WHERE notify_message_id = 'm-1' AND delivery_status IS NULL",
         "ix_email_log_entries_notify_message_id")]
     [InlineData("UPDATE email_log_entries SET delivery_status = 'unknown' WHERE client_reference = 'r-1' AND outcome = 'Sent'",
         "ix_email_log_entries_client_reference")]
-    [InlineData("SELECT id FROM notification_send_recipients WHERE status = 'Pending' ORDER BY created_at_utc LIMIT 50",
-        "ix_notification_send_recipients_pending_created_at")]
+    [InlineData("SELECT id FROM notification_send_recipients WHERE status IN ('Pending', 'Sending') ORDER BY created_at_utc LIMIT 50",
+        "ix_notification_send_recipients_in_flight_created_at")]
     public async Task Lookups_UseAnIndex(string statement, string index)
     {
         Assert.Contains(index, await PlanAsync(fixture, statement));

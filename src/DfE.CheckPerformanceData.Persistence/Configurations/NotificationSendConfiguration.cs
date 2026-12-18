@@ -118,8 +118,8 @@ internal sealed class NotificationSendRecipientConfiguration
         // All rows: the claim counts the claims of the last minute across every status.
         builder.HasIndex(x => x.ClaimedAtUtc, "ix_notification_send_recipients_claimed_at_utc");
 
-        // In-progress rows only. The claim takes back a row whose lease has passed, and the settle
-        // pass ends in-progress rows of stopped sends and erased subscribers. Without this partial
+        // In-progress rows only. The settle pass ends in-progress rows of stopped sends and erased
+        // subscribers, and the claim can take back a row whose lease has passed. Without this partial
         // index, those statements would read the full claimed_at_utc index, which holds a row for
         // every email ever sent. Named, so EF keeps it apart from the index above on the same column.
         builder.HasIndex(x => x.ClaimedAtUtc, "ix_notification_send_recipients_sending")
@@ -131,21 +131,24 @@ internal sealed class NotificationSendRecipientConfiguration
             .HasDatabaseName("ux_notification_send_recipients_send_subscriber")
             .IsUnique();
 
-        // The claim query's index: pending rows, oldest first. Partial, so it stays small as the
-        // table fills with completed sends.
+        // Pending rows only, by next attempt time. Partial, so a statement that looks for waiting
+        // rows does not read the rows of completed sends. The claim reads waiting rows through
+        // the in-flight created_at_utc index below, which gives the claim its order.
         builder.HasIndex(x => new { x.Status, x.NextAttemptAtUtc })
             .HasDatabaseName("ix_notification_send_recipients_claimable")
-            .HasFilter("status = 'Pending'");
-
-        // The claim takes the oldest rows first (ORDER BY created_at_utc). Pending rows in that
-        // order, so a large backlog is read in order instead of sorted inside the claim's lock.
-        // Named, so EF keeps it apart from any other index on the column.
-        builder.HasIndex(x => x.CreatedAtUtc, "ix_notification_send_recipients_pending_created_at")
             .HasFilter("status = 'Pending'");
 
         // Rows still waiting or being sent, by send. The settle asks, for each open send, whether
         // any such row is left. Without this index that check reads every row of the table.
         builder.HasIndex(x => x.NotificationSendId, "ix_notification_send_recipients_in_flight")
+            .HasFilter("status IN ('Pending', 'Sending')");
+
+        // The claim's index: rows still waiting or being sent, oldest first. The claim takes the
+        // waiting rows and the in-progress rows whose lease has passed in one statement, ordered
+        // by created_at_utc with a LIMIT. This one index holds both kinds of row in that order, so
+        // the claim reads the oldest rows and stops. It does not read every waiting row and sort
+        // them inside its lock. Named, so EF keeps it apart from any other index on the column.
+        builder.HasIndex(x => x.CreatedAtUtc, "ix_notification_send_recipients_in_flight_created_at")
             .HasFilter("status IN ('Pending', 'Sending')");
 
         builder.HasIndex(x => x.NotifyMessageId)

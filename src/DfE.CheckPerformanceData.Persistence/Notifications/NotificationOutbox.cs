@@ -301,8 +301,9 @@ public sealed class NotificationOutbox(IPortalDbContext dbContext, TimeProvider?
             // and a row that holds a reference from an attempt with no clear answer. The drain only
             // asks Notify for them. It never sends them.
             //
-            // Each branch of the OR matches one partial index (Pending rows, Sending rows), and
-            // PostgreSQL combines them in one bitmap scan, so the claim never reads finished rows.
+            // Both branches of the OR read one partial index on Pending and Sending rows, kept in
+            // created_at_utc order. The claim reads the oldest rows and stops at the LIMIT. It never
+            // reads finished rows, and it does not sort the whole backlog inside its lock.
             // One statement, not a UNION ALL: FOR UPDATE cannot lock the rows of a UNION, and two
             // locking sub-selects would each need their own LIMIT and lose the shared ORDER BY.
             var claimed = await dbContext.Database

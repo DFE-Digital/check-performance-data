@@ -95,6 +95,27 @@ public sealed class ImpersonationSessionTests
         Assert.Equal(HttpStatusCode.OK, (await transition).StatusCode);
         Assert.True((await browser.ReadAsync()).Active);
     }
+
+    [Fact]
+    public async Task A_long_lived_read_does_not_make_the_next_request_of_the_session_wait()
+    {
+        await using var app = await BuildAsync();
+        var browser = new Browser(app.GetTestClient());
+        await browser.SendAsync(HttpMethod.Get, "/login");
+        await browser.ReadAsync();
+        var probe = app.Services.GetRequiredService<WriteProbe>();
+        var stream = new Browser(app.GetTestClient(), browser.Cookies).SendAsync(HttpMethod.Get, "/stream");
+        try
+        {
+            await probe.Entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            var next = await browser.SendAsync(HttpMethod.Get, "/read").WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(HttpStatusCode.OK, next.StatusCode);
+            Assert.False(stream.IsCompleted);
+        }
+        finally { probe.Release.TrySetResult(); }
+        Assert.Equal(HttpStatusCode.OK, (await stream).StatusCode);
+    }
+
     [Fact]
     public async Task Real_banner_encodes_manual_identifiers_and_hides_admin_and_content_editing()
     {
@@ -297,6 +318,12 @@ public sealed class ImpersonationSessionTests
             }
             return Results.Text(original.OrganisationUrn);
         }).WithMetadata(Action("ConfirmCorrect", "Submit"));
+        app.MapGet("/stream", async (HttpContext context, WriteProbe probe) =>
+        {
+            probe.Entered.TrySetResult();
+            await probe.Release.Task.WaitAsync(context.RequestAborted);
+            return Results.Ok();
+        }).WithMetadata(Action("Observability", "Stream"), new LongLivedReadResponseAttribute());
         app.MapGet("/confirm-modal", async (HttpContext context, IAntiforgery antiforgery) =>
         {
             var modal = ActivatorUtilities.CreateInstance<GovukConfirmModalTagHelper>(context.RequestServices);

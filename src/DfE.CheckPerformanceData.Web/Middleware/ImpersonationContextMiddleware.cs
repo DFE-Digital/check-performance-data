@@ -18,7 +18,7 @@ public sealed class ImpersonationContextMiddleware(RequestDelegate next)
         var binding = session.ResolveBinding(context);
         if (binding is null) { await next(context); return; }
         // Hold through MVC session commit. Writes and transitions on another replica cannot race.
-        await using var lease = await gate.AcquireAsync(binding, context.RequestAborted);
+        await using var lease = new SingleReleaseLease(await gate.AcquireAsync(binding, context.RequestAborted));
         await session.InitialiseAsync(binding, context.RequestAborted);
         using var impersonationLogScope = LogContext.PushProperty("IsImpersonating", session.IsImpersonating);
         IImpersonationPreviewStore? previewStore = null;
@@ -106,12 +106,22 @@ public sealed class ImpersonationContextMiddleware(RequestDelegate next)
             context.Items[ImpersonationSessionService.WriteAuthorisedKey] = true;
         }
 
+        var releaseBeforeAction = safeMethod && !session.IsImpersonating
+            && context.GetEndpoint()?.Metadata.GetMetadata<LongLivedReadResponseAttribute>() is not null;
+        if (releaseBeforeAction)
+        {
+            // The response stays open, so the lock must not wait for it to end.
+            await context.Session.CommitAsync(context.RequestAborted);
+            await lease.DisposeAsync();
+        }
+
         try { await next(context); }
         catch (ImpersonationWriteDeniedException) when (!context.Response.HasStarted)
         {
             context.Response.StatusCode = StatusCodes.Status403Forbidden;
             await context.Response.WriteAsync("The request does not belong to the original authenticated establishment, or the context has changed. Reload the page before making changes.");
         }
+        if (releaseBeforeAction) return;
         // MVC's session middleware is outside this scope; commit before releasing the lock.
         // The preview saves only when this request still belongs to the generation it loaded:
         // an exit or a selection change already removed that generation on every replica.
@@ -124,5 +134,13 @@ public sealed class ImpersonationContextMiddleware(RequestDelegate next)
 
         Task RecordAsync(string operation) => audit.RecordAsync(new(original.UserId,
             session.OrganisationLaestab, session.OrganisationUrn, operation, DateTime.UtcNow), context.RequestAborted);
+    }
+
+    private sealed class SingleReleaseLease(IAsyncDisposable inner) : IAsyncDisposable
+    {
+        private IAsyncDisposable? _inner = inner;
+
+        public ValueTask DisposeAsync() =>
+            Interlocked.Exchange(ref _inner, null) is { } lease ? lease.DisposeAsync() : ValueTask.CompletedTask;
     }
 }

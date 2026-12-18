@@ -3286,7 +3286,7 @@ public sealed partial class NotificationOutboxJobTests(PostgresFixture fixture) 
 
         public Task ReleaseAsync(IReadOnlyList<ClaimedRecipient> recipients, CancellationToken cancellationToken = default) =>
             releaseFails
-                ? throw new InvalidOperationException("database unavailable")
+                ? throw new InvalidOperationException($"database unavailable for {LeakedAddress}")
                 : inner.ReleaseAsync(recipients, cancellationToken);
 
         public Task<bool> IsPausedAsync(CancellationToken cancellationToken = default) =>

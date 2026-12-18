@@ -93,7 +93,9 @@ public sealed class NotificationOutboxJob(
                 // Never let a bad pass kill the loop: the rows are still in the table and the next
                 // tick will try again. A crash here would stop every notification in the service
                 // until somebody noticed the pod had gone quiet.
-                logger.LogError(ex, "Notification outbox drain failed; will retry on the next tick.");
+                logger.LogError(
+                    "Notification outbox drain failed; will retry on the next tick. {ExceptionType}: {Error}",
+                    ex.GetType().Name, SendErrorText.Redact(ex.Message));
             }
 
             try
@@ -260,9 +262,9 @@ public sealed class NotificationOutboxJob(
         }
         catch (Exception ex)
         {
-            logger.LogWarning(ex,
-                "Could not release {Count} notification rows; they are taken back when their lease expires",
-                recipients.Count);
+            logger.LogWarning(
+                "Could not release {Count} notification rows; they are taken back when their lease expires. {ExceptionType}: {Error}",
+                recipients.Count, ex.GetType().Name, SendErrorText.Redact(ex.Message));
         }
     }
 
@@ -440,9 +442,9 @@ public sealed class NotificationOutboxJob(
         }
         catch (Exception ex)
         {
-            logger.LogWarning(ex,
-                "Could not record in the email log that recipient {RecipientId} was found at GOV.UK Notify",
-                recipient.RecipientId);
+            logger.LogWarning(
+                "Could not record in the email log that recipient {RecipientId} was found at GOV.UK Notify. {ExceptionType}: {Error}",
+                recipient.RecipientId, ex.GetType().Name, SendErrorText.Redact(ex.Message));
         }
 
         logger.LogInformation(
@@ -490,9 +492,9 @@ public sealed class NotificationOutboxJob(
                     }
                     catch (Exception ex)
                     {
-                        logger.LogWarning(ex,
-                            "Could not revoke an unused unsubscribe token for recipient {RecipientId}",
-                            recipient.RecipientId);
+                        logger.LogWarning(
+                            "Could not revoke an unused unsubscribe token for recipient {RecipientId}. {ExceptionType}: {Error}",
+                            recipient.RecipientId, ex.GetType().Name, SendErrorText.Redact(ex.Message));
                     }
                 }
             }

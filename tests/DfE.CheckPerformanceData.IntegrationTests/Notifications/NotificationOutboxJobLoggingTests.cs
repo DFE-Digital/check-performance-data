@@ -119,4 +119,44 @@ public sealed partial class NotificationOutboxJobTests
         Assert.Contains(logger.Entries, e => e.Message.Contains("earlier preferences links"));
         AssertNoLogHoldsTheAddress(logger);
     }
+
+    [Fact]
+    public async Task AReleaseThatFailsWithTheAddress_IsLoggedAsAWarningWithoutIt()
+    {
+        var sendId = await SeedSendAsync(watchers: 3);
+        using var cts = new CancellationTokenSource();
+        MailerAnswersWith(() =>
+        {
+            cts.Cancel();
+            return Sent();
+        });
+        var logger = new CapturingLogger();
+        await using var services = BuildServices(logger: logger, releaseFails: true);
+
+        await NotificationOutboxJob.RunOnceAsync(services, cts.Token);
+
+        Assert.Contains(logger.Entries, e => e.Message.Contains("Could not release"));
+        AssertNoLogHoldsTheAddress(logger);
+    }
+
+    // The unexpected-failure handler passes the raw exception message to the outbox. The outbox
+    // masks it before it stores it, so the stored error never holds an address, and the type
+    // and the rest of the message stay.
+    [Fact]
+    public async Task AnUnexpectedFailureWithTheAddress_StoresAMaskedErrorThatStillSaysWhatWentWrong()
+    {
+        _mailer.SendRenderedAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
+                Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .ThrowsAsync(new InvalidOperationException($"mail loop for {LeakedAddress} stopped"));
+        var sendId = await SeedSendAsync(watchers: 1);
+        await using var services = BuildServices(logger: new CapturingLogger());
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        var stored = (await RowAsync(sendId)).LastError;
+        Assert.False(string.IsNullOrWhiteSpace(stored));
+        Assert.DoesNotContain(LeakedAddress, stored);
+        Assert.Contains("mail loop for", stored);
+    }
 }

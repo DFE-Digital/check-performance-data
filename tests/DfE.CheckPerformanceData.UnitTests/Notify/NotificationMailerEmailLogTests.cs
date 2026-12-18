@@ -437,6 +437,31 @@ public sealed class NotificationMailerEmailLogTests
         Assert.Equal("https://cpd.example.gov.uk/notifications/unsubscribe/abc", row.Personalisation["UnsubscribeUrl"]);
     }
 
+    // The welcome service skips the email while sending is off and mints no link. The skip still
+    // leaves a row, as the sign-up confirmation does on a mocked channel, so an administrator can
+    // see that the welcome was due and why it did not go.
+    [Fact]
+    public async Task LogPageFollowWelcomeNotSent_RecordsANotSentRowWithTheReasonAndNoLiveLink()
+    {
+        await Sut().LogPageFollowWelcomeNotSentAsync(
+            "alice@example.org", "Check your data", "guidance/ks4", NotifyMockReason.SendingOff);
+
+        var row = Assert.Single(_rows);
+        Assert.Equal(EmailLogSource.Module, row.Source);
+        Assert.Equal("PageFollowWelcome", row.TemplateKey);
+        Assert.Equal("Page follow welcome", row.Subject);
+        Assert.Equal("alice@example.org", row.Recipient);
+        Assert.Equal(EmailLogOutcome.NotSent, row.Outcome);
+        Assert.Equal(NotifyMockReasonSentence.For(NotifyMockReason.SendingOff), row.OutcomeDetail);
+        Assert.Null(row.NotifyMessageId);
+        Assert.Equal("Check your data", row.Personalisation["PageTitle"]);
+        Assert.Equal("https://cpd.example.gov.uk/guidance/ks4", row.Personalisation["PageUrl"]);
+        Assert.Contains(EmailLinkRedaction.Marker, row.Personalisation["UnsubscribeUrl"]?.ToString());
+        Assert.Contains(EmailLinkRedaction.Marker, row.UnsubscribeUrl);
+        await _client.DidNotReceiveWithAnyArgs().SendEmailAsync(
+            default!, default!, default!, default, default, default, default);
+    }
+
     [Fact]
     public async Task PageFollowWelcome_ALinkThatIsNotAllowed_RecordsANotSentRowNamingTheLink()
     {

@@ -40,9 +40,18 @@ public sealed class PageFollowWelcomeService(
                 .SingleOrDefaultAsync(cancellationToken);
             if (subscriber is null) return;
 
+            var page = await pages.GetNodeByIdAsync(pageNodeId);
+            if (page is null) return;
+
             // The sending switch is read again on each call. When it is off, no email goes and no
-            // link is minted, so no live link points at an email that was never sent.
-            if (!await notify.IsSendingEnabledAsync(cancellationToken)) return;
+            // link is minted, so no live link points at an email that was never sent. The skip
+            // leaves a "not sent" row in the email log, as a mocked confirmation does.
+            if (!await notify.IsSendingEnabledAsync(cancellationToken))
+            {
+                await mailer.LogPageFollowWelcomeNotSentAsync(
+                    subscriber.EmailNormalised, page.Title, page.Path, NotifyMockReason.SendingOff, cancellationToken);
+                return;
+            }
 
             // The outbox pause follows a Notify key that was rejected or a Notify outage. A welcome
             // is optional, so while the pause lasts it is skipped, not queued. Nothing is reserved
@@ -54,9 +63,6 @@ public sealed class PageFollowWelcomeService(
             {
                 return;
             }
-
-            var page = await pages.GetNodeByIdAsync(pageNodeId);
-            if (page is null) return;
 
             // One welcome for each person and page in 24 hours, so a follow, unfollow, follow loop
             // does not send a stream of emails. The wait is reserved before the send (see

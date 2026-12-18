@@ -120,6 +120,24 @@ public sealed class NotificationMailer : INotificationMailer
         return result;
     }
 
+    public Task LogPageFollowWelcomeNotSentAsync(
+        string email, string pageTitle, string pagePath, NotifyMockReason reason,
+        CancellationToken cancellationToken = default)
+    {
+        // The unsubscribe link is the masked form a stored row holds, so no token exists for an
+        // email that never went. A resend from the email log mints a live one.
+        var values = PageChangedEmailValues.ForWelcome(
+            pageTitle, pagePath, EmailLinkRedaction.UnsubscribePath(EmailLinkRedaction.Marker), _settings.LinkBaseUrl);
+        return _emailLog.TryRecordAsync(
+            new EmailLogRecord(
+                EmailLogSource.Module, PageFollowWelcomeTemplateKey, email, "Page follow welcome",
+                TemplateId: null,
+                EmailLogRecording.Snapshot(values.ToDictionary(kv => kv.Key, kv => (object)(kv.Value ?? string.Empty))),
+                PageFollowWelcomeClientReference, UnsubscribeUrl: values.GetValueOrDefault("UnsubscribeUrl"),
+                EmailLogOutcome.NotSent, NotifyMockReasonSentence.For(reason), NotifyMessageId: null),
+            _logger);
+    }
+
     public async Task<EmailResendResult> ResendPageFollowWelcomeAsync(
         string email, IReadOnlyDictionary<string, string?> personalisation,
         CancellationToken cancellationToken = default)

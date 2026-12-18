@@ -46,6 +46,16 @@ public interface INotificationMailer
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Records, without sending, that a page follow welcome was due and was skipped for
+    /// <paramref name="reason"/>. The row is "not sent" with the same sentence a mocked send gives.
+    /// The caller mints no link: the row holds a masked unsubscribe link, which the email log
+    /// replaces with a fresh one on a resend. Never throws.
+    /// </summary>
+    Task LogPageFollowWelcomeNotSentAsync(
+        string email, string pageTitle, string pagePath, NotifyMockReason reason,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Sends words already rendered from an administrator-authored template. Returns Notify's own
     /// message id on success, which is the join key for reconciling delivery status later, and null
     /// on failure — the outbox decides whether that failure is worth retrying.

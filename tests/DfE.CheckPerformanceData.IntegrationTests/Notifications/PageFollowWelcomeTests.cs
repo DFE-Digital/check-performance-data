@@ -260,7 +260,7 @@ public sealed class PageFollowWelcomeTests(PostgresFixture fixture) : IAsyncLife
             .Returns(result);
 
     [Fact]
-    public async Task Welcome_WhenSendingIsOff_SendsNoEmailAndMintsNoToken()
+    public async Task Welcome_WhenSendingIsOff_SendsNoEmailMintsNoTokenAndLogsNotSent()
     {
         await FollowAsync();
         _notify.IsSendingEnabledAsync(Arg.Any<CancellationToken>()).Returns(false);
@@ -269,6 +269,8 @@ public sealed class PageFollowWelcomeTests(PostgresFixture fixture) : IAsyncLife
 
         await _mailer.DidNotReceiveWithAnyArgs().SendPageFollowWelcomeAsync(
             default!, default!, default!, default!, default);
+        await _mailer.Received(1).LogPageFollowWelcomeNotSentAsync(
+            _email, "KS4 guidance", Arg.Any<string>(), NotifyMockReason.SendingOff, Arg.Any<CancellationToken>());
         Assert.Empty(await WelcomeTokensAsync());
     }
 

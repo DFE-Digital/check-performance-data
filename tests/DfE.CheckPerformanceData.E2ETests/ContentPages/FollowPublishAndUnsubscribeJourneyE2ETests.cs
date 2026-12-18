@@ -301,9 +301,9 @@ public sealed class FollowPublishAndUnsubscribeJourneyE2ETests(PlaywrightFixture
 
     private async Task DeleteRuleIfPresentAsync(string ruleName)
     {
-        await Page.GotoAsync($"{Fixture.BaseUrl}/admin/notifications/rules");
+        // The rules index is paged, so the rule is not always on page one.
         var row = Page.Locator("tr.govuk-table__row", new() { HasText = ruleName });
-        if (await row.CountAsync() == 0) return;
+        if (!await AdminListPager.TryGotoPageWithAsync(Page, $"{Fixture.BaseUrl}/admin/notifications/rules", row)) return;
         await row.GetByRole(AriaRole.Button, new() { Name = "Delete" }).ClickAsync();
         await Page.GetByRole(AriaRole.Button, new() { Name = "Yes, delete rule" }).ClickAsync();
         await Page.WaitForURLAsync($"{Fixture.BaseUrl}/admin/notifications/rules");

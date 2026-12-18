@@ -30,6 +30,11 @@ public sealed class PublishAndNotifyTests(PlaywrightFixture fixture) : PageTest
     private ILocator RuleRow(string ruleName) =>
         Page.Locator("tr.govuk-table__row", new() { HasText = ruleName });
 
+    // The rules index is paged, so a rule is not always on page one.
+    private Task GotoRuleAsync(string ruleName) =>
+        AdminListPager.GotoPageWithAsync(
+            Page, $"{_fixture.BaseUrl}/admin/notifications/rules", RuleRow(ruleName), $"the rule '{ruleName}'");
+
     private async Task SignInAsAdminAsync()
     {
         await AuthHelpers.ImpersonateAsAdminAsync(_fixture);
@@ -85,8 +90,8 @@ public sealed class PublishAndNotifyTests(PlaywrightFixture fixture) : PageTest
 
     private async Task DeleteRuleIfPresentAsync(string ruleName)
     {
-        await Page.GotoAsync($"{_fixture.BaseUrl}/admin/notifications/rules");
-        if (await RuleRow(ruleName).CountAsync() == 0) return;
+        if (!await AdminListPager.TryGotoPageWithAsync(
+                Page, $"{_fixture.BaseUrl}/admin/notifications/rules", RuleRow(ruleName))) return;
         await RuleRow(ruleName).GetByRole(AriaRole.Button, new() { Name = "Delete" }).ClickAsync();
         await Page.GetByRole(AriaRole.Button, new() { Name = "Yes, delete rule" }).ClickAsync();
         await Page.WaitForURLAsync($"{_fixture.BaseUrl}/admin/notifications/rules");
@@ -122,7 +127,7 @@ public sealed class PublishAndNotifyTests(PlaywrightFixture fixture) : PageTest
 
             // The stack ships a site-wide "Page change" rule that covers every page. Turn it off
             // for this test (restored in the finally block) so only the page-scoped rule decides.
-            await Page.GotoAsync($"{_fixture.BaseUrl}/admin/notifications/rules");
+            await GotoRuleAsync("Page change");
             var systemRow = RuleRow("Page change");
             if (await systemRow.Locator(".govuk-tag").First.InnerTextAsync() == "On")
             {
@@ -148,7 +153,7 @@ public sealed class PublishAndNotifyTests(PlaywrightFixture fixture) : PageTest
             await Expect(button).ToContainTextAsync("2 subscribers");
 
             // Turn the rule off: the button goes again.
-            await Page.GotoAsync($"{_fixture.BaseUrl}/admin/notifications/rules");
+            await GotoRuleAsync(ruleName);
             await RuleRow(ruleName).GetByRole(AriaRole.Button, new() { Name = "Turn off" }).ClickAsync();
             await Expect(BannerWith($"Rule '{ruleName}' turned off")).ToBeVisibleAsync();
             await Page.GotoAsync(editUrl);
@@ -159,7 +164,7 @@ public sealed class PublishAndNotifyTests(PlaywrightFixture fixture) : PageTest
             try { await DeleteRuleIfPresentAsync(ruleName); } catch (PlaywrightException) { }
             if (systemRuleTurnedOff)
             {
-                await Page.GotoAsync($"{_fixture.BaseUrl}/admin/notifications/rules");
+                await GotoRuleAsync("Page change");
                 await RuleRow("Page change").GetByRole(AriaRole.Button, new() { Name = "Turn on" }).ClickAsync();
                 await Expect(BannerWith("turned on")).ToBeVisibleAsync();
             }

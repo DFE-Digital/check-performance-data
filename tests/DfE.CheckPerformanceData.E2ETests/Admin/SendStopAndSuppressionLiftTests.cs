@@ -151,8 +151,10 @@ public sealed class SendStopAndSuppressionLiftTests(PlaywrightFixture fixture) :
             await SignInAsAdminAsync();
 
             // The address is listed as suppressed, with a link to lift it.
-            await Page.GotoAsync($"{_fixture.BaseUrl}/admin/notifications/suppressions");
+            // The list is paged, newest first, so the row is not always on page one.
             var row = Page.Locator("table.govuk-table tbody tr", new() { HasText = email });
+            await AdminListPager.GotoPageWithAsync(
+                Page, $"{_fixture.BaseUrl}/admin/notifications/suppressions", row, "the suppressed address");
             await Expect(row).ToHaveCountAsync(1);
             await row.GetByRole(AriaRole.Link, new() { Name = "Lift" }).ClickAsync();
 

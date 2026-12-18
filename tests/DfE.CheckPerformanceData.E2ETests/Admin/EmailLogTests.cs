@@ -305,11 +305,9 @@ public sealed class EmailLogTests(PlaywrightFixture fixture) : PageTest
 
     private async Task<string> FindMailingListConfirmationTemplateIdAsync()
     {
-        using var request = new HttpRequestMessage(HttpMethod.Get, $"{_fixture.BaseUrl}/admin/notifications/templates");
-        var response = await _fixture.SeedClient.SendAsync(request);
-        var body = await response.Content.ReadAsStringAsync();
-
         var marker = "Mailing list confirmation</a>";
+        var body = await AdminListPager.ReadPageWithAsync(
+            _fixture.SeedClient, $"{_fixture.BaseUrl}/admin/notifications/templates", marker);
         var titleIndex = body.IndexOf(marker, StringComparison.Ordinal);
         Assert.True(titleIndex > 0, "Expected a 'Mailing list confirmation' row in the template index.");
         var beforeTitle = body[..titleIndex];

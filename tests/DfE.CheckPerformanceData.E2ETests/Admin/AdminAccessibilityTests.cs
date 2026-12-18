@@ -234,18 +234,13 @@ public sealed class AdminAccessibilityTests(PlaywrightFixture fixture) : Seeding
 
     private async Task<string> FindMailingListConfirmationTemplateIdAsync()
     {
-        var response = await Page.GotoAsync($"{Fixture.BaseUrl}/admin/notifications/templates");
-        Assert.NotNull(response);
-        var body = await response!.TextAsync();
-
-        var marker = "Mailing list confirmation</a>";
-        var titleIndex = body.IndexOf(marker, StringComparison.Ordinal);
-        Assert.True(titleIndex > 0, "Expected a 'Mailing list confirmation' row in the index.");
-        var beforeTitle = body[..titleIndex];
-        var hrefIndex = beforeTitle.LastIndexOf("href=\"", StringComparison.Ordinal);
-        var start = hrefIndex + "href=\"".Length;
-        var end = beforeTitle.IndexOf('"', start);
-        return beforeTitle[start..end].TrimEnd('/').Split('/').Last();
+        // The index is paged, so the link is not always on page one.
+        var link = Page.GetByRole(AriaRole.Link, new() { Name = "Mailing list confirmation", Exact = true });
+        await AdminListPager.GotoPageWithAsync(
+            Page, $"{Fixture.BaseUrl}/admin/notifications/templates", link, "the Mailing list confirmation template");
+        var href = await link.GetAttributeAsync("href");
+        Assert.NotNull(href);
+        return href!.TrimEnd('/').Split('/').Last();
     }
 
     private async Task DeleteDraftVersionAsync(string templateId)

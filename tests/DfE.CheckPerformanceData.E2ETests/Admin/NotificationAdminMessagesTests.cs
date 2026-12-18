@@ -50,9 +50,11 @@ public sealed class NotificationAdminMessagesTests(PlaywrightFixture fixture) : 
 
     private async Task<string> MailingListConfirmationTemplateIdAsync(IPage page)
     {
-        await page.GotoAsync(Url("/admin/notifications/templates"));
-        var href = await page.GetByRole(AriaRole.Link, new() { Name = "Mailing list confirmation", Exact = true })
-            .GetAttributeAsync("href");
+        // The index is paged, so the link is not always on page one.
+        var link = page.GetByRole(AriaRole.Link, new() { Name = "Mailing list confirmation", Exact = true });
+        await AdminListPager.GotoPageWithAsync(
+            page, Url("/admin/notifications/templates"), link, "the Mailing list confirmation template");
+        var href = await link.GetAttributeAsync("href");
         Assert.NotNull(href);
         return href!.TrimEnd('/').Split('/').Last();
     }

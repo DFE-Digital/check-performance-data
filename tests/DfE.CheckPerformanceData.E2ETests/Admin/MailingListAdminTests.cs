@@ -207,7 +207,8 @@ public sealed class MailingListAdminTests(PlaywrightFixture fixture) : PageTest
             await Page.WaitForURLAsync($"**/admin/notifications/lists/{key}");
             await Expect(Page.Locator("body")).ToContainTextAsync("created.");
 
-            await Page.GotoAsync($"{_fixture.BaseUrl}/admin/notifications/lists");
+            // The index is paged, so search for the list by its key.
+            await Page.GotoAsync($"{_fixture.BaseUrl}/admin/notifications/lists?q={key}");
             var row = Page.Locator("tr", new PageLocatorOptions { HasText = key });
             await Expect(row).ToBeVisibleAsync();
             await Expect(row.Locator("td.govuk-table__cell--numeric").First).ToHaveTextAsync("0");
@@ -238,7 +239,7 @@ public sealed class MailingListAdminTests(PlaywrightFixture fixture) : PageTest
             await Expect(Page.Locator(".govuk-error-summary")).ToContainTextAsync($"Another list is already called '{taken}'");
             await Expect(Page.Locator("#Name-error")).ToBeVisibleAsync();
 
-            await Page.GotoAsync($"{_fixture.BaseUrl}/admin/notifications/lists");
+            await Page.GotoAsync($"{_fixture.BaseUrl}/admin/notifications/lists?q={key}");
             await Expect(Page.Locator("tr", new PageLocatorOptions { HasText = key })).ToHaveCountAsync(0);
         }
         finally
@@ -375,6 +376,7 @@ public sealed class MailingListAdminTests(PlaywrightFixture fixture) : PageTest
             await Page.Locator($"form[action$='/{key}/delete'] button[type=submit]").ClickAsync();
             await Page.WaitForURLAsync("**/admin/notifications/lists");
             await Expect(Page.Locator(".govuk-notification-banner[aria-labelledby='mailing-lists-flash-title']")).ToContainTextAsync("has been deleted");
+            await Page.GotoAsync($"{_fixture.BaseUrl}/admin/notifications/lists?q={key}&closed=true");
             await Expect(Page.Locator($"a[href$='/lists/{key}']")).ToHaveCountAsync(0);
 
             var response = await Page.GotoAsync($"{_fixture.BaseUrl}/admin/notifications/lists/{key}");

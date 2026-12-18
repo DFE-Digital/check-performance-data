@@ -57,7 +57,9 @@ public sealed class ListWelcomeJourneyE2ETests(PlaywrightFixture fixture) : Seed
             if (!originalSending.Value) await SetSendingAsync(true);
 
             // The seeded rule is off. Turn it on in the admin screen.
-            await Page.GotoAsync($"{Fixture.BaseUrl}/admin/notifications/rules");
+            // The rules index is paged, so the rule is not always on page one.
+            await AdminListPager.GotoPageWithAsync(
+                Page, $"{Fixture.BaseUrl}/admin/notifications/rules", RuleRow, "the seeded List welcome rule");
             await RuleRow.GetByRole(AriaRole.Button, new() { Name = "Turn on" }).ClickAsync();
             turnedRuleOn = true;
             await Expect(Banner).ToContainTextAsync("turned on");
@@ -111,7 +113,8 @@ public sealed class ListWelcomeJourneyE2ETests(PlaywrightFixture fixture) : Seed
             {
                 if (turnedRuleOn)
                 {
-                    await Page.GotoAsync($"{Fixture.BaseUrl}/admin/notifications/rules");
+                    await AdminListPager.GotoPageWithAsync(
+                        Page, $"{Fixture.BaseUrl}/admin/notifications/rules", RuleRow, "the seeded List welcome rule");
                     await RuleRow.GetByRole(AriaRole.Button, new() { Name = "Turn off" }).ClickAsync();
                     await Expect(Banner).ToContainTextAsync("turned off");
                 }

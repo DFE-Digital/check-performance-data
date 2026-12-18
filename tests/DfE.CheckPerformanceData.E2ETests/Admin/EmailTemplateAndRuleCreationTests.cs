@@ -54,6 +54,15 @@ public sealed class EmailTemplateAndRuleCreationTests(PlaywrightFixture fixture)
     private ILocator RuleRow(string ruleName) =>
         Page.Locator("tr.govuk-table__row", new() { HasText = ruleName });
 
+    private string RulesUrl => $"{_fixture.BaseUrl}/admin/notifications/rules";
+    private string TemplatesUrl => $"{_fixture.BaseUrl}/admin/notifications/templates";
+
+    // The rules and templates indexes are paged, so a row is not always on page one.
+    private Task GotoRuleAsync(string ruleName) =>
+        AdminListPager.GotoPageWithAsync(Page, RulesUrl, RuleRow(ruleName), $"the rule '{ruleName}'");
+
+    private ILocator TemplateLink(string name) => Page.GetByRole(AriaRole.Link, new() { Name = name, Exact = true });
+
     [Fact]
     public async Task Admin_CreatesANewEmailTemplate_AndItAppearsInTheList()
     {
@@ -67,11 +76,12 @@ public sealed class EmailTemplateAndRuleCreationTests(PlaywrightFixture fixture)
             await Expect(Banner).ToContainTextAsync($"Created {name}");
             await Expect(Page.Locator("#Body")).ToBeVisibleAsync();
 
-            await Page.GotoAsync($"{_fixture.BaseUrl}/admin/notifications/templates");
-            await Expect(Page.GetByRole(AriaRole.Link, new() { Name = name })).ToBeVisibleAsync();
+            await AdminListPager.GotoPageWithAsync(Page, TemplatesUrl, TemplateLink(name), $"the template '{name}'");
+            await Expect(TemplateLink(name)).ToBeVisibleAsync();
             // The two system templates are still listed alongside it.
-            await Expect(Page.GetByText("Page changed").First).ToBeVisibleAsync();
-            await Expect(Page.GetByText("Mailing list confirmation").First).ToBeVisibleAsync();
+            await AdminListPager.GotoPageWithAsync(Page, TemplatesUrl, TemplateLink("Page changed"), "the Page changed template");
+            await AdminListPager.GotoPageWithAsync(
+                Page, TemplatesUrl, TemplateLink("Mailing list confirmation"), "the Mailing list confirmation template");
         }
         finally
         {
@@ -122,19 +132,23 @@ public sealed class EmailTemplateAndRuleCreationTests(PlaywrightFixture fixture)
 
             await Page.WaitForURLAsync($"{_fixture.BaseUrl}/admin/notifications/rules");
             await Expect(Banner).ToContainTextAsync($"Rule '{ruleName}' added");
+            await GotoRuleAsync(ruleName);
             await Expect(RuleRow(ruleName).Locator(".govuk-tag")).ToHaveTextAsync("On");
 
             await RuleRow(ruleName).GetByRole(AriaRole.Button, new() { Name = "Turn off" }).ClickAsync();
             await Expect(Banner).ToContainTextAsync($"Rule '{ruleName}' turned off");
+            await GotoRuleAsync(ruleName);
             await Expect(RuleRow(ruleName).Locator(".govuk-tag")).ToHaveTextAsync("Off");
 
             await RuleRow(ruleName).GetByRole(AriaRole.Button, new() { Name = "Turn on" }).ClickAsync();
             await Expect(Banner).ToContainTextAsync($"Rule '{ruleName}' turned on");
+            await GotoRuleAsync(ruleName);
             await Expect(RuleRow(ruleName).Locator(".govuk-tag")).ToHaveTextAsync("On");
 
             await DeleteRuleIfPresentAsync(ruleName);
             await Expect(Banner).ToContainTextAsync($"Rule '{ruleName}' deleted");
-            await Expect(RuleRow(ruleName)).ToHaveCountAsync(0);
+            Assert.False(await AdminListPager.TryGotoPageWithAsync(Page, RulesUrl, RuleRow(ruleName)),
+                $"The rule '{ruleName}' is still on a page of the rules list.");
         }
         finally
         {
@@ -159,6 +173,7 @@ public sealed class EmailTemplateAndRuleCreationTests(PlaywrightFixture fixture)
 
             await Page.WaitForURLAsync($"{_fixture.BaseUrl}/admin/notifications/rules");
             await Expect(Banner).ToContainTextAsync($"Rule '{ruleName}' added");
+            await GotoRuleAsync(ruleName);
             await Expect(RuleRow(ruleName)).ToContainTextAsync(
                 "When someone joins the Development testing list mailing list, email that person once using the List welcome template.");
         }
@@ -176,7 +191,7 @@ public sealed class EmailTemplateAndRuleCreationTests(PlaywrightFixture fixture)
         var row = Page.Locator("tr.govuk-table__row", new() { Has = Page.Locator("strong", new() { HasTextRegex = new Regex("^List welcome$") }) });
         try
         {
-            await Page.GotoAsync($"{_fixture.BaseUrl}/admin/notifications/rules");
+            await AdminListPager.GotoPageWithAsync(Page, RulesUrl, row, "the seeded List welcome rule");
             await Expect(row.First).ToBeVisibleAsync();
             // The banner must be the one this click causes. A rule that is already on is turned off
             // first, so the click that follows always runs and always says "turned on".
@@ -184,19 +199,20 @@ public sealed class EmailTemplateAndRuleCreationTests(PlaywrightFixture fixture)
             {
                 await row.First.GetByRole(AriaRole.Button, new() { Name = "Turn off" }).ClickAsync();
                 await Expect(Banner).ToContainTextAsync("turned off");
-                await Page.GotoAsync($"{_fixture.BaseUrl}/admin/notifications/rules");
+                await AdminListPager.GotoPageWithAsync(Page, RulesUrl, row, "the seeded List welcome rule");
             }
 
             await row.First.GetByRole(AriaRole.Button, new() { Name = "Turn on" }).ClickAsync();
             await Expect(Banner).ToContainTextAsync("turned on");
+            await AdminListPager.GotoPageWithAsync(Page, RulesUrl, row, "the seeded List welcome rule");
             await Expect(row.First.Locator(".govuk-tag")).ToHaveTextAsync("On");
         }
         finally
         {
             try
             {
-                await Page.GotoAsync($"{_fixture.BaseUrl}/admin/notifications/rules");
-                if (await row.First.GetByRole(AriaRole.Button, new() { Name = "Turn off" }).CountAsync() > 0)
+                if (await AdminListPager.TryGotoPageWithAsync(Page, RulesUrl, row)
+                    && await row.First.GetByRole(AriaRole.Button, new() { Name = "Turn off" }).CountAsync() > 0)
                 {
                     await row.First.GetByRole(AriaRole.Button, new() { Name = "Turn off" }).ClickAsync();
                 }
@@ -208,8 +224,7 @@ public sealed class EmailTemplateAndRuleCreationTests(PlaywrightFixture fixture)
 
     private async Task DeleteRuleIfPresentAsync(string ruleName)
     {
-        await Page.GotoAsync($"{_fixture.BaseUrl}/admin/notifications/rules");
-        if (await RuleRow(ruleName).CountAsync() == 0) return;
+        if (!await AdminListPager.TryGotoPageWithAsync(Page, RulesUrl, RuleRow(ruleName))) return;
         await RuleRow(ruleName).GetByRole(AriaRole.Button, new() { Name = "Delete" }).ClickAsync();
         await Page.GetByRole(AriaRole.Button, new() { Name = "Yes, delete rule" }).ClickAsync();
         await Page.WaitForURLAsync($"{_fixture.BaseUrl}/admin/notifications/rules");
@@ -248,10 +263,12 @@ public sealed class EmailTemplateAndRuleCreationTests(PlaywrightFixture fixture)
         await Page.GetByTestId("archive-template-confirm").ClickAsync();
         await Page.WaitForURLAsync(new Regex(@"/admin/notifications/templates$"));
         await Expect(Banner).ToContainTextAsync($"Template '{name}' archived.");
-        await Expect(Page.GetByRole(AriaRole.Link, new() { Name = name })).ToHaveCountAsync(0);
+        Assert.False(await AdminListPager.TryGotoPageWithAsync(Page, TemplatesUrl, TemplateLink(name)),
+            $"The archived template '{name}' is still on a page of the active list.");
 
-        await Page.GotoAsync($"{_fixture.BaseUrl}/admin/notifications/templates?show=archived");
         var archivedRow = Page.GetByRole(AriaRole.Row).Filter(new() { HasText = name });
+        await AdminListPager.GotoPageWithAsync(
+            Page, $"{TemplatesUrl}?show=archived", archivedRow, $"the archived template '{name}'");
         await Expect(archivedRow).ToContainTextAsync("Archived");
 
         // Opening it from the archived list shows a read-only page with the notice, disabled fields and Restore.
@@ -280,8 +297,8 @@ public sealed class EmailTemplateAndRuleCreationTests(PlaywrightFixture fixture)
         await Expect(Page.Locator("#Subject")).ToBeEnabledAsync();
 
         // It is back under Active, and the Version history lists Archived and Restored.
-        await Page.GotoAsync($"{_fixture.BaseUrl}/admin/notifications/templates");
-        await Expect(Page.GetByRole(AriaRole.Link, new() { Name = name })).ToHaveCountAsync(1);
+        await AdminListPager.GotoPageWithAsync(Page, TemplatesUrl, TemplateLink(name), $"the restored template '{name}'");
+        await Expect(TemplateLink(name)).ToHaveCountAsync(1);
         await Page.GotoAsync($"{editUrl}/versions");
         var history = Page.GetByTestId("template-history");
         await Expect(history.GetByRole(AriaRole.Row).Filter(new() { HasText = "Archived" })).ToHaveCountAsync(1);
@@ -293,8 +310,9 @@ public sealed class EmailTemplateAndRuleCreationTests(PlaywrightFixture fixture)
     public async Task ABuiltInTemplate_ShowsWhyItCannotBeArchived_AndHasNoArchiveButton()
     {
         await SignInAsAdminOnThePageAsync();
-        await Page.GotoAsync($"{_fixture.BaseUrl}/admin/notifications/templates");
-        await Page.GetByRole(AriaRole.Link, new() { Name = "Mailing list confirmation" }).First.ClickAsync();
+        await AdminListPager.GotoPageWithAsync(
+            Page, TemplatesUrl, TemplateLink("Mailing list confirmation"), "the Mailing list confirmation template");
+        await TemplateLink("Mailing list confirmation").First.ClickAsync();
 
         await Expect(Page.GetByTestId("archive-template-reasons")).ToContainTextAsync("You cannot archive this template because:");
         await Expect(Page.GetByTestId("archive-template-reasons")).ToContainTextAsync("It is built in");

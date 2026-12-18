@@ -24,11 +24,10 @@ public sealed class EmailTemplateAdminTests(PlaywrightFixture fixture) : PageTes
         {
             await AuthHelpers.ImpersonateAsAdminAsync(_fixture);
 
-            using var request = new HttpRequestMessage(HttpMethod.Get, $"{_fixture.BaseUrl}/admin/notifications/templates");
-            var response = await _fixture.SeedClient.SendAsync(request);
+            // The index is paged, so read every page.
+            var body = string.Concat(await AdminListPager.ReadAllPagesAsync(
+                _fixture.SeedClient, $"{_fixture.BaseUrl}/admin/notifications/templates"));
 
-            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-            var body = await response.Content.ReadAsStringAsync();
             Assert.Contains("Page changed", body);
             Assert.Contains("Mailing list confirmation", body);
             Assert.Contains("Page follow confirmation", body);
@@ -49,9 +48,8 @@ public sealed class EmailTemplateAdminTests(PlaywrightFixture fixture) : PageTes
         {
             await AuthHelpers.ImpersonateAsAdminAsync(_fixture);
 
-            using var request = new HttpRequestMessage(HttpMethod.Get, $"{_fixture.BaseUrl}/admin/notifications/templates");
-            var response = await _fixture.SeedClient.SendAsync(request);
-            var body = await response.Content.ReadAsStringAsync();
+            var body = string.Concat(await AdminListPager.ReadAllPagesAsync(
+                _fixture.SeedClient, $"{_fixture.BaseUrl}/admin/notifications/templates"));
 
             var liveTagCount = System.Text.RegularExpressions.Regex.Matches(
                 body, "govuk-tag--green\">In use").Count;
@@ -78,11 +76,10 @@ public sealed class EmailTemplateAdminTests(PlaywrightFixture fixture) : PageTes
 
     private async Task<string> FindMailingListConfirmationEditUrlAsync()
     {
-        using var request = new HttpRequestMessage(HttpMethod.Get, $"{_fixture.BaseUrl}/admin/notifications/templates");
-        var response = await _fixture.SeedClient.SendAsync(request);
-        var body = await response.Content.ReadAsStringAsync();
-
         var marker = "Mailing list confirmation</a>";
+        var body = await AdminListPager.ReadPageWithAsync(
+            _fixture.SeedClient, $"{_fixture.BaseUrl}/admin/notifications/templates", marker);
+
         var titleIndex = body.IndexOf(marker, StringComparison.Ordinal);
         Assert.True(titleIndex > 0, "Expected a 'Mailing list confirmation' row in the index.");
         var beforeTitle = body[..titleIndex];

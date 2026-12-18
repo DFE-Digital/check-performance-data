@@ -19,6 +19,7 @@ public sealed class PageFollowWelcomeService(
     INotificationMailer mailer,
     IPageNodeService pages,
     INotifyRuntime notify,
+    INotificationOutbox outbox,
     ILogger<PageFollowWelcomeService> logger,
     TimeProvider? clock = null)
     : IPageFollowWelcomeService
@@ -42,6 +43,11 @@ public sealed class PageFollowWelcomeService(
             // The sending switch is read again on each call. When it is off, no email goes and no
             // link is minted, so no live link points at an email that was never sent.
             if (!await notify.IsSendingEnabledAsync(cancellationToken)) return;
+
+            // The outbox pause follows a Notify key that was rejected or a Notify outage. A welcome
+            // is optional, so while the pause lasts it is skipped, not queued. Nothing is reserved
+            // or minted, so the person can still get a welcome after the pause.
+            if (await outbox.IsPausedAsync(cancellationToken)) return;
 
             // Address-level, like every other send: a bounce on any row for this address stops mail.
             if (await AddressSuppression.IsSuppressedAsync(dbContext, subscriber.EmailNormalised, cancellationToken))

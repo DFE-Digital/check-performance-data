@@ -23,6 +23,7 @@ public sealed class PageFollowWelcomeTests(PostgresFixture fixture) : IAsyncLife
     private readonly INotificationMailer _mailer = Substitute.For<INotificationMailer>();
     private readonly IPageNodeService _pages = Substitute.For<IPageNodeService>();
     private readonly INotifyRuntime _notify = Substitute.For<INotifyRuntime>();
+    private readonly INotificationOutbox _outbox = Substitute.For<INotificationOutbox>();
 
     public async Task InitializeAsync()
     {
@@ -68,7 +69,7 @@ public sealed class PageFollowWelcomeTests(PostgresFixture fixture) : IAsyncLife
     {
         await using var ctx = fixture.CreateContext();
         await new PageFollowWelcomeService(
-                ctx, new SubscriberTokenService(ctx), _mailer, _pages, _notify, NullLogger<PageFollowWelcomeService>.Instance)
+                ctx, new SubscriberTokenService(ctx), _mailer, _pages, _notify, _outbox, NullLogger<PageFollowWelcomeService>.Instance)
             .SendAsync(_userSub, _pageId);
     }
 
@@ -83,7 +84,7 @@ public sealed class PageFollowWelcomeTests(PostgresFixture fixture) : IAsyncLife
     {
         await using var ctx = fixture.CreateContext();
         await new PageFollowWelcomeService(
-                ctx, new SubscriberTokenService(ctx, clock: clock), _mailer, _pages, _notify,
+                ctx, new SubscriberTokenService(ctx, clock: clock), _mailer, _pages, _notify, _outbox,
                 NullLogger<PageFollowWelcomeService>.Instance, clock)
             .SendAsync(_userSub, _pageId);
     }
@@ -269,6 +270,36 @@ public sealed class PageFollowWelcomeTests(PostgresFixture fixture) : IAsyncLife
         await _mailer.DidNotReceiveWithAnyArgs().SendPageFollowWelcomeAsync(
             default!, default!, default!, default!, default);
         Assert.Empty(await WelcomeTokensAsync());
+    }
+
+    // A pause follows a Notify key that was rejected or a Notify outage. A welcome is optional, so
+    // while the outbox is paused it is skipped: no email, no link, and no wait is reserved.
+    [Fact]
+    public async Task Welcome_WhenTheOutboxIsPaused_SendsNothingAndReservesNothing()
+    {
+        await FollowAsync();
+        _outbox.IsPausedAsync(Arg.Any<CancellationToken>()).Returns(true);
+
+        await SendWelcomeAsync();
+
+        await _mailer.DidNotReceiveWithAnyArgs().SendPageFollowWelcomeAsync(
+            default!, default!, default!, default!, default);
+        Assert.Empty(await WelcomeTokensAsync());
+    }
+
+    [Fact]
+    public async Task Welcome_WhenThePauseHasEnded_SendsTheEmail()
+    {
+        await FollowAsync();
+        _outbox.IsPausedAsync(Arg.Any<CancellationToken>()).Returns(true, false);
+
+        await SendWelcomeAsync();
+        await _mailer.DidNotReceiveWithAnyArgs().SendPageFollowWelcomeAsync(
+            default!, default!, default!, default!, default);
+
+        await SendWelcomeAsync();
+        await _mailer.Received(1).SendPageFollowWelcomeAsync(
+            _email, "KS4 guidance", Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]

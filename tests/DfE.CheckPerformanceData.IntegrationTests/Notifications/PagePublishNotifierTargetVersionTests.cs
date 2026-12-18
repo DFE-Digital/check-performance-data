@@ -43,10 +43,10 @@ public sealed partial class PagePublishNotifierTests
     {
         await using var ctx = fixture.CreateContext();
         var preview = await Sut(ctx).PreviewAsync(_pageId);
-        return await sut.PublishAndNotifyAsync(_pageId,
+        return (await sut.PublishAndNotifyAsync(_pageId,
             new PublishAndNotifyApproval(count, preview!.RuleKey, preview.TemplateVersionId, version,
                 TargetMinorVersion: minor),
-            "editor");
+            "editor")).Result;
     }
 
     private async Task<bool> AnySendAsync()

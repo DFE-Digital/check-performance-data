@@ -137,7 +137,7 @@ public sealed partial class PageTreeAdminControllerTests
     {
         var id = Guid.NewGuid();
         _publishNotifier.PublishAndNotifyAsync(id, Arg.Any<PublishAndNotifyApproval>(), Arg.Any<string?>(),
-            Arg.Any<CancellationToken>()).Returns(PublishAndNotifyResult.Published);
+            Arg.Any<CancellationToken>()).Returns(new PublishAndNotifyOutcome(PublishAndNotifyResult.Published, 5));
         var sut = Sut();
 
         await sut.PublishAndNotify(id, 5, "page-change", Guid.NewGuid(), 1, null, false, CancellationToken.None);
@@ -145,5 +145,63 @@ public sealed partial class PageTreeAdminControllerTests
         Assert.Equal(
             "Page published. 5 people follow this page. Each gets an email now or in their next summary email.",
             sut.TempData["PublishNotifyResult"]);
+    }
+
+    [Fact]
+    public async Task PublishAndNotify_Success_ReportsTheCountTheServiceQueued_NotTheCountPosted()
+    {
+        var id = Guid.NewGuid();
+        _publishNotifier.PublishAndNotifyAsync(id, Arg.Any<PublishAndNotifyApproval>(), Arg.Any<string?>(),
+            Arg.Any<CancellationToken>()).Returns(new PublishAndNotifyOutcome(PublishAndNotifyResult.Published, 3));
+        var sut = Sut();
+
+        await sut.PublishAndNotify(id, 5, "page-change", Guid.NewGuid(), 1, null, false, CancellationToken.None);
+
+        Assert.StartsWith("Page published. 3 people follow this page.", (string)sut.TempData["PublishNotifyResult"]!);
+    }
+
+    [Fact]
+    public async Task PublishAndNotify_Success_WithOneQueued_UsesTheSingularForm()
+    {
+        var id = Guid.NewGuid();
+        _publishNotifier.PublishAndNotifyAsync(id, Arg.Any<PublishAndNotifyApproval>(), Arg.Any<string?>(),
+            Arg.Any<CancellationToken>()).Returns(new PublishAndNotifyOutcome(PublishAndNotifyResult.Published, 1));
+        var sut = Sut();
+
+        await sut.PublishAndNotify(id, 5, "page-change", Guid.NewGuid(), 1, null, false, CancellationToken.None);
+
+        Assert.StartsWith("Page published. 1 person follows this page.", (string)sut.TempData["PublishNotifyResult"]!);
+    }
+
+    [Fact]
+    public async Task SendMeACopy_WhenTheRateLimitRefusedIt_SaysSo_NotThatItCouldNotBeSent()
+    {
+        var id = Guid.NewGuid();
+        _currentUser.Email.Returns("editor@school.test");
+        _publishNotifier.SendMeACopyAsync(id, "editor@school.test", Arg.Any<string?>(), Arg.Any<string?>(),
+            Arg.Any<CancellationToken>()).Returns(PreviewCopyResult.RateLimited);
+        var sut = Sut();
+
+        await sut.SendMeACopy(id, CancellationToken.None);
+
+        var banner = (string)sut.TempData[PageTreeAdminController.PreviewCopyBannerKey]!;
+        Assert.Contains("allowance", banner);
+        Assert.Contains("Try again later", banner);
+        Assert.Contains("Nothing has been published", banner);
+        Assert.DoesNotContain("could not be sent", banner);
+    }
+
+    [Fact]
+    public async Task SendMeACopy_WhenItFailedForAnotherReason_StillSaysItCouldNotBeSent()
+    {
+        var id = Guid.NewGuid();
+        _currentUser.Email.Returns("editor@school.test");
+        _publishNotifier.SendMeACopyAsync(id, "editor@school.test", Arg.Any<string?>(), Arg.Any<string?>(),
+            Arg.Any<CancellationToken>()).Returns(PreviewCopyResult.NotSent);
+        var sut = Sut();
+
+        await sut.SendMeACopy(id, CancellationToken.None);
+
+        Assert.Contains("could not be sent", (string)sut.TempData[PageTreeAdminController.PreviewCopyBannerKey]!);
     }
 }

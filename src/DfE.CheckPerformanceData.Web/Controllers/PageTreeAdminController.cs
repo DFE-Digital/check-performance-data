@@ -296,12 +296,13 @@ public sealed class PageTreeAdminController(
         Response.NoStore();
 
         var user = User;
-        var result = await publishNotifier.PublishAndNotifyAsync(
+        var outcome = await publishNotifier.PublishAndNotifyAsync(
             id,
             new PublishAndNotifyApproval(
                 approvedCount, approvedRuleKey, approvedTemplateVersionId, approvedTargetVersion, overrideCeiling,
                 approvedTargetMinorVersion, ApprovedBy: currentUser.UserId),
             user?.Identity?.Name, cancellationToken);
+        var result = outcome.Result;
 
         if (result is PublishAndNotifyResult.NoSuchPage) return NotFound();
 
@@ -349,7 +350,7 @@ public sealed class PageTreeAdminController(
         // writing to it here only ever leaked the message forward to whoever read that key next.
         // The count is the people who follow the page. Some of them get the change in a summary.
         TempData["PublishNotifyResult"] =
-            $"Page published. {preview_count(approvedCount)} {(approvedCount == 1 ? "follows" : "follow")} this page. " +
+            $"Page published. {preview_count(outcome.QueuedCount)} {(outcome.QueuedCount == 1 ? "follows" : "follow")} this page. " +
             "Each gets an email now or in their next summary email.";
         TempData["PublishNotifyShowHistory"] = user is not null
             && await adminAccess.CanAccessAsync(user, AdminNavKeys.NotificationSends);
@@ -377,6 +378,8 @@ public sealed class PageTreeAdminController(
                 "The preview was not sent. GOV.UK Notify is not sending emails, so it was written to the application log instead. Nothing has been published.",
             PreviewCopyResult.Suppressed =>
                 $"The preview was not sent. {currentUser.Email} is blocked because earlier emails to it bounced or an administrator blocked it. Nothing has been published.",
+            PreviewCopyResult.RateLimited =>
+                "The preview was not sent. You have used your allowance of test emails for now. Try again later. Nothing has been published.",
             _ => "The preview could not be sent. Nothing has been published."
         };
 

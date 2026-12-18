@@ -130,11 +130,11 @@ public sealed partial class PagePublishNotifierTests(PostgresFixture fixture) : 
     private async Task<PublishAndNotifyResult> PublishAtCurrentTargetAsync(
         PagePublishNotifier sut, Guid pageNodeId, int approvedCount, string? approvedRuleKey,
         Guid? approvedTemplateVersionId, string? userId, bool overrideCeiling = false) =>
-        await sut.PublishAndNotifyAsync(pageNodeId,
+        (await sut.PublishAndNotifyAsync(pageNodeId,
             new PublishAndNotifyApproval(approvedCount, approvedRuleKey, approvedTemplateVersionId,
                 (await _pageNodes.GetPublishTargetAsync(pageNodeId))?.VersionId, overrideCeiling,
                 (await _pageNodes.GetPublishTargetAsync(pageNodeId))?.MinorVersion),
-            userId);
+            userId)).Result;
 
     // Captures warning-level messages so the volume guard's logging can be asserted rather than
     // taken on trust.
@@ -405,7 +405,8 @@ public sealed partial class PagePublishNotifierTests(PostgresFixture fixture) : 
                 TargetMinorVersion: target?.MinorVersion, ApprovedBy: "sign-in-id-1"),
             "Editor Name");
 
-        Assert.Equal(PublishAndNotifyResult.Published, result);
+        Assert.Equal(PublishAndNotifyResult.Published, result.Result);
+        Assert.Equal(1, result.QueuedCount);
         await _pageNodes.Received(1).PublishDraftAsync(_pageId, "Editor Name");
         var send = await ctx.NotificationSends.SingleAsync(s => s.PageNodeId == _pageId);
         Assert.Equal("sign-in-id-1", send.CreatedBy);
@@ -1129,7 +1130,7 @@ public sealed partial class PagePublishNotifierTests(PostgresFixture fixture) : 
 
         var sent = await Sut(ctx).SendMeACopyAsync(_pageId, "editor@school.test", "editor", "editor-user-id");
 
-        Assert.Equal(PreviewCopyResult.NotSent, sent);
+        Assert.Equal(PreviewCopyResult.RateLimited, sent);
         await _mailer.DidNotReceiveWithAnyArgs().SendRenderedAsync(
             default!, default!, default!, default, default, default);
         await _rateLimiter.Received().AcquireAsync(

@@ -117,7 +117,7 @@ public sealed class PagePublishNotifier : IPagePublishNotifier
 
     private const string AnnouncedVersionIndex = "ux_notification_sends_page_node_version_announced";
 
-    public Task<PublishAndNotifyResult> PublishAndNotifyAsync(
+    public Task<PublishAndNotifyOutcome> PublishAndNotifyAsync(
         Guid pageNodeId, PublishAndNotifyApproval approval, string? userId,
         CancellationToken cancellationToken = default) =>
         PublishAndNotifyCoreAsync(
@@ -125,7 +125,7 @@ public sealed class PagePublishNotifier : IPagePublishNotifier
             approval.OverrideCeiling, approval.TargetVersion, approval.TargetMinorVersion, cancellationToken,
             approval.ApprovedBy);
 
-    private async Task<PublishAndNotifyResult> PublishAndNotifyCoreAsync(
+    private async Task<PublishAndNotifyOutcome> PublishAndNotifyCoreAsync(
         Guid pageNodeId, int approvedCount, string? approvedRuleKey, Guid? approvedTemplateVersionId,
         string? userId, bool overrideCeiling, int? approvedTargetVersion, int? approvedTargetMinorVersion,
         CancellationToken cancellationToken, string? approvedBy = null)
@@ -217,6 +217,7 @@ public sealed class PagePublishNotifier : IPagePublishNotifier
         // commits first is the one the other sees.
         var versionStillUsable = true;
         Guid? sendId = null;
+        var queuedCount = 0;
         try
         {
             await _dbContext.ExecuteInTransactionAsync(async () =>
@@ -279,6 +280,7 @@ public sealed class PagePublishNotifier : IPagePublishNotifier
                     ? await _dbContext.NotificationSends.Where(s => s.Id == id)
                         .Select(s => s.RecipientCount).SingleAsync(cancellationToken)
                     : 0;
+                queuedCount = queued;
                 if (HasDrifted(approvedCount, queued))
                     throw new ApprovalNoLongerHolds(PublishAndNotifyResult.CountDrifted);
                 if (SendVolumeGuard.Evaluate(queued, preview.RecipientCeiling, trailing).ExceedsCeiling
@@ -313,7 +315,9 @@ public sealed class PagePublishNotifier : IPagePublishNotifier
         if (!versionStillUsable) return PublishAndNotifyResult.NoTemplate;
 
         // The outbox queues nothing for an empty audience. The page is live, but nobody was told.
-        return sendId is null ? PublishAndNotifyResult.PublishedNobodyToNotify : PublishAndNotifyResult.Published;
+        return sendId is null
+            ? PublishAndNotifyResult.PublishedNobodyToNotify
+            : new PublishAndNotifyOutcome(PublishAndNotifyResult.Published, queuedCount);
     }
 
     public async Task<PreviewCopyResult> SendMeACopyAsync(
@@ -342,7 +346,7 @@ public sealed class PagePublishNotifier : IPagePublishNotifier
         {
             _logger.LogWarning(
                 "Preview email for page {PageNodeId} refused by the {Limit} limit", pageNodeId, refusal.Limit);
-            return PreviewCopyResult.NotSent;
+            return PreviewCopyResult.RateLimited;
         }
 
         // No unsubscribe link: this is not a subscription email, it is a proof to the person who is

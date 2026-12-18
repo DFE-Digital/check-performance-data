@@ -1296,7 +1296,7 @@ public sealed partial class PageTreeAdminControllerTests
         _publishNotifier.PublishAndNotifyAsync(
                 id, Arg.Is<PublishAndNotifyApproval>(a => a.Count == 5 && a.RuleKey == "page-change" && a.TemplateVersionId == versionId),
                 Arg.Any<string?>(), Arg.Any<CancellationToken>())
-            .Returns(PublishAndNotifyResult.Published);
+            .Returns(new PublishAndNotifyOutcome(PublishAndNotifyResult.Published, 5));
         _adminAccess.CanAccessAsync(Arg.Any<ClaimsPrincipal>(), AdminNavKeys.NotificationSends).Returns(true);
 
         var controller = Sut();

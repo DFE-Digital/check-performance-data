@@ -172,7 +172,7 @@ public sealed class DigestEndToEndTests(PostgresFixture fixture) : IAsyncLifetim
                 preview!.WatcherCount, preview.RuleKey, preview.TemplateVersionId, preview.TargetVersion,
                 TargetMinorVersion: preview.TargetMinorVersion),
             "editor");
-        Assert.Equal(PublishAndNotifyResult.Published, result);
+        Assert.Equal(PublishAndNotifyResult.Published, result.Result);
     }
 
     private static ISettingService Settings()

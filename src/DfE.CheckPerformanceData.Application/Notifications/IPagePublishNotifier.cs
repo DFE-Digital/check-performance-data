@@ -39,7 +39,7 @@ public interface IPagePublishNotifier
     /// <see cref="PublishAndNotifyResult.PageVersionChanged"/>. A send above the recipient ceiling
     /// goes ahead only when the editor ticked the explicit confirmation.
     /// </summary>
-    Task<PublishAndNotifyResult> PublishAndNotifyAsync(
+    Task<PublishAndNotifyOutcome> PublishAndNotifyAsync(
         Guid pageNodeId, PublishAndNotifyApproval approval, string? userId,
         CancellationToken cancellationToken = default);
 

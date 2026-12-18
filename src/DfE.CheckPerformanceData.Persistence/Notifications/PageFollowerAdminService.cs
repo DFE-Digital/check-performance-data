@@ -15,8 +15,13 @@ namespace DfE.CheckPerformanceData.Persistence.Notifications;
 public sealed class PageFollowerAdminService : IPageFollowerAdminService
 {
     private readonly IPortalDbContext _dbContext;
+    private readonly TimeProvider _clock;
 
-    public PageFollowerAdminService(IPortalDbContext dbContext) => _dbContext = dbContext;
+    public PageFollowerAdminService(IPortalDbContext dbContext, TimeProvider? clock = null)
+    {
+        _dbContext = dbContext;
+        _clock = clock ?? TimeProvider.System;
+    }
 
     public async Task<AdminPagedResult<PageFollowerPageRow>> ListPagesAsync(
         string? filter, int page, int pageSize, CancellationToken cancellationToken = default)
@@ -116,7 +121,7 @@ public sealed class PageFollowerAdminService : IPageFollowerAdminService
                 cancellationToken);
 
             var removed = await SubscriptionRemoval.RemoveAsync(
-                _dbContext, s => ids.Contains(s.Id), pageId, null, cancellationToken);
+                _dbContext, s => ids.Contains(s.Id), pageId, null, cancellationToken, clock: _clock);
 
             if (removed > 0)
             {
@@ -127,7 +132,7 @@ public sealed class PageFollowerAdminService : IPageFollowerAdminService
                     EntityId = pageId.ToString(),
                     Action = "UnsubscribeFollowers",
                     NewValues = JsonSerializer.Serialize(new { requested = ids.Count, removed, subscriberIds = ids }),
-                    Timestamp = DateTime.UtcNow,
+                    Timestamp = _clock.GetUtcNow().UtcDateTime,
                     UserId = actor
                 });
                 await _dbContext.SaveChangesAsync(cancellationToken);
@@ -209,7 +214,7 @@ public sealed class PageFollowerAdminService : IPageFollowerAdminService
         }
         row.Name = wanted;
         row.NameNormalised = ListNames.Normalise(wanted);
-        row.UpdatedAtUtc = DateTime.UtcNow;
+        row.UpdatedAtUtc = _clock.GetUtcNow().UtcDateTime;
         row.UpdatedBy = actor;
         AddRenameAudit(pageId, before.Name, wanted, actor);
 
@@ -241,7 +246,7 @@ public sealed class PageFollowerAdminService : IPageFollowerAdminService
             Action = "RenameFollowerList",
             OldValues = JsonSerializer.Serialize(new { listName = oldName }),
             NewValues = JsonSerializer.Serialize(new { listName = newName, isDefault = newName is null }),
-            Timestamp = DateTime.UtcNow,
+            Timestamp = _clock.GetUtcNow().UtcDateTime,
             UserId = actor
         });
 

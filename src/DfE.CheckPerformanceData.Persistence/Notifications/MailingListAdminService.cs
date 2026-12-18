@@ -20,16 +20,18 @@ namespace DfE.CheckPerformanceData.Persistence.Notifications;
 public sealed class MailingListAdminService : IMailingListAdminService
 {
     private readonly IPortalDbContext _dbContext;
+    private readonly TimeProvider _clock;
 
-    public MailingListAdminService(IPortalDbContext dbContext)
+    public MailingListAdminService(IPortalDbContext dbContext, TimeProvider? clock = null)
     {
         _dbContext = dbContext;
+        _clock = clock ?? TimeProvider.System;
     }
 
     public async Task<IReadOnlyList<MailingListSummary>> GetAllAsync(
         CancellationToken cancellationToken = default)
     {
-        var summaries = await SummaryQuery(DateTime.UtcNow).ToListAsync(cancellationToken);
+        var summaries = await SummaryQuery(_clock.GetUtcNow().UtcDateTime).ToListAsync(cancellationToken);
 
         // Ordinal-ignore-case sort has no SQL translation, so it happens here rather than in the
         // query above.
@@ -37,14 +39,14 @@ public sealed class MailingListAdminService : IMailingListAdminService
     }
 
     public Task<MailingListSummary?> GetAsync(Guid id, CancellationToken cancellationToken = default) =>
-        SummaryQuery(DateTime.UtcNow).SingleOrDefaultAsync(l => l.Id == id, cancellationToken);
+        SummaryQuery(_clock.GetUtcNow().UtcDateTime).SingleOrDefaultAsync(l => l.Id == id, cancellationToken);
 
     public Task<MailingListSummary?> GetByKeyAsync(string key, CancellationToken cancellationToken = default)
     {
         var normalised = MailingListKey.Normalise(key);
         return string.IsNullOrEmpty(normalised)
             ? Task.FromResult<MailingListSummary?>(null)
-            : SummaryQuery(DateTime.UtcNow).SingleOrDefaultAsync(l => l.Key == normalised, cancellationToken);
+            : SummaryQuery(_clock.GetUtcNow().UtcDateTime).SingleOrDefaultAsync(l => l.Key == normalised, cancellationToken);
     }
 
     public async Task<Guid?> CreateAsync(
@@ -85,7 +87,7 @@ public sealed class MailingListAdminService : IMailingListAdminService
                     Description = string.IsNullOrWhiteSpace(description) ? null : description.Trim(),
                     IsActive = true,
                     NameCollection = nameCollection,
-                    CreatedAtUtc = DateTime.UtcNow,
+                    CreatedAtUtc = _clock.GetUtcNow().UtcDateTime,
                     CreatedBy = userId
                 });
                 await _dbContext.SaveChangesAsync(cancellationToken);
@@ -195,9 +197,9 @@ public sealed class MailingListAdminService : IMailingListAdminService
             await _dbContext.Database.ExecuteSqlInterpolatedAsync(
                 $"SELECT set_config('cpd.subscription_change_source', {SubscriptionEventSources.ListDeleted}, true)",
                 cancellationToken);
-            var memberCount = await SubscriptionRemoval.RemoveAsync(_dbContext, _ => true, null, id, cancellationToken);
+            var memberCount = await SubscriptionRemoval.RemoveAsync(_dbContext, _ => true, null, id, cancellationToken, clock: _clock);
 
-            list.DeletedAtUtc = DateTime.UtcNow;
+            list.DeletedAtUtc = _clock.GetUtcNow().UtcDateTime;
             list.DeletedBy = userId;
 
             // Name, key and how many people were on it. Never an address: the audit row is append-only,
@@ -214,7 +216,7 @@ public sealed class MailingListAdminService : IMailingListAdminService
                     memberCount,
                     deletedBy = userId
                 }),
-                Timestamp = DateTime.UtcNow,
+                Timestamp = _clock.GetUtcNow().UtcDateTime,
                 UserId = userId
             });
 
@@ -343,7 +345,7 @@ public sealed class MailingListAdminService : IMailingListAdminService
             EntityId = id.ToString(),
             Action = "MailingListExport",
             NewValues = payload,
-            Timestamp = DateTime.UtcNow,
+            Timestamp = _clock.GetUtcNow().UtcDateTime,
             UserId = userId
         });
 
@@ -434,7 +436,7 @@ public sealed class MailingListAdminService : IMailingListAdminService
 
         if (filter.SeenWithinDays is { } days)
         {
-            var since = DateTime.UtcNow.AddDays(-days);
+            var since = _clock.GetUtcNow().UtcDateTime.AddDays(-days);
             query = query.Where(s => s.Subscriber.LastSeenAtUtc != null && s.Subscriber.LastSeenAtUtc >= since);
         }
 

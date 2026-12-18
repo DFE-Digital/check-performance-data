@@ -19,7 +19,8 @@ namespace DfE.CheckPerformanceData.Persistence.Notifications;
 /// confirmation emails sent to the address, so those rows go too. Only those rows: another account
 /// can share the mailbox, and its emails stay in the log.
 /// </summary>
-public sealed class UnconfirmedSignupPurgeService(IPortalDbContext dbContext) : IUnconfirmedSignupPurgeService
+public sealed class UnconfirmedSignupPurgeService(
+    IPortalDbContext dbContext, TimeProvider? clock = null) : IUnconfirmedSignupPurgeService
 {
     private const string ConfirmScope = nameof(SubscriberTokenScope.ConfirmAddress);
 
@@ -105,7 +106,7 @@ public sealed class UnconfirmedSignupPurgeService(IPortalDbContext dbContext) : 
                         emailLogRows,
                         cutoffUtc
                     }),
-                    Timestamp = DateTime.UtcNow,
+                    Timestamp = (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime,
                     UserId = "system"
                 });
                 await dbContext.SaveChangesAsync(cancellationToken);

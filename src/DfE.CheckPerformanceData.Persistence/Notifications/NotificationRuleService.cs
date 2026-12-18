@@ -17,11 +17,14 @@ public sealed class NotificationRuleService : INotificationRuleService
 {
     private readonly IPortalDbContext _dbContext;
     private readonly IEmailTemplateService _templates;
+    private readonly TimeProvider _clock;
 
-    public NotificationRuleService(IPortalDbContext dbContext, IEmailTemplateService templates)
+    public NotificationRuleService(
+        IPortalDbContext dbContext, IEmailTemplateService templates, TimeProvider? clock = null)
     {
         _dbContext = dbContext;
         _templates = templates;
+        _clock = clock ?? TimeProvider.System;
     }
 
     public async Task<IReadOnlyList<NotificationRuleView>> GetAllAsync(CancellationToken ct = default)
@@ -62,7 +65,7 @@ public sealed class NotificationRuleService : INotificationRuleService
         if (errors.Count > 0) return new NotificationRuleSaveResult { Errors = errors };
         if (await TemplateArchivedErrorAsync(template!.Key, ct) is { } archived) return archived;
 
-        var now = DateTime.UtcNow;
+        var now = _clock.GetUtcNow().UtcDateTime;
         var baseSlug = Slugify(input.Name!);
         var rule = new NotificationRule
         {
@@ -112,7 +115,7 @@ public sealed class NotificationRuleService : INotificationRuleService
         rule.ScopeListKey = listKey;
         rule.EmailTemplateKey = template!.Key;
         rule.IsEnabled = input.IsEnabled;
-        rule.UpdatedAtUtc = DateTime.UtcNow;
+        rule.UpdatedAtUtc = _clock.GetUtcNow().UtcDateTime;
         rule.UpdatedBy = userId;
 
         var saveErrors = await TrySaveAsync(rule, baseSlugForKeyRetry: null, ct);
@@ -183,7 +186,7 @@ public sealed class NotificationRuleService : INotificationRuleService
         }
 
         rule.IsEnabled = enabled;
-        rule.UpdatedAtUtc = DateTime.UtcNow;
+        rule.UpdatedAtUtc = _clock.GetUtcNow().UtcDateTime;
         rule.UpdatedBy = userId;
         var saveErrors = await TrySaveAsync(rule, baseSlugForKeyRetry: null, ct);
         return saveErrors.Count > 0

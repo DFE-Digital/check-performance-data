@@ -12,8 +12,13 @@ namespace DfE.CheckPerformanceData.Persistence.Notifications;
 public sealed class MailingListMembershipAdminService : IMailingListMembershipAdminService
 {
     private readonly IPortalDbContext _dbContext;
+    private readonly TimeProvider _clock;
 
-    public MailingListMembershipAdminService(IPortalDbContext dbContext) => _dbContext = dbContext;
+    public MailingListMembershipAdminService(IPortalDbContext dbContext, TimeProvider? clock = null)
+    {
+        _dbContext = dbContext;
+        _clock = clock ?? TimeProvider.System;
+    }
 
     public async Task<int> RemoveAsync(
         Guid mailingListId, IReadOnlyCollection<Guid> subscriberIds, string actor,
@@ -42,7 +47,7 @@ public sealed class MailingListMembershipAdminService : IMailingListMembershipAd
                 .ToListAsync(cancellationToken);
 
             var removed = await SubscriptionRemoval.RemoveAsync(
-                _dbContext, s => ids.Contains(s.Id), null, mailingListId, cancellationToken);
+                _dbContext, s => ids.Contains(s.Id), null, mailingListId, cancellationToken, clock: _clock);
 
             if (removed > 0)
             {
@@ -52,7 +57,7 @@ public sealed class MailingListMembershipAdminService : IMailingListMembershipAd
                     EntityId = mailingListId.ToString(),
                     Action = "RemoveMember",
                     NewValues = JsonSerializer.Serialize(new { requested = ids.Count, removed, subscriberIds = memberIds }),
-                    Timestamp = DateTime.UtcNow,
+                    Timestamp = _clock.GetUtcNow().UtcDateTime,
                     UserId = actor
                 });
                 await _dbContext.SaveChangesAsync(cancellationToken);

@@ -26,20 +26,22 @@ internal static class SubscriptionRemoval
     /// </summary>
     public static async Task<int> RemoveAsync(
         IPortalDbContext dbContext, Expression<Func<Subscriber, bool>> who,
-        Guid? pageNodeId, Guid? mailingListId, CancellationToken cancellationToken, bool pagesOnly = false)
+        Guid? pageNodeId, Guid? mailingListId, CancellationToken cancellationToken, bool pagesOnly = false,
+        TimeProvider? clock = null)
     {
         // The page delete, the list delete and the link revoke are one unit. Inside a caller's
         // transaction this joins it. Otherwise it opens its own, so a failure part-way cannot leave
         // the page follows gone and the memberships kept. Only bulk statements run here, so a
         // retry of the delegate starts from nothing tracked.
         return await dbContext.ExecuteInTransactionAsync(
-            () => RemoveInTransactionAsync(dbContext, who, pageNodeId, mailingListId, cancellationToken, pagesOnly),
+            () => RemoveInTransactionAsync(dbContext, who, pageNodeId, mailingListId, cancellationToken, pagesOnly, clock),
             cancellationToken);
     }
 
     private static async Task<int> RemoveInTransactionAsync(
         IPortalDbContext dbContext, Expression<Func<Subscriber, bool>> who,
-        Guid? pageNodeId, Guid? mailingListId, CancellationToken cancellationToken, bool pagesOnly)
+        Guid? pageNodeId, Guid? mailingListId, CancellationToken cancellationToken, bool pagesOnly,
+        TimeProvider? clock)
     {
         var all = pageNodeId is null && mailingListId is null;
         var subscriberIds = dbContext.Subscribers.Where(who).Select(s => s.Id);
@@ -51,7 +53,7 @@ internal static class SubscriptionRemoval
         // insert after the delete and keep the membership.
         var addresses = dbContext.Subscribers.Where(who).Select(s => s.EmailNormalised);
         await ConfirmLinkRevoker.RevokeAsync(
-            dbContext, addresses, mailingListId, pageNodeId, exceptTokenId: null, cancellationToken, pagesOnly);
+            dbContext, addresses, mailingListId, pageNodeId, exceptTokenId: null, cancellationToken, pagesOnly, clock);
 
         if (all || pageNodeId is not null)
         {

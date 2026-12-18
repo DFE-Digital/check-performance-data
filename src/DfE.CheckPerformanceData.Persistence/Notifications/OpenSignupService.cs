@@ -258,7 +258,7 @@ public sealed class OpenSignupService(
         // Any other link still live for this address and target is now pointless, and after a later
         // unsubscribe it would be a way back in. Revoked here, once this link has been used.
         await ConfirmLinkRevoker.RevokeAsync(
-            dbContext, subscriber.EmailNormalised, found.List?.Id, found.Page?.Id, row.Id, cancellationToken);
+            dbContext, subscriber.EmailNormalised, found.List?.Id, found.Page?.Id, row.Id, cancellationToken, _clock);
 
         // Somebody with no DfE Sign-in account cannot open the signed-in settings page, so the
         // confirmed page links to a preferences page of their own.

@@ -188,7 +188,8 @@ public sealed class SubscriberTokenService(
         {
             await SubscriptionRemoval.RemoveAsync(
                 dbContext, s => s.EmailNormalised == address, target.Page, target.List, cancellationToken,
-                pagesOnly: row.Scope == nameof(SubscriberTokenScope.UnsubscribeAllPages));
+                pagesOnly: row.Scope == nameof(SubscriberTokenScope.UnsubscribeAllPages),
+                clock: _clock);
         }
 
         // Stamped, not deleted. The row is what lets a second firing of the same List-Unsubscribe

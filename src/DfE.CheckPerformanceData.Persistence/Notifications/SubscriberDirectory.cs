@@ -23,10 +23,12 @@ public sealed class SubscriberDirectory : ISubscriberDirectory
     private const int RecentEmailCount = 20;
 
     private readonly IPortalDbContext _dbContext;
+    private readonly TimeProvider _clock;
 
-    public SubscriberDirectory(IPortalDbContext dbContext)
+    public SubscriberDirectory(IPortalDbContext dbContext, TimeProvider? clock = null)
     {
         _dbContext = dbContext;
+        _clock = clock ?? TimeProvider.System;
     }
 
     public async Task<SubscriberSearchPage> SearchAsync(
@@ -216,9 +218,10 @@ public sealed class SubscriberDirectory : ISubscriberDirectory
                 Enum.TryParse<EmailLogOutcome>(e.Outcome, out var outcome) ? outcome : EmailLogOutcome.Failed,
                 e.ClientReference))
             .ToList();
+        var now = _clock.GetUtcNow().UtcDateTime;
         var liveTokenCount = await _dbContext.SubscriberTokens
             .CountAsync(t => ids.Contains(t.SubscriberId) && t.RevokedAtUtc == null
-                && (t.ExpiresAtUtc == null || t.ExpiresAtUtc > DateTime.UtcNow), cancellationToken);
+                && (t.ExpiresAtUtc == null || t.ExpiresAtUtc > now), cancellationToken);
 
         var (status, reason) = StatusFor(subscribers);
         var suppressedAtUtc = subscribers

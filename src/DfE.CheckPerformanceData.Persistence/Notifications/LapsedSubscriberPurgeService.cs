@@ -24,9 +24,12 @@ public sealed class LapsedSubscriberPurgeService : ILapsedSubscriberPurgeService
 {
     private readonly IPortalDbContext _dbContext;
     private readonly int _batchSize;
+    private readonly TimeProvider _clock;
 
-    public LapsedSubscriberPurgeService(IPortalDbContext dbContext, int batchSize = 500)
+    public LapsedSubscriberPurgeService(
+        IPortalDbContext dbContext, int batchSize = 500, TimeProvider? clock = null)
     {
+        _clock = clock ?? TimeProvider.System;
         ArgumentOutOfRangeException.ThrowIfLessThan(batchSize, 1);
         _dbContext = dbContext;
         _batchSize = batchSize;
@@ -114,7 +117,7 @@ public sealed class LapsedSubscriberPurgeService : ILapsedSubscriberPurgeService
                 EntityId = "lapsed-subscribers",
                 Action = "PurgeLapsed",
                 NewValues = JsonSerializer.Serialize(new { subscriberRows = deleted, recipientRows, ledgerRows, cutoffUtc }),
-                Timestamp = DateTime.UtcNow,
+                Timestamp = _clock.GetUtcNow().UtcDateTime,
                 UserId = "system"
             });
             await _dbContext.SaveChangesAsync(cancellationToken);

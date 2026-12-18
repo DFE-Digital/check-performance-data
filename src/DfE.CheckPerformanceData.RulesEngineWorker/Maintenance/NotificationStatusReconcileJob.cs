@@ -69,7 +69,10 @@ public sealed class NotificationStatusReconcileJob : BackgroundService
 
     /// <summary>One pass, resolved from the container.</summary>
     public static Task<ReconcileSummary> RunOnceAsync(IServiceProvider services, CancellationToken cancellationToken) =>
-        RunOnceAsync(services.GetRequiredService<IDeliveryStatusReconciler>(), DateTime.UtcNow, cancellationToken);
+        RunOnceAsync(
+            services.GetRequiredService<IDeliveryStatusReconciler>(),
+            (services.GetService<TimeProvider>() ?? TimeProvider.System).GetUtcNow().UtcDateTime,
+            cancellationToken);
 
     /// <summary>One pass against a directly-supplied reconciler and clock, for tests.</summary>
     public static Task<ReconcileSummary> RunOnceAsync(

@@ -14,7 +14,8 @@ namespace DfE.CheckPerformanceData.Persistence.Notifications;
 // This is the only part of the module that can silently corrupt data, and the only part whose
 // failure is invisible until somebody receives two of everything or finds their unsubscribe link
 // dead. Four cases, all in one transaction with both candidate rows locked in a fixed order.
-public sealed class SubscriberReconciler(IPortalDbContext dbContext, ILogger<SubscriberReconciler> logger)
+public sealed class SubscriberReconciler(
+    IPortalDbContext dbContext, ILogger<SubscriberReconciler> logger, TimeProvider? clock = null)
     : ISubscriberReconciler
 {
     public async Task<ReconcileOutcome> ReconcileAsync(
@@ -127,7 +128,7 @@ public sealed class SubscriberReconciler(IPortalDbContext dbContext, ILogger<Sub
                     EntityId = claimed.Id.ToString(),
                     Action = "ClaimSubscriber",
                     NewValues = JsonSerializer.Serialize(new { subscriberId = claimed.Id }),
-                    Timestamp = DateTime.UtcNow,
+                    Timestamp = (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime,
                     UserId = identity.UserSub
                 });
                 await RevokePreferencesLinksAsync(claimed.Id, cancellationToken);
@@ -187,7 +188,7 @@ public sealed class SubscriberReconciler(IPortalDbContext dbContext, ILogger<Sub
         var links = await dbContext.SubscriberTokens
             .Where(t => t.SubscriberId == subscriberId && t.Scope == scope && t.RevokedAtUtc == null)
             .ToListAsync(cancellationToken);
-        foreach (var link in links) link.RevokedAtUtc = DateTime.UtcNow;
+        foreach (var link in links) link.RevokedAtUtc = (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime;
     }
 
     private async Task RevokeConfirmLinksAsync(Guid subscriberId, CancellationToken cancellationToken)
@@ -199,7 +200,7 @@ public sealed class SubscriberReconciler(IPortalDbContext dbContext, ILogger<Sub
             .ToListAsync(cancellationToken);
         foreach (var link in links)
         {
-            link.RevokedAtUtc = DateTime.UtcNow;
+            link.RevokedAtUtc = (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime;
             link.PendingFirstName = null;
             link.PendingLastName = null;
             link.PendingSourcePageNodeId = null;
@@ -222,7 +223,7 @@ public sealed class SubscriberReconciler(IPortalDbContext dbContext, ILogger<Sub
 
         if (subscriber.SuppressedAtUtc is not null && subscriber.EmailNormalised != email && isBounceReason)
         {
-            var now = DateTime.UtcNow;
+            var now = (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime;
             dbContext.AuditEntries.Add(new AuditEntry
             {
                 EntityType = "Subscriber",
@@ -242,11 +243,11 @@ public sealed class SubscriberReconciler(IPortalDbContext dbContext, ILogger<Sub
         // Only a fully successful claims enrichment reaches here (see ReconcileAsync's caller): a
         // failed or partial enrichment aborts the sign-in before reconciliation, so a blank field
         // means the organisation genuinely has none, not that the claim was unavailable.
-        SubscriberSnapshot.Apply(subscriber, identity, DateTime.UtcNow);
+        SubscriberSnapshot.Apply(subscriber, identity, (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime);
 
         // Signing in proves the address as well as any confirmation click would, so a row that was
         // waiting on a double opt-in becomes usable here.
-        subscriber.ConfirmedAtUtc ??= DateTime.UtcNow;
+        subscriber.ConfirmedAtUtc ??= (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime;
     }
 
     // Moves everything off the absorbed row and deletes it.
@@ -325,7 +326,7 @@ public sealed class SubscriberReconciler(IPortalDbContext dbContext, ILogger<Sub
             // A preferences link was for somebody with no account. On the survivor it would show
             // and change a signed-in account's subscriptions, so it stops working instead.
             if (token.Scope == nameof(SubscriberTokenScope.ManagePreferences))
-                token.RevokedAtUtc ??= DateTime.UtcNow;
+                token.RevokedAtUtc ??= (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime;
         }
 
         // Send history is re-pointed too, for the same reason: a recipient row is a real email
@@ -385,7 +386,7 @@ public sealed class SubscriberReconciler(IPortalDbContext dbContext, ILogger<Sub
                 Action = "Suppress",
                 NewValues = JsonSerializer.Serialize(
                     new { reason = survivor.SuppressionReason, mergedFromSubscriberId = absorbed.Id }),
-                Timestamp = DateTime.UtcNow,
+                Timestamp = (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime,
                 UserId = actorUserSub
             });
         }

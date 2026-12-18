@@ -25,9 +25,12 @@ public sealed class NotificationHistoryPurgeService : INotificationHistoryPurgeS
 
     private readonly IPortalDbContext _dbContext;
     private readonly int _batchSize;
+    private readonly TimeProvider _clock;
 
-    public NotificationHistoryPurgeService(IPortalDbContext dbContext, int batchSize = 1000)
+    public NotificationHistoryPurgeService(
+        IPortalDbContext dbContext, int batchSize = 1000, TimeProvider? clock = null)
     {
+        _clock = clock ?? TimeProvider.System;
         ArgumentOutOfRangeException.ThrowIfLessThan(batchSize, 1);
         _dbContext = dbContext;
         _batchSize = batchSize;
@@ -69,7 +72,7 @@ public sealed class NotificationHistoryPurgeService : INotificationHistoryPurgeS
                         [countName] = count,
                         ["cutoffUtc"] = cutoffUtc
                     }),
-                    Timestamp = DateTime.UtcNow,
+                    Timestamp = _clock.GetUtcNow().UtcDateTime,
                     UserId = "system"
                 });
                 await _dbContext.SaveChangesAsync(cancellationToken);

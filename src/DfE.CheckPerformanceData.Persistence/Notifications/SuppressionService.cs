@@ -13,10 +13,12 @@ namespace DfE.CheckPerformanceData.Persistence.Notifications;
 public sealed class SuppressionService : ISuppressionService
 {
     private readonly IPortalDbContext _dbContext;
+    private readonly TimeProvider _clock;
 
-    public SuppressionService(IPortalDbContext dbContext)
+    public SuppressionService(IPortalDbContext dbContext, TimeProvider? clock = null)
     {
         _dbContext = dbContext;
+        _clock = clock ?? TimeProvider.System;
     }
 
     // Address-level, matching the statistics dashboard tile and the mailing-list admin screens —
@@ -119,7 +121,7 @@ public sealed class SuppressionService : ISuppressionService
             var suppressedRows = rows.Where(r => r.SuppressedAtUtc is not null).ToList();
             if (suppressedRows.Count == 0) return new UnsuppressResult(UnsuppressOutcome.NothingToLift, email);
 
-            var now = DateTime.UtcNow;
+            var now = _clock.GetUtcNow().UtcDateTime;
             var ids = suppressedRows.Select(r => r.Id).ToList();
 
             // Updated by the exact ids this transaction locked and snapshotted above, not by
@@ -174,7 +176,7 @@ public sealed class SuppressionService : ISuppressionService
             var suppressed = await AddressSuppressionWriter.SuppressAsync(
                 _dbContext, email, SuppressionReasons.Manual,
                 AddressSuppressionWriter.Payload(new { reason = SuppressionReasons.Manual }),
-                userId, DateTime.UtcNow, cancellationToken);
+                userId, _clock.GetUtcNow().UtcDateTime, cancellationToken);
 
             return suppressed.Count > 0 ? SuppressOutcome.Suppressed : SuppressOutcome.NothingToDo;
         }, cancellationToken);

@@ -66,7 +66,7 @@ public sealed class SubscriptionService(
         if (string.IsNullOrWhiteSpace(userSub) || pageNodeId == Guid.Empty) return;
 
         await SubscriptionRemoval.RemoveAsync(
-            dbContext, s => s.UserSub == userSub, pageNodeId, null, cancellationToken);
+            dbContext, s => s.UserSub == userSub, pageNodeId, null, cancellationToken, clock: _clock);
     }
 
     public async Task<JoinListResult> JoinListAsync(
@@ -160,7 +160,7 @@ public sealed class SubscriptionService(
         if (list is null) return;
 
         await SubscriptionRemoval.RemoveAsync(
-            dbContext, s => s.UserSub == userSub, null, list.Id, cancellationToken);
+            dbContext, s => s.UserSub == userSub, null, list.Id, cancellationToken, clock: _clock);
     }
 
     public async Task<bool> SetCadenceAsync(
@@ -268,7 +268,7 @@ public sealed class SubscriptionService(
         // is never left with the pages gone and the lists still there.
         // Leaving everything includes lists that have since been deleted.
         return await dbContext.ExecuteInTransactionAsync(
-            () => SubscriptionRemoval.RemoveAsync(dbContext, s => s.UserSub == userSub, null, null, cancellationToken),
+            () => SubscriptionRemoval.RemoveAsync(dbContext, s => s.UserSub == userSub, null, null, cancellationToken, clock: _clock),
             cancellationToken);
     }
 

@@ -50,7 +50,7 @@ public sealed class TokenPreferencesService(IPortalDbContext dbContext, TimeProv
         if (await AddressForAsync(token, cancellationToken) is not { } address) return false;
 
         await SubscriptionRemoval.RemoveAsync(
-            dbContext, s => s.EmailNormalised == address, pageNodeId, null, cancellationToken);
+            dbContext, s => s.EmailNormalised == address, pageNodeId, null, cancellationToken, clock: clock);
         return true;
     }
 
@@ -59,7 +59,7 @@ public sealed class TokenPreferencesService(IPortalDbContext dbContext, TimeProv
         if (await AddressForAsync(token, cancellationToken) is not { } address) return false;
 
         await SubscriptionRemoval.RemoveAsync(
-            dbContext, s => s.EmailNormalised == address, null, mailingListId, cancellationToken);
+            dbContext, s => s.EmailNormalised == address, null, mailingListId, cancellationToken, clock: clock);
         return true;
     }
 

@@ -60,4 +60,34 @@ public sealed class ConfirmLinkRevokerTests(PostgresFixture fixture) : IAsyncLif
         Assert.Null(row.PendingLastName);
         Assert.Null(row.PendingSourcePageNodeId);
     }
+
+    [Fact]
+    public async Task Revoke_StampsTheTimeFromTheClockItIsGiven()
+    {
+        var tokenId = Guid.NewGuid();
+        var fixedNow = new DateTimeOffset(2031, 5, 6, 7, 8, 9, TimeSpan.Zero);
+        await using (var seed = fixture.CreateContext())
+        {
+            seed.SubscriberTokens.Add(new SubscriberToken
+            {
+                Id = tokenId, SubscriberId = _subscriberId, EmailNormalised = Email,
+                TokenHash = Convert.ToHexString(Guid.NewGuid().ToByteArray()),
+                Scope = nameof(SubscriberTokenScope.ConfirmAddress), CreatedAtUtc = DateTime.UtcNow,
+                ExpiresAtUtc = DateTime.UtcNow.AddDays(1)
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var ctx = fixture.CreateContext();
+        await ConfirmLinkRevoker.RevokeAsync(
+            ctx, Email, null, null, null, CancellationToken.None, new FixedClock(fixedNow));
+
+        var row = await ctx.SubscriberTokens.AsNoTracking().SingleAsync(t => t.Id == tokenId);
+        Assert.Equal(fixedNow.UtcDateTime, row.RevokedAtUtc);
+    }
+
+    private sealed class FixedClock(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
+    }
 }

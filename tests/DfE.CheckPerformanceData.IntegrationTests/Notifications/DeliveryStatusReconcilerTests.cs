@@ -1092,6 +1092,28 @@ public sealed class DeliveryStatusReconcilerTests(PostgresFixture fixture) : IAs
         Assert.Equal(0, client.Calls.Count(c => c.Reference == sendId.ToString()));
     }
 
+    // The expiry sweep locks a send's rows in scan order, so a sign-in merge can deadlock with it.
+    // PostgreSQL ends one side with 40P01, and the sweep must then run again.
+    [Fact]
+    public async Task Reconcile_ExpirySweep_RunsAgainAfterADeadlock()
+    {
+        var now = DateTime.UtcNow;
+        await using var seed = fixture.CreateContext();
+        var subscriberId = await SeedSubscriberAsync(seed);
+        var (sendId, _) = await SeedSendAsync(seed, subscriberId, now.AddDays(-8));
+        // The sweep's first statement is the first command of the pass that sets delivery_status.
+        var deadlock = new FailFirstCommandInterceptor(
+            "SET delivery_status =", Npgsql.PostgresErrorCodes.DeadlockDetected);
+
+        await using var ctx = fixture.CreateRetryingContext(deadlock);
+        await Sut(ctx, new RecordingStatusClient()).ReconcileDueAsync(now);
+
+        Assert.True(deadlock.Matches > 1, "The statement that met the deadlock did not run again.");
+        await using var verify = fixture.CreateContext();
+        var recipient = await verify.NotificationSendRecipients.SingleAsync(r => r.NotificationSendId == sendId);
+        Assert.Equal(NotifyDeliveryStatus.UnknownAfterRetention, recipient.DeliveryStatus);
+    }
+
     // ── Scheduling ──────────────────────────────────────────────────────────
 
     [Fact]

@@ -20,10 +20,24 @@ namespace DfE.CheckPerformanceData.Persistence.Notifications;
 // locking (see CancelAsync and MarkFailedAsync below) is the first two steps of it; the delivery
 // reconciler's ApplyAsync and SuppressAddressAsync, and the sign-in reconciler's merge, both lock
 // across the last two and both follow the same order, so none of these explicitly id-ordered paths
-// can deadlock against another by taking the shared tables in opposite directions. A few
-// multi-row scans elsewhere (CancelAsync's Pending sweep, a settle, the reconciler's expiry sweep)
-// still lock in scan order rather than id order against the merge's collision pair; Postgres
-// detects that (40P01) and both sides retry, so it is a rare retry rather than a hang.
+// can deadlock against another by taking the shared tables in opposite directions.
+//
+// Some multi-row statements lock in scan order, not id order, so they can deadlock with the
+// sign-in merge's collision pair. PostgreSQL ends one side with 40P01 (deadlock detected). Npgsql
+// marks 40P01 as transient, and EnableRetryOnFailure runs that side again. The paths, and what
+// runs again:
+//   - CancelAsync's Pending sweep: the whole stop, in ExecuteInTransactionAsync.
+//   - SettleAsync's updates and delete: each statement runs alone under the execution strategy.
+//     If the retries run out, NotificationOutboxJob logs the error and the next pass settles.
+//   - DeliveryStatusReconciler's expiry sweep: each statement runs alone under the strategy.
+//     If the retries run out, the send is due again on a later pass.
+//   - SubscriberReconciler.ReconcileAsync (the sign-in merge): the whole merge, in
+//     ExecuteInTransactionAsync. If the retries run out, the sign-in still succeeds and the next
+//     sign-in merges.
+//   - SubscriberErasureService.EraseAsync: the whole erasure, in ExecuteInTransactionAsync.
+// A stop or an erasure whose retries run out shows the error page, and the admin tries again.
+// NotificationDeadlockRetryTests forces a 40P01 on each path and runs a stop, settles and merges
+// at the same time.
 public sealed class NotificationOutbox(IPortalDbContext dbContext, TimeProvider? clock = null) : INotificationOutbox
 {
     // How long a claim holds a row before another worker may take it back. Far longer than any

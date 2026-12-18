@@ -29,7 +29,11 @@ and two worker replicas.
    worker replicas drain safely at once.
 4. **One lock order for the module.** A `notification_sends` row, then
    `notification_send_recipients` rows, then `subscribers` rows, each `ORDER BY id`. Every path
-   that needs more than one of these tables follows it (see `NotificationOutbox`).
+   that needs more than one of these tables follows it (see `NotificationOutbox`). Some multi-row
+   statements lock in scan order: the Pending sweep of a stop, the settle, and the expiry sweep of
+   the delivery reconciler. They can deadlock with a sign-in merge. PostgreSQL then ends one side
+   with error 40P01, and the execution strategy (`EnableRetryOnFailure`) runs that side again. The
+   class comment of `NotificationOutbox` lists each path and its retry.
 5. **The sign-up confirmation email is not in the outbox.** It goes through an in-process queue
    (`ISignupConfirmationQueue`) so the open sign-up form takes the same time for a known address
    (no email) and a new one (an email). Its token records whether the email went

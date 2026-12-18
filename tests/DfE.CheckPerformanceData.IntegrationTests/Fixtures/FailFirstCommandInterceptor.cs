@@ -6,11 +6,13 @@ namespace DfE.CheckPerformanceData.IntegrationTests.Fixtures;
 
 /// <summary>
 /// Forces one retry of the execution strategy. The first command whose text contains
-/// <paramref name="fragment"/> throws a 40001 (serialization failure). Npgsql classifies it as
-/// transient, so EnableRetryOnFailure runs the whole delegate again. Every later command runs.
+/// <paramref name="fragment"/> throws a PostgreSQL error with <paramref name="sqlState"/>, by
+/// default 40001 (serialization failure). Npgsql classifies 40001 and 40P01 (deadlock detected)
+/// as transient, so EnableRetryOnFailure runs the whole delegate again. Every later command runs.
 /// Deterministic: no timing, no second connection.
 /// </summary>
-public sealed class FailFirstCommandInterceptor(string fragment) : DbCommandInterceptor
+public sealed class FailFirstCommandInterceptor(
+    string fragment, string sqlState = PostgresErrorCodes.SerializationFailure) : DbCommandInterceptor
 {
     private int _matches;
 
@@ -41,7 +43,7 @@ public sealed class FailFirstCommandInterceptor(string fragment) : DbCommandInte
         if (Interlocked.Increment(ref _matches) == 1)
         {
             throw new PostgresException(
-                "forced serialization failure (test)", "ERROR", "ERROR", PostgresErrorCodes.SerializationFailure);
+                $"forced {sqlState} failure (test)", "ERROR", "ERROR", sqlState);
         }
     }
 }

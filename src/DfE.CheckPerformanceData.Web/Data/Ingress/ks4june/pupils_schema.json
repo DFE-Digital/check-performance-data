@@ -5,7 +5,7 @@
   "description": "One row of the supplier's (LDS) KS4 June pupil file, transcribed from the LDS field specification (reviewed 30/04/2026). Sample file: pupils.csv, in this folder.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["URN"],
+  "required": ["URN", "MATCHREF", "AGE"],
   "x-ingress": {
     "collection": "pupils",
     "pageTab": "pupils",
@@ -95,10 +95,7 @@
       }
     },
     "MATCHREF": {
-      "type": [
-        "integer",
-        "null"
-      ],
+      "type": "integer",
       "description": "Unique pupil identifier for NPD assigned during matching. Provided for reference only; not in the CSV output.",
       "x-csv": {
         "columns": {},
@@ -208,10 +205,7 @@
       }
     },
     "AGE": {
-      "type": [
-        "integer",
-        "null"
-      ],
+      "type": "integer",
       "minimum": 0,
       "maximum": 99,
       "description": "Pupil age at the start of the school year (31 August 2025)",

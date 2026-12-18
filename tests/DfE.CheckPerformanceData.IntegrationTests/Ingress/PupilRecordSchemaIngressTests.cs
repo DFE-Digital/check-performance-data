@@ -52,8 +52,6 @@ public sealed class PupilRecordSchemaIngressTests(AzuriteFixture fixture)
 
     private readonly BlobServiceClient _blobs = new(fixture.ConnectionString);
 
-    private sealed record Column(string SchemaFile, string Name, bool SchemaAllowsNull);
-
     private sealed record Run(ValidationProgress Last, BlobContainerClient Container, Guid WindowId);
 
     private static bool PupilRecordReads(string json)
@@ -107,21 +105,18 @@ public sealed class PupilRecordSchemaIngressTests(AzuriteFixture fixture)
     }
 
     // A supplier column is one that the sample rows of the schema carry.
-    private static IEnumerable<Column> SupplierColumnsThatPupilRecordCannotReadAsNull()
+    public static TheoryData<string, string> SupplierColumnsThatPupilRecordCannotReadAsNull()
     {
+        var data = new TheoryData<string, string>();
         foreach (var file in SchemaFilesThatPupilRecordReads())
         {
-            var schema = File.ReadAllText(Path.Combine(IngressFolder, file));
-            var properties = JObject.Parse(schema)["properties"]!;
-            var names = SampleRows(file, schema)[0].Keys
+            var names = SampleRows(file, File.ReadAllText(Path.Combine(IngressFolder, file)))[0].Keys
                 .Where(key => NamesThatPupilRecordCannotReadAsNull.Contains(key, StringComparer.OrdinalIgnoreCase))
                 .Order(StringComparer.Ordinal);
             foreach (var name in names)
-            {
-                var allowsNull = properties[name]?["type"] is JArray types && types.Any(t => t.Value<string>() == "null");
-                yield return new Column(file, name, allowsNull);
-            }
+                data.Add(file, name);
         }
+        return data;
     }
 
     public static TheoryData<string> SchemasThatPupilRecordReads()
@@ -129,22 +124,6 @@ public sealed class PupilRecordSchemaIngressTests(AzuriteFixture fixture)
         var data = new TheoryData<string>();
         foreach (var file in SchemaFilesThatPupilRecordReads())
             data.Add(file);
-        return data;
-    }
-
-    public static TheoryData<string, string> ColumnsThatTheSchemaDoesNotAllowToBeNull()
-    {
-        var data = new TheoryData<string, string>();
-        foreach (var column in SupplierColumnsThatPupilRecordCannotReadAsNull().Where(c => !c.SchemaAllowsNull))
-            data.Add(column.SchemaFile, column.Name);
-        return data;
-    }
-
-    public static TheoryData<string, string> ColumnsThatTheSchemaAllowsToBeNull()
-    {
-        var data = new TheoryData<string, string>();
-        foreach (var column in SupplierColumnsThatPupilRecordCannotReadAsNull().Where(c => c.SchemaAllowsNull))
-            data.Add(column.SchemaFile, column.Name);
         return data;
     }
 
@@ -204,7 +183,7 @@ public sealed class PupilRecordSchemaIngressTests(AzuriteFixture fixture)
     }
 
     [Theory]
-    [MemberData(nameof(ColumnsThatTheSchemaDoesNotAllowToBeNull))]
+    [MemberData(nameof(SupplierColumnsThatPupilRecordCannotReadAsNull))]
     public async Task A_file_with_an_empty_cell_fails_validation_and_the_error_names_the_row(string schemaFile, string column)
     {
         var run = await ValidateAsync(schemaFile, rows => rows[ChangedRow][column] = string.Empty);
@@ -215,16 +194,14 @@ public sealed class PupilRecordSchemaIngressTests(AzuriteFixture fixture)
     }
 
     [Theory]
-    [MemberData(nameof(ColumnsThatTheSchemaAllowsToBeNull))]
-    public async Task A_file_with_an_empty_cell_that_the_schema_allows_is_published_and_PupilRecord_cannot_read_it(string schemaFile, string column)
+    [MemberData(nameof(SupplierColumnsThatPupilRecordCannotReadAsNull))]
+    public async Task A_file_with_no_such_column_fails_validation_and_the_error_names_the_column(string schemaFile, string column)
     {
-        var run = await ValidateAsync(schemaFile, rows => rows[ChangedRow][column] = string.Empty);
+        var run = await ValidateAsync(schemaFile, rows => rows.ForEach(row => row.Remove(column)));
 
-        Assert.False(run.Last.IsError, run.Last.Message);
-        var blob = run.Container.GetBlobClient(PupilsBlob);
-        Assert.True(await blob.ExistsAsync());
-        var content = (await blob.DownloadContentAsync()).Value.Content.ToArray();
-        Assert.Throws<JsonException>(() => PupilDataBlobClient.Deserialize(content, WindowTypeOf(schemaFile)!.Value));
+        Assert.True(run.Last.IsError, run.Last.Message);
+        Assert.Contains($"Row {FirstDataRow}, {column}: ", await ErrorLogAsync(run));
+        Assert.False(await run.Container.GetBlobClient(PupilsBlob).ExistsAsync());
     }
 
     [Theory]

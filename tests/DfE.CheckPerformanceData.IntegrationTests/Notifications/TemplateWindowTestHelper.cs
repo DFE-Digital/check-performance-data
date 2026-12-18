@@ -10,7 +10,7 @@ namespace DfE.CheckPerformanceData.IntegrationTests.Notifications;
 /// </summary>
 internal static class TemplateWindowTestHelper
 {
-    // Wide enough that a slow agent still gets the schedule call in before the end. If it does
+    // Wide enough that a slow build machine still gets the schedule call in before the end. If it does
     // not, the assertion on the outcome fails with the validation errors rather than the test
     // passing without ending the window.
     private static readonly TimeSpan Margin = TimeSpan.FromSeconds(5);

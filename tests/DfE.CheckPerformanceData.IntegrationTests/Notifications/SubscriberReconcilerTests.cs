@@ -144,7 +144,7 @@ public sealed class SubscriberReconcilerTests(PostgresFixture fixture) : IAsyncL
         string confirm, unsubscribe;
         await using (var mint = fixture.CreateContext())
         {
-            var tokens = new SubscriberTokenService(mint);
+            var tokens = new SubscriberTokenService(mint, new Fixtures.StubSettingService());
             confirm = await tokens.MintAsync(id, SubscriberTokenScope.ConfirmAddress);
             unsubscribe = await tokens.MintAsync(id, SubscriberTokenScope.UnsubscribeAll);
         }
@@ -161,7 +161,7 @@ public sealed class SubscriberReconcilerTests(PostgresFixture fixture) : IAsyncL
         string fresh;
         await using (var mint = fixture.CreateContext())
         {
-            fresh = await new SubscriberTokenService(mint).MintAsync(id, SubscriberTokenScope.ConfirmAddress);
+            fresh = await new SubscriberTokenService(mint, new Fixtures.StubSettingService()).MintAsync(id, SubscriberTokenScope.ConfirmAddress);
         }
         await using (var ctx = fixture.CreateContext()) await Sut(ctx).ReconcileAsync(Identity());
         await using var again = fixture.CreateContext();
@@ -484,7 +484,7 @@ public sealed class SubscriberReconcilerTests(PostgresFixture fixture) : IAsyncL
     private async Task<string> ManageTokenAsync(Guid subscriberId)
     {
         await using var ctx = fixture.CreateContext();
-        return await new SubscriberTokenService(ctx).MintAsync(subscriberId, SubscriberTokenScope.ManagePreferences);
+        return await new SubscriberTokenService(ctx, new Fixtures.StubSettingService()).MintAsync(subscriberId, SubscriberTokenScope.ManagePreferences);
     }
 
     // The preferences link was for somebody with no account. Once the row belongs to an account,
@@ -513,14 +513,14 @@ public sealed class SubscriberReconcilerTests(PostgresFixture fixture) : IAsyncL
         var manage = await ManageTokenAsync(anonId);
         string unsubscribe;
         await using (var mint = fixture.CreateContext())
-            unsubscribe = await new SubscriberTokenService(mint).MintAsync(anonId, SubscriberTokenScope.UnsubscribePage, pageNodeId: pageId);
+            unsubscribe = await new SubscriberTokenService(mint, new Fixtures.StubSettingService()).MintAsync(anonId, SubscriberTokenScope.UnsubscribePage, pageNodeId: pageId);
 
         await using (var ctx = fixture.CreateContext())
             await Sut(ctx).ReconcileAsync(Identity());
 
         await using var verify = fixture.CreateContext();
         Assert.Null(await new TokenPreferencesService(verify).GetAsync(manage));
-        Assert.NotNull(await new SubscriberTokenService(verify).DescribeAsync(unsubscribe));
+        Assert.NotNull(await new SubscriberTokenService(verify, new Fixtures.StubSettingService()).DescribeAsync(unsubscribe));
     }
 
     // ── Case 0 — nothing to do ──────────────────────────────────────────────
@@ -658,7 +658,7 @@ public sealed class SubscriberReconcilerTests(PostgresFixture fixture) : IAsyncL
     {
         var anonId = await AnonymousAsync();
         await using var ctx = fixture.CreateContext();
-        var tokens = new SubscriberTokenService(ctx);
+        var tokens = new SubscriberTokenService(ctx, new Fixtures.StubSettingService());
         var token = await tokens.MintAsync(anonId, SubscriberTokenScope.UnsubscribeAll);
 
         await Sut(ctx).ReconcileAsync(Identity());
@@ -862,7 +862,7 @@ public sealed class SubscriberReconcilerTests(PostgresFixture fixture) : IAsyncL
         var mineId = await SignedInAsync();
         var anonId = await AnonymousAsync();
         await using var ctx = fixture.CreateContext();
-        var tokens = new SubscriberTokenService(ctx);
+        var tokens = new SubscriberTokenService(ctx, new Fixtures.StubSettingService());
         var token = await tokens.MintAsync(anonId, SubscriberTokenScope.UnsubscribeAll);
 
         await Sut(ctx).ReconcileAsync(Identity());

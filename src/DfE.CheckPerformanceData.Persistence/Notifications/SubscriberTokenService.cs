@@ -24,7 +24,7 @@ namespace DfE.CheckPerformanceData.Persistence.Notifications;
 // valid", so it does not read as a failure after they used it. Telling somebody their link is invalid
 // immediately after they used it is the failure mode GOV.UK Notify's terms exist to prevent.
 public sealed class SubscriberTokenService(
-    IPortalDbContext dbContext, ISettingService? settings = null, TimeProvider? clock = null)
+    IPortalDbContext dbContext, ISettingService settings, TimeProvider? clock = null)
     : ISubscriberTokenService
 {
     private const int TokenByteLength = 32;
@@ -78,7 +78,7 @@ public sealed class SubscriberTokenService(
     private async Task<int> LifetimeMonthsAsync()
     {
         // A cleared or nonsense value must not give a link that never expires or is dead on arrival.
-        var months = settings is null ? DefaultLifetimeMonths : await settings.GetIntAsync(SettingKeys.NotificationsLinkLifetimeMonths);
+        var months = await settings.GetIntAsync(SettingKeys.NotificationsLinkLifetimeMonths);
         return months > 0 ? months : DefaultLifetimeMonths;
     }
 

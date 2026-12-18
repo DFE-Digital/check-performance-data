@@ -66,7 +66,7 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
         ILogger<OpenSignupService>? logger = null,
         FakeSourceCheck? sourceCheck = null) =>
         new(ctx,
-            new SubscriberTokenService(ctx),
+            new SubscriberTokenService(ctx, new Fixtures.StubSettingService()),
             queue ?? new ImmediateSignupConfirmationQueue(_mailer),
             TestRateLimiter.For(ctx), sourceCheck ?? new FakeSourceCheck(),
             Options.Create(abuse ?? new NotificationAbuseSettings()),
@@ -94,7 +94,7 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
         await using var ctx = fixture.CreateContext();
         var subscriberId = (await ctx.Subscribers.SingleAsync(s => s.EmailNormalised == address)).Id;
         return await ConfirmAddressToken.MintAsync(
-            ctx, new SubscriberTokenService(ctx), DateTime.UtcNow, TimeSpan.FromDays(7), subscriberId, listId, null,
+            ctx, new SubscriberTokenService(ctx, new Fixtures.StubSettingService()), DateTime.UtcNow, TimeSpan.FromDays(7), subscriberId, listId, null,
             SubscriberNames.None, CancellationToken.None);
     }
 
@@ -521,7 +521,7 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
         await sut.RequestAsync(address, _listKey, NewClient());
         var subscriber = await ctx.Subscribers.SingleAsync(s => s.EmailNormalised == address);
 
-        var unsubscribeToken = await new SubscriberTokenService(ctx)
+        var unsubscribeToken = await new SubscriberTokenService(ctx, new Fixtures.StubSettingService())
             .MintAsync(subscriber.Id, SubscriberTokenScope.UnsubscribeAll);
 
         Assert.Equal(
@@ -1340,7 +1340,7 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
         await sut.RequestAsync(address, _listKey, NewClient());
         await sut.ConfirmAsync(TokenFrom(queue.Queued[0].ConfirmUrl), null, null);
         var subscriber = await ctx.Subscribers.SingleAsync(s => s.EmailNormalised == address);
-        var tokens = new SubscriberTokenService(ctx);
+        var tokens = new SubscriberTokenService(ctx, new Fixtures.StubSettingService());
         Assert.True(await tokens.RedeemAsync(await tokens.MintAsync(
             subscriber.Id, SubscriberTokenScope.UnsubscribeList, mailingListId: _listId)));
 
@@ -1623,7 +1623,7 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
             Id = Guid.NewGuid(), SubscriberId = subscriber.Id, MailingListId = _listId, CreatedAtUtc = DateTime.UtcNow
         });
         await ctx.SaveChangesAsync();
-        var tokens = new SubscriberTokenService(ctx);
+        var tokens = new SubscriberTokenService(ctx, new Fixtures.StubSettingService());
         var unsubscribe = await tokens.MintAsync(
             subscriber.Id, SubscriberTokenScope.UnsubscribeList, mailingListId: _listId);
 
@@ -1643,7 +1643,7 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
         await sut.RequestAsync(address, otherKey, NewClient());
         var otherListLink = TokenFrom(CapturedUrl(_mailer));
         var subscriber = await ctx.Subscribers.SingleAsync(s => s.EmailNormalised == address);
-        var tokens = new SubscriberTokenService(ctx);
+        var tokens = new SubscriberTokenService(ctx, new Fixtures.StubSettingService());
         var unsubscribe = await tokens.MintAsync(
             subscriber.Id, SubscriberTokenScope.UnsubscribeList, mailingListId: _listId);
 
@@ -1664,7 +1664,7 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
         await sut.RequestAsync(address, otherKey, NewClient());
         var second = TokenFrom(CapturedUrl(_mailer));
         var subscriber = await ctx.Subscribers.SingleAsync(s => s.EmailNormalised == address);
-        var tokens = new SubscriberTokenService(ctx);
+        var tokens = new SubscriberTokenService(ctx, new Fixtures.StubSettingService());
         var unsubscribe = await tokens.MintAsync(subscriber.Id, SubscriberTokenScope.UnsubscribeAll);
 
         await tokens.RedeemAsync(unsubscribe);
@@ -1684,12 +1684,12 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
         await sut.RequestAsync(address, _listKey, NewClient());
         var link = TokenFrom(CapturedUrl(_mailer));
         var subscriber = await ctx.Subscribers.SingleAsync(s => s.EmailNormalised == address);
-        var unsubscribe = await new SubscriberTokenService(ctx).MintAsync(
+        var unsubscribe = await new SubscriberTokenService(ctx, new Fixtures.StubSettingService()).MintAsync(
             subscriber.Id, SubscriberTokenScope.UnsubscribeList, mailingListId: _listId);
 
         Assert.Equal(ConfirmSignupResult.Confirmed, (await sut.ConfirmAsync(link, null, null)).Result);
 
-        Assert.NotNull(await new SubscriberTokenService(Fresh()).DescribeAsync(unsubscribe));
+        Assert.NotNull(await new SubscriberTokenService(Fresh(), new Fixtures.StubSettingService()).DescribeAsync(unsubscribe));
     }
 
     [Fact]
@@ -1700,7 +1700,7 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
         await using var ctx = fixture.CreateContext();
         await Sut(ctx).RequestAsync(address, _listKey, NewClient(), new SubscriberNames("Zebedee", "Quennell"));
         var subscriber = await ctx.Subscribers.SingleAsync(s => s.EmailNormalised == address);
-        var tokens = new SubscriberTokenService(ctx);
+        var tokens = new SubscriberTokenService(ctx, new Fixtures.StubSettingService());
         var unsubscribe = await tokens.MintAsync(subscriber.Id, SubscriberTokenScope.UnsubscribeAll);
 
         await tokens.RedeemAsync(unsubscribe);
@@ -1731,7 +1731,7 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
             await Sut(ctx).RequestAsync(address, _listKey, NewClient());
             var listLink = TokenFrom(CapturedUrl(_mailer));
             var subscriber = await ctx.Subscribers.SingleAsync(s => s.EmailNormalised == address);
-            var tokens = new SubscriberTokenService(ctx);
+            var tokens = new SubscriberTokenService(ctx, new Fixtures.StubSettingService());
             var pageLink = await tokens.MintAsync(
                 subscriber.Id, SubscriberTokenScope.ConfirmAddress, pageNodeId: pageId);
             await ctx.SubscriberTokens.Where(t => t.PageNodeId == pageId)
@@ -1764,7 +1764,7 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
         await Sut(ctx).RequestAsync(address, _listKey, NewClient());
         var link = TokenFrom(CapturedUrl(_mailer));
         var subscriber = await ctx.Subscribers.SingleAsync(s => s.EmailNormalised == address);
-        var tokens = new SubscriberTokenService(ctx);
+        var tokens = new SubscriberTokenService(ctx, new Fixtures.StubSettingService());
         var malformed = await tokens.MintAsync(subscriber.Id, scope);
 
         await tokens.RedeemAsync(malformed);
@@ -1875,7 +1875,7 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
             await Sut(ctx).RequestAsync(address, _listKey, NewClient());
             var listToken = TokenFrom(CapturedUrl(_mailer));
             var (subscriber, sub) = await SignedInSubscriberAsync(ctx, address);
-            var pageToken = await new SubscriberTokenService(ctx).MintAsync(
+            var pageToken = await new SubscriberTokenService(ctx, new Fixtures.StubSettingService()).MintAsync(
                 subscriber.Id, SubscriberTokenScope.ConfirmAddress, pageNodeId: pageId);
             await ctx.SubscriberTokens.Where(t => t.PageNodeId == pageId)
                 .ExecuteUpdateAsync(u => u.SetProperty(t => t.ExpiresAtUtc, DateTime.UtcNow.AddDays(7)));

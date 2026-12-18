@@ -70,7 +70,7 @@ public sealed class NotificationStatsLatencyTests
             // The health scan and the full page assemble every read above into one report / one
             // response, so their own budget is what an admin actually waits on — a query-by-query
             // pass under budget does not by itself prove the page is fast.
-            ("Health report", async ctx => await new NotificationHealthService(ctx).GetReportAsync()),
+            ("Health report", async ctx => await new NotificationHealthService(ctx, Fixtures.NotifyRuntimeStub.Simulating()).GetReportAsync()),
             (IndexPageLabel, async ctx => await RunIndexAsync(ctx, window)),
         };
 
@@ -146,7 +146,7 @@ public sealed class NotificationStatsLatencyTests
             ConfiguredValueWarnings: [], DirectSends: DirectSendBehaviour.Mock, Outbox: OutboxBehaviour.Simulate));
         var rules = new NotificationRuleService(ctx, Substitute.For<IEmailTemplateService>());
         var controller = new NotificationStatsController(
-            new NotificationStatsService(ctx), new NotificationHealthService(ctx), rules, access, runtime)
+            new NotificationStatsService(ctx), new NotificationHealthService(ctx, runtime), rules, access, runtime)
         {
             ControllerContext = new ControllerContext
             {

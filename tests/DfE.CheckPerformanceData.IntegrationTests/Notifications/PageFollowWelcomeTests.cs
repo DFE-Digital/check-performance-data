@@ -69,7 +69,7 @@ public sealed class PageFollowWelcomeTests(PostgresFixture fixture) : IAsyncLife
     {
         await using var ctx = fixture.CreateContext();
         await new PageFollowWelcomeService(
-                ctx, new SubscriberTokenService(ctx), _mailer, _pages, _notify, _outbox, NullLogger<PageFollowWelcomeService>.Instance)
+                ctx, new SubscriberTokenService(ctx, new Fixtures.StubSettingService()), _mailer, _pages, _notify, _outbox, NullLogger<PageFollowWelcomeService>.Instance)
             .SendAsync(_userSub, _pageId);
     }
 
@@ -84,7 +84,7 @@ public sealed class PageFollowWelcomeTests(PostgresFixture fixture) : IAsyncLife
     {
         await using var ctx = fixture.CreateContext();
         await new PageFollowWelcomeService(
-                ctx, new SubscriberTokenService(ctx, clock: clock), _mailer, _pages, _notify, _outbox,
+                ctx, new SubscriberTokenService(ctx, new Fixtures.StubSettingService(), clock: clock), _mailer, _pages, _notify, _outbox,
                 NullLogger<PageFollowWelcomeService>.Instance, clock)
             .SendAsync(_userSub, _pageId);
     }

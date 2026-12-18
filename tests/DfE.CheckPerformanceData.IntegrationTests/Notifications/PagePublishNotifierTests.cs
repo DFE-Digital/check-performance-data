@@ -113,7 +113,7 @@ public sealed partial class PagePublishNotifierTests(PostgresFixture fixture) : 
     {
         var templates = new EmailTemplateService(ctx);
         return new(ctx, _pageNodes, templates, new NotificationOutbox(ctx), _mailer, NoLinkBase,
-            new NotificationRuleService(ctx, templates), TestSendLimits);
+            new NotificationRuleService(ctx, templates), TestSendLimits, new Fixtures.StubSettingService());
     }
 
     private PagePublishNotifier Sut(
@@ -459,7 +459,7 @@ public sealed partial class PagePublishNotifierTests(PostgresFixture fixture) : 
             });
         var templates = new EmailTemplateService(ctx);
         var sut = new PagePublishNotifier(ctx, realPages, templates, outbox, _mailer, NoLinkBase,
-            new NotificationRuleService(ctx, templates), TestSendLimits);
+            new NotificationRuleService(ctx, templates), TestSendLimits, new Fixtures.StubSettingService());
         var preview = await sut.PreviewAsync(_pageId);
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>

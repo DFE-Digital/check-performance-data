@@ -47,7 +47,7 @@ public sealed class SubscriberTokenPreferencesLinkTests(PostgresFixture fixture)
         TimeSpan? age = null)
     {
         await using var ctx = fixture.CreateContext();
-        var token = await new SubscriberTokenService(ctx).MintAsync(subscriberId ?? _subscriberId, scope);
+        var token = await new SubscriberTokenService(ctx, new Fixtures.StubSettingService()).MintAsync(subscriberId ?? _subscriberId, scope);
         if (age is { } ago)
         {
             var hash = SubscriberTokenService.HashForLookup(token);
@@ -81,7 +81,7 @@ public sealed class SubscriberTokenPreferencesLinkTests(PostgresFixture fixture)
     private async Task RevokeEarlierAsync(IReadOnlyCollection<string> sent, Guid sendId)
     {
         await using var ctx = fixture.CreateContext();
-        await new SubscriberTokenService(ctx).RevokeEarlierPreferencesLinksAsync(sent, sendId);
+        await new SubscriberTokenService(ctx, new Fixtures.StubSettingService()).RevokeEarlierPreferencesLinksAsync(sent, sendId);
     }
 
     [Fact]

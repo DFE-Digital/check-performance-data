@@ -92,7 +92,7 @@ public sealed partial class OpenSignupResponseParityTests(PostgresFixture fixtur
                 Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<SubscriberNames?>(), Arg.Any<CancellationToken>())
             .Returns(DirectSendResult.Sent);
         var signup = new OpenSignupService(
-            ctx, new SubscriberTokenService(ctx), new ImmediateSignupConfirmationQueue(mailer),
+            ctx, new SubscriberTokenService(ctx, new Fixtures.StubSettingService()), new ImmediateSignupConfirmationQueue(mailer),
             TestRateLimiter.For(ctx), new FakeSourceCheck(),
             Options.Create(new NotificationAbuseSettings()), NullLogger<OpenSignupService>.Instance, NoRules.Service());
 

@@ -30,7 +30,7 @@ public sealed class PagePublishNotifier(
     IOptions<NotifySettings> notifySettings,
     INotificationRuleService rules,
     TestSendRateLimits testSendRateLimits,
-    ISettingService? settings = null,
+    ISettingService settings,
     ILogger<PagePublishNotifier>? logger = null) : IPagePublishNotifier
 {
     // How far the live count may drift from the one the editor approved before the send is
@@ -382,9 +382,6 @@ public sealed class PagePublishNotifier(
     // paged-rows setting in this codebase already follows.
     private async Task<int> ReadRecipientCeilingAsync()
     {
-        if (settings is null) return int.Parse(
-            SettingDefinitions.Find(SettingKeys.NotificationsMaxRecipientsPerSend)!.DefaultValue);
-
         return Math.Max(1, await settings.GetIntAsync(SettingKeys.NotificationsMaxRecipientsPerSend));
     }
 }

@@ -50,7 +50,7 @@ public sealed class UnsubscribeAllPagesLinkLifetimeTests(PostgresFixture fixture
     private async Task<string> MintAsync()
     {
         await using var ctx = fixture.CreateContext();
-        return await new SubscriberTokenService(ctx).MintAsync(_subscriberId, SubscriberTokenScope.UnsubscribeAllPages);
+        return await new SubscriberTokenService(ctx, new Fixtures.StubSettingService()).MintAsync(_subscriberId, SubscriberTokenScope.UnsubscribeAllPages);
     }
 
     private async Task KillAsync(string token, bool expire)
@@ -64,7 +64,7 @@ public sealed class UnsubscribeAllPagesLinkLifetimeTests(PostgresFixture fixture
         }
         else
         {
-            await new SubscriberTokenService(ctx).RevokeAsync(token);
+            await new SubscriberTokenService(ctx, new Fixtures.StubSettingService()).RevokeAsync(token);
         }
     }
 
@@ -77,7 +77,7 @@ public sealed class UnsubscribeAllPagesLinkLifetimeTests(PostgresFixture fixture
         await KillAsync(token, expired);
 
         await using var ctx = fixture.CreateContext();
-        var sut = new SubscriberTokenService(ctx);
+        var sut = new SubscriberTokenService(ctx, new Fixtures.StubSettingService());
         Assert.Null(await sut.DescribeAsync(token));
         Assert.False(await sut.RedeemAsync(token));
 
@@ -93,7 +93,7 @@ public sealed class UnsubscribeAllPagesLinkLifetimeTests(PostgresFixture fixture
         var token = await MintAsync();
 
         await using var ctx = fixture.CreateContext();
-        Assert.True(await new SubscriberTokenService(ctx).RedeemAsync(token));
+        Assert.True(await new SubscriberTokenService(ctx, new Fixtures.StubSettingService()).RedeemAsync(token));
 
         await using var verify = fixture.CreateContext();
         Assert.False(await verify.PageSubscriptions.AnyAsync(s => s.SubscriberId == _subscriberId));

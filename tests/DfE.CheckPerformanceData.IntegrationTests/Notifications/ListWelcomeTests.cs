@@ -105,7 +105,7 @@ public sealed partial class ListWelcomeTests(PostgresFixture fixture) : IAsyncLi
     }
 
     private OpenSignupService OpenSignup(PortalDbContext ctx) => new(
-        ctx, new SubscriberTokenService(ctx), new ImmediateSignupConfirmationQueue(Substitute.For<INotificationMailer>()),
+        ctx, new SubscriberTokenService(ctx, new Fixtures.StubSettingService()), new ImmediateSignupConfirmationQueue(Substitute.For<INotificationMailer>()),
         TestRateLimiter.For(ctx), new FakeSourceCheck(), Options.Create(new NotificationAbuseSettings()),
         NullLogger<OpenSignupService>.Instance, Rules(ctx));
 
@@ -120,7 +120,7 @@ public sealed partial class ListWelcomeTests(PostgresFixture fixture) : IAsyncLi
         ctx.Subscribers.Add(subscriber);
         await ctx.SaveChangesAsync();
         return await ConfirmAddressToken.MintAsync(
-            ctx, new SubscriberTokenService(ctx), DateTime.UtcNow, TimeSpan.FromDays(7), subscriber.Id, _listId, null,
+            ctx, new SubscriberTokenService(ctx, new Fixtures.StubSettingService()), DateTime.UtcNow, TimeSpan.FromDays(7), subscriber.Id, _listId, null,
             SubscriberNames.None, CancellationToken.None);
     }
 
@@ -400,7 +400,7 @@ public sealed partial class ListWelcomeTests(PostgresFixture fixture) : IAsyncLi
         await using (var ctx = fixture.CreateContext())
         {
             var service = new OpenSignupService(
-                ctx, new SubscriberTokenService(ctx), new ImmediateSignupConfirmationQueue(Substitute.For<INotificationMailer>()),
+                ctx, new SubscriberTokenService(ctx, new Fixtures.StubSettingService()), new ImmediateSignupConfirmationQueue(Substitute.For<INotificationMailer>()),
                 TestRateLimiter.For(ctx), new FakeSourceCheck(), Options.Create(new NotificationAbuseSettings()),
                 NullLogger<OpenSignupService>.Instance, Rules(ctx), clock: new FixedClock(now));
             await service.ConfirmAsync(token, null, null);

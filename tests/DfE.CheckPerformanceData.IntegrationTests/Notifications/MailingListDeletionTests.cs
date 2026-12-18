@@ -255,7 +255,7 @@ public sealed class MailingListDeletionTests(PostgresFixture fixture) : IAsyncLi
         await DeleteAsync(id);
         await using var ctx = fixture.CreateContext();
         var sut = new OpenSignupService(
-            ctx, new SubscriberTokenService(ctx), new ImmediateSignupConfirmationQueue(Substitute.For<INotificationMailer>()),
+            ctx, new SubscriberTokenService(ctx, new Fixtures.StubSettingService()), new ImmediateSignupConfirmationQueue(Substitute.For<INotificationMailer>()),
             TestRateLimiter.For(ctx), new FakeSourceCheck(), Options.Create(new NotificationAbuseSettings()),
             NullLogger<OpenSignupService>.Instance,
             NoRules.Service());
@@ -412,7 +412,7 @@ public sealed class MailingListDeletionTests(PostgresFixture fixture) : IAsyncLi
     private async Task<Guid> ConfirmLinkAsync(Guid subscriberId, Guid? pageNodeId = null, Guid? mailingListId = null)
     {
         await using var ctx = fixture.CreateContext();
-        var token = await new SubscriberTokenService(ctx).MintAsync(
+        var token = await new SubscriberTokenService(ctx, new Fixtures.StubSettingService()).MintAsync(
             subscriberId, SubscriberTokenScope.ConfirmAddress, pageNodeId: pageNodeId, mailingListId: mailingListId);
         var hash = SubscriberTokenService.HashForLookup(token);
         return await ctx.SubscriberTokens.Where(t => t.TokenHash == hash).Select(t => t.Id).SingleAsync();

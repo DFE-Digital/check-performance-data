@@ -58,7 +58,7 @@ public sealed class NotificationClockTests(PostgresFixture fixture) : IAsyncLife
     private async Task<string> MintAsync(SubscriberTokenScope scope, TimeProvider clock)
     {
         await using var ctx = fixture.CreateContext();
-        return await new SubscriberTokenService(ctx, clock: clock).MintAsync(_subscriberId, scope);
+        return await new SubscriberTokenService(ctx, new Fixtures.StubSettingService(), clock: clock).MintAsync(_subscriberId, scope);
     }
 
     private async Task<SubscriberToken> RowAsync(string token)
@@ -87,7 +87,7 @@ public sealed class NotificationClockTests(PostgresFixture fixture) : IAsyncLife
         var token = await MintAsync(SubscriberTokenScope.UnsubscribeAll, clock);
 
         await using var ctx = fixture.CreateContext();
-        var sut = new SubscriberTokenService(ctx, clock: clock);
+        var sut = new SubscriberTokenService(ctx, new Fixtures.StubSettingService(), clock: clock);
         clock.Now = Start.AddMonths(SubscriberTokenService.DefaultLifetimeMonths).AddDays(-1);
         Assert.NotNull(await sut.DescribeAsync(token));
         clock.Now = Start.AddMonths(SubscriberTokenService.DefaultLifetimeMonths).AddDays(1);
@@ -103,7 +103,7 @@ public sealed class NotificationClockTests(PostgresFixture fixture) : IAsyncLife
         await using (var ctx = fixture.CreateContext())
         {
             clock.Now = Start.AddHours(3);
-            await new SubscriberTokenService(ctx, clock: clock).RevokeAsync(token);
+            await new SubscriberTokenService(ctx, new Fixtures.StubSettingService(), clock: clock).RevokeAsync(token);
         }
 
         Assert.Equal(Start.AddHours(3).UtcDateTime, (await RowAsync(token)).RevokedAtUtc);
@@ -189,7 +189,7 @@ public sealed class NotificationClockTests(PostgresFixture fixture) : IAsyncLife
         await using (var ctx = fixture.CreateContext())
         {
             token = await ConfirmAddressToken.MintAsync(
-                ctx, new SubscriberTokenService(ctx, clock: new TestClock(Start)), Start.UtcDateTime,
+                ctx, new SubscriberTokenService(ctx, new Fixtures.StubSettingService(), clock: new TestClock(Start)), Start.UtcDateTime,
                 TimeSpan.FromDays(7), _subscriberId, _listId, null, SubscriberNames.None, CancellationToken.None);
         }
 
@@ -210,7 +210,7 @@ public sealed class NotificationClockTests(PostgresFixture fixture) : IAsyncLife
     private OpenSignupService SignupService(
         DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx, ImmediateSignupConfirmationQueue queue,
         TimeProvider clock) =>
-        new(ctx, new SubscriberTokenService(ctx, clock: clock), queue, TestRateLimiter.For(ctx),
+        new(ctx, new SubscriberTokenService(ctx, new Fixtures.StubSettingService(), clock: clock), queue, TestRateLimiter.For(ctx),
             new FakeSourceCheck(), Options.Create(new NotificationAbuseSettings()),
             NullLogger<OpenSignupService>.Instance, NoRules.Service(), clock: clock);
 

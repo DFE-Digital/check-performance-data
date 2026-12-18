@@ -86,7 +86,7 @@ public sealed class EmailLinkRenewerTests(PostgresFixture fixture) : IAsyncLifet
     }
 
     private static EmailLinkRenewer Sut(PortalDbContext ctx, IOpenSignupSourceCheck? sourceCheck = null) =>
-        new(ctx, new SubscriberTokenService(ctx), Options.Create(new NotificationAbuseSettings()),
+        new(ctx, new SubscriberTokenService(ctx, new Fixtures.StubSettingService()), Options.Create(new NotificationAbuseSettings()),
             sourceCheck ?? new FakeSourceCheck());
 
     private static string NewAddress() => $"{Guid.NewGuid():N}@school.test";
@@ -129,7 +129,7 @@ public sealed class EmailLinkRenewerTests(PostgresFixture fixture) : IAsyncLifet
     private async Task<string> MintAsync(Guid subscriberId, SubscriberTokenScope scope, Guid? pageId = null)
     {
         await using var ctx = fixture.CreateContext();
-        return await new SubscriberTokenService(ctx).MintAsync(subscriberId, scope, pageId);
+        return await new SubscriberTokenService(ctx, new Fixtures.StubSettingService()).MintAsync(subscriberId, scope, pageId);
     }
 
     private async Task<int> TokenCountAsync(Guid subscriberId)
@@ -254,7 +254,7 @@ public sealed class EmailLinkRenewerTests(PostgresFixture fixture) : IAsyncLifet
     // --- Confirmations: a fresh confirm link for the same pending sign-up ---
 
     private OpenSignupService Signups(PortalDbContext ctx) =>
-        new(ctx, new SubscriberTokenService(ctx), new ImmediateSignupConfirmationQueue(_mailer), TestRateLimiter.For(ctx), new FakeSourceCheck { AskName = true },
+        new(ctx, new SubscriberTokenService(ctx, new Fixtures.StubSettingService()), new ImmediateSignupConfirmationQueue(_mailer), TestRateLimiter.For(ctx), new FakeSourceCheck { AskName = true },
             Options.Create(new NotificationAbuseSettings()), NullLogger<OpenSignupService>.Instance, NoRules.Service());
 
     private string NewSignupAddress()

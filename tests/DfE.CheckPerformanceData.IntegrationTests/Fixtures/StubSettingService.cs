@@ -11,6 +11,11 @@ public sealed class StubSettingService : ISettingService
 {
     private readonly Dictionary<string, string> _values = new(StringComparer.Ordinal);
 
+    // Every setting resolves to its code-declared default.
+    public StubSettingService()
+    {
+    }
+
     public StubSettingService(string key, object value)
     {
         Set(key, value);

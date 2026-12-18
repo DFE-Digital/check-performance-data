@@ -165,7 +165,7 @@ public sealed class DigestEndToEndTests(PostgresFixture fixture) : IAsyncLifetim
         var notifier = new PagePublishNotifier(
             ctx, _pageNodes, templates, new NotificationOutbox(ctx), _mailer,
             Options.Create(new NotifySettings { ApiKey = "x", GenericEmailTemplateId = Guid.NewGuid().ToString() }),
-            new NotificationRuleService(ctx, templates), limits);
+            new NotificationRuleService(ctx, templates), limits, new Fixtures.StubSettingService());
         var preview = await notifier.PreviewAsync(pageId);
         var result = await notifier.PublishAndNotifyAsync(pageId,
             new PublishAndNotifyApproval(
@@ -291,7 +291,7 @@ public sealed class DigestEndToEndTests(PostgresFixture fixture) : IAsyncLifetim
         var token = mail.OneClick![EmailLinkRedaction.UnsubscribePrefix.Length..];
         await using (var redeem = fixture.CreateContext())
         {
-            Assert.True(await new SubscriberTokenService(redeem).RedeemAsync(token));
+            Assert.True(await new SubscriberTokenService(redeem, new Fixtures.StubSettingService()).RedeemAsync(token));
         }
         await using (var after = fixture.CreateContext())
         {

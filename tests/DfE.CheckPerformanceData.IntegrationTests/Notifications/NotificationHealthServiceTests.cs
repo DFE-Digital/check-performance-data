@@ -29,7 +29,7 @@ public sealed class NotificationHealthServiceTests(PostgresFixture fixture) : IA
     private static NotificationHealthService Sut(
         DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx, DateTime now,
         DfE.CheckPerformanceData.Application.Notify.INotifyRuntime? runtime = null) =>
-        new(ctx, new SteppableTimeProvider(new DateTimeOffset(now, TimeSpan.Zero)), notifyRuntime: runtime);
+        new(ctx, runtime ?? Fixtures.NotifyRuntimeStub.Simulating(), new SteppableTimeProvider(new DateTimeOffset(now, TimeSpan.Zero)));
 
     [Fact]
     public async Task SendingOff_FlagsHeld()

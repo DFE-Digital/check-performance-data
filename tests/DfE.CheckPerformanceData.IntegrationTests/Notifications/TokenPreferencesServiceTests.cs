@@ -58,7 +58,7 @@ public sealed class TokenPreferencesServiceTests(PostgresFixture fixture) : IAsy
     private async Task<string> ManageTokenAsync(Guid? subscriberId = null)
     {
         await using var ctx = fixture.CreateContext();
-        return await new SubscriberTokenService(ctx).MintAsync(
+        return await new SubscriberTokenService(ctx, new Fixtures.StubSettingService()).MintAsync(
             subscriberId ?? _subscriberId, SubscriberTokenScope.ManagePreferences);
     }
 
@@ -141,7 +141,7 @@ public sealed class TokenPreferencesServiceTests(PostgresFixture fixture) : IAsy
     public async Task Get_ForATokenWithAnotherPurpose_IsNull()
     {
         await using var ctx = fixture.CreateContext();
-        var token = await new SubscriberTokenService(ctx).MintAsync(_subscriberId, SubscriberTokenScope.UnsubscribeAll);
+        var token = await new SubscriberTokenService(ctx, new Fixtures.StubSettingService()).MintAsync(_subscriberId, SubscriberTokenScope.UnsubscribeAll);
 
         Assert.Null(await Sut(ctx).GetAsync(token));
         Assert.False(await Sut(ctx).StopPageAsync(token, Guid.NewGuid()));
@@ -168,7 +168,7 @@ public sealed class TokenPreferencesServiceTests(PostgresFixture fixture) : IAsy
         string unsubscribe;
         await using (var ctx = fixture.CreateContext())
         {
-            unsubscribe = await new SubscriberTokenService(ctx).MintAsync(_subscriberId, SubscriberTokenScope.UnsubscribeAll);
+            unsubscribe = await new SubscriberTokenService(ctx, new Fixtures.StubSettingService()).MintAsync(_subscriberId, SubscriberTokenScope.UnsubscribeAll);
         }
 
         var second = await ManageTokenAsync();
@@ -406,7 +406,7 @@ public sealed class TokenPreferencesServiceTests(PostgresFixture fixture) : IAsy
     private async Task<Guid> ConfirmLinkAsync(Guid subscriberId, Guid? pageNodeId = null, Guid? mailingListId = null)
     {
         await using var ctx = fixture.CreateContext();
-        var token = await new SubscriberTokenService(ctx).MintAsync(
+        var token = await new SubscriberTokenService(ctx, new Fixtures.StubSettingService()).MintAsync(
             subscriberId, SubscriberTokenScope.ConfirmAddress, pageNodeId: pageNodeId, mailingListId: mailingListId);
         var hash = SubscriberTokenService.HashForLookup(token);
         return await ctx.SubscriberTokens.Where(t => t.TokenHash == hash).Select(t => t.Id).SingleAsync();
@@ -492,7 +492,7 @@ public sealed class TokenPreferencesServiceTests(PostgresFixture fixture) : IAsy
     {
         string token;
         await using (var mint = fixture.CreateContext())
-            token = await new SubscriberTokenService(mint).MintAsync(_subscriberId, SubscriberTokenScope.UnsubscribeAll);
+            token = await new SubscriberTokenService(mint, new Fixtures.StubSettingService()).MintAsync(_subscriberId, SubscriberTokenScope.UnsubscribeAll);
         await using var ctx = fixture.CreateContext();
 
         Assert.False(await Sut(ctx).SetCadenceAsync(token, "Daily"));

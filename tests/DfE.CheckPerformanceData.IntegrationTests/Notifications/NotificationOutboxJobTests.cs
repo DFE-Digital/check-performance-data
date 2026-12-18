@@ -142,7 +142,7 @@ public sealed partial class NotificationOutboxJobTests(PostgresFixture fixture) 
         if (revokeFails)
         {
             services.AddScoped<ISubscriberTokenService>(sp =>
-                new RevokeFailsTokens(new SubscriberTokenService(sp.GetRequiredService<DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext>())));
+                new RevokeFailsTokens(new SubscriberTokenService(sp.GetRequiredService<DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext>(), new Fixtures.StubSettingService())));
         }
         else
         {
@@ -1150,7 +1150,7 @@ public sealed partial class NotificationOutboxJobTests(PostgresFixture fixture) 
         // It genuinely works, and it removes the right subscription.
         var token = unsubscribeUrl!.Split('/').Last();
         await using var ctx = fixture.CreateContext();
-        Assert.True(await new SubscriberTokenService(ctx).RedeemAsync(token));
+        Assert.True(await new SubscriberTokenService(ctx, new Fixtures.StubSettingService()).RedeemAsync(token));
         Assert.False(await ctx.PageSubscriptions.AnyAsync(
             s => s.PageNodeId == _pageId && _subscriberIds.Contains(s.SubscriberId)));
     }
@@ -1176,7 +1176,7 @@ public sealed partial class NotificationOutboxJobTests(PostgresFixture fixture) 
         Assert.Equal(_pageId, Assert.Single(prefs!.Pages).Id);
 
         var unsubscribe = ((string)call.GetArguments()[3]!).Split('/').Last();
-        Assert.True(await new SubscriberTokenService(ctx).RedeemAsync(unsubscribe));
+        Assert.True(await new SubscriberTokenService(ctx, new Fixtures.StubSettingService()).RedeemAsync(unsubscribe));
         Assert.False(await ctx.PageSubscriptions.AnyAsync(
             s => s.PageNodeId == _pageId && _subscriberIds.Contains(s.SubscriberId)));
     }
@@ -1336,7 +1336,7 @@ public sealed partial class NotificationOutboxJobTests(PostgresFixture fixture) 
 
         // The link that went out in the email that may have been delivered still works.
         await using var ctx = fixture.CreateContext();
-        Assert.True(await new SubscriberTokenService(ctx).RedeemAsync(token));
+        Assert.True(await new SubscriberTokenService(ctx, new Fixtures.StubSettingService()).RedeemAsync(token));
         Assert.False(await ctx.PageSubscriptions.AnyAsync(
             s => s.PageNodeId == _pageId && _subscriberIds.Contains(s.SubscriberId)));
     }
@@ -1445,7 +1445,7 @@ public sealed partial class NotificationOutboxJobTests(PostgresFixture fixture) 
 
         await using (var ctx = fixture.CreateContext())
         {
-            var tokens = new SubscriberTokenService(ctx);
+            var tokens = new SubscriberTokenService(ctx, new Fixtures.StubSettingService());
             var token = await tokens.MintAsync(unfollowedId, SubscriberTokenScope.UnsubscribePage, pageNodeId: _pageId);
             Assert.True(await tokens.RedeemAsync(token));
         }
@@ -1461,7 +1461,7 @@ public sealed partial class NotificationOutboxJobTests(PostgresFixture fixture) 
 
         await using (var ctx = fixture.CreateContext())
         {
-            var token = await new SubscriberTokenService(ctx).MintAsync(
+            var token = await new SubscriberTokenService(ctx, new Fixtures.StubSettingService()).MintAsync(
                 unfollowedId, SubscriberTokenScope.ManagePreferences);
             Assert.True(await new TokenPreferencesService(ctx).StopPageAsync(token, _pageId));
         }

@@ -43,7 +43,7 @@ public sealed class TokenPreferencesErasedMidRequestTests(PostgresFixture fixtur
         string token;
         await using (var mint = fixture.CreateContext())
         {
-            token = await new SubscriberTokenService(mint).MintAsync(_subscriberId, SubscriberTokenScope.ManagePreferences);
+            token = await new SubscriberTokenService(mint, new Fixtures.StubSettingService()).MintAsync(_subscriberId, SubscriberTokenScope.ManagePreferences);
         }
 
         var eraser = new EraseBeforeCadenceRead(fixture.ConnectionString, _subscriberId);

@@ -17,9 +17,9 @@ namespace DfE.CheckPerformanceData.Persistence.Notifications;
 // one read that surfaces all of them together.
 public sealed class NotificationHealthService(
     IPortalDbContext dbContext,
+    INotifyRuntime notifyRuntime,
     TimeProvider? timeProvider = null,
-    ILogger<NotificationHealthService>? logger = null,
-    INotifyRuntime? notifyRuntime = null) : INotificationHealthService
+    ILogger<NotificationHealthService>? logger = null) : INotificationHealthService
 {
     internal const int MaxStuckSends = 50;
 
@@ -50,8 +50,7 @@ public sealed class NotificationHealthService(
         var (sharedCount, sharedMasked) = await FindSharedAddressesAsync(ct);
         var (unconfirmedCount, oldestUnconfirmed) = await FindUnconfirmedSignupsAsync(now, ct);
         var stuckSends = await FindStuckSendsAsync(now, ct);
-        var sendingHeld = notifyRuntime is not null
-            && (await notifyRuntime.GetStateAsync(ct)).Outbox == OutboxBehaviour.Hold;
+        var sendingHeld = (await notifyRuntime.GetStateAsync(ct)).Outbox == OutboxBehaviour.Hold;
 
         // The pause the outbox writes after repeated Notify failures (NotificationOutbox.PauseAsync).
         // It lives on the settings row, not in the runtime state, so the hold above never sees it.

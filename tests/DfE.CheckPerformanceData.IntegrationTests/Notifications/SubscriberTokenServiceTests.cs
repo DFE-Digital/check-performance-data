@@ -50,7 +50,7 @@ public sealed class SubscriberTokenServiceTests(PostgresFixture fixture) : IAsyn
         await ctx.SubscriptionEvents.Where(e => e.SubscriberId == _subscriberId).ExecuteDeleteAsync();
     }
 
-    private SubscriberTokenService Sut(DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx) => new(ctx);
+    private SubscriberTokenService Sut(DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx) => new(ctx, new Fixtures.StubSettingService());
 
     private async Task<Guid> SeedFollowedPageAsync(string title = "Followed page")
     {

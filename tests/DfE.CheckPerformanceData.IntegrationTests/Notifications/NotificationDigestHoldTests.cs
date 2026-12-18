@@ -262,12 +262,12 @@ public sealed class NotificationDigestHoldTests(PostgresFixture fixture) : IAsyn
         string token;
         await using (var mint = fixture.CreateContext())
         {
-            token = await new SubscriberTokenService(mint).MintAsync(
+            token = await new SubscriberTokenService(mint, new Fixtures.StubSettingService()).MintAsync(
                 id, scope, pageNodeId: scope == SubscriberTokenScope.UnsubscribePage ? _pageId : null);
         }
 
         await using var ctx = fixture.CreateContext();
-        Assert.True(await new SubscriberTokenService(ctx).RedeemAsync(token));
+        Assert.True(await new SubscriberTokenService(ctx, new Fixtures.StubSettingService()).RedeemAsync(token));
 
         Assert.Empty(await ItemsAsync(sendId));
     }

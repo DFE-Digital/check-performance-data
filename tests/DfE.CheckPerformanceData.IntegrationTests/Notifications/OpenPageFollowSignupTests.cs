@@ -62,7 +62,7 @@ public sealed class OpenPageFollowSignupTests(PostgresFixture fixture) : IAsyncL
         NotificationAbuseSettings? abuse = null,
         IOpenSignupSourceCheck? sourceCheck = null) =>
         new(ctx,
-            new SubscriberTokenService(ctx),
+            new SubscriberTokenService(ctx, new Fixtures.StubSettingService()),
             new ImmediateSignupConfirmationQueue(_mailer),
             TestRateLimiter.For(ctx), sourceCheck ?? new FakeSourceCheck(),
             Options.Create(abuse ?? new NotificationAbuseSettings()),
@@ -483,7 +483,7 @@ public sealed class OpenPageFollowSignupTests(PostgresFixture fixture) : IAsyncL
         await sut.ConfirmAsync(CapturedToken(), null, null);
         var subscriberId = (await ctx.Subscribers.SingleAsync(s => s.EmailNormalised == address)).Id;
 
-        var tokens = new SubscriberTokenService(ctx);
+        var tokens = new SubscriberTokenService(ctx, new Fixtures.StubSettingService());
         var unsubscribe = await tokens.MintAsync(subscriberId, SubscriberTokenScope.UnsubscribePage, pageNodeId: _pageId);
 
         Assert.True(await tokens.RedeemAsync(unsubscribe));
@@ -523,7 +523,7 @@ public sealed class OpenPageFollowSignupTests(PostgresFixture fixture) : IAsyncL
             runtime, settings, templates, log, NullLogger<DfE.CheckPerformanceData.Infrastructure.Notify.NotificationMailer>.Instance);
         var queue = new ImmediateSignupConfirmationQueue(mailer);
         var sut = new OpenSignupService(
-            ctx, new SubscriberTokenService(ctx), queue, TestRateLimiter.For(ctx), new FakeSourceCheck(),
+            ctx, new SubscriberTokenService(ctx, new Fixtures.StubSettingService()), queue, TestRateLimiter.For(ctx), new FakeSourceCheck(),
             Options.Create(new NotificationAbuseSettings()), NullLogger<OpenSignupService>.Instance, NoRules.Service());
 
         await sut.RequestPageFollowAsync(address, Source(), NewClient());

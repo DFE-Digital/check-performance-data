@@ -349,7 +349,7 @@ public sealed class PageFollowerAdminServiceTests(PostgresFixture fixture) : IAs
     private async Task<Guid> ConfirmLinkAsync(Guid subscriberId, Guid? pageNodeId = null, Guid? mailingListId = null)
     {
         await using var ctx = fixture.CreateContext();
-        var token = await new SubscriberTokenService(ctx).MintAsync(
+        var token = await new SubscriberTokenService(ctx, new Fixtures.StubSettingService()).MintAsync(
             subscriberId, SubscriberTokenScope.ConfirmAddress, pageNodeId: pageNodeId, mailingListId: mailingListId);
         var hash = SubscriberTokenService.HashForLookup(token);
         return await ctx.SubscriberTokens.Where(t => t.TokenHash == hash).Select(t => t.Id).SingleAsync();

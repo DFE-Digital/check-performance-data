@@ -19,7 +19,7 @@ public sealed partial class NotificationOutboxJobTests
     private async Task<string> MintPreferencesLinkAsync(Guid subscriberId, TimeSpan age)
     {
         await using var ctx = fixture.CreateContext();
-        var token = await new SubscriberTokenService(ctx).MintAsync(subscriberId, SubscriberTokenScope.ManagePreferences);
+        var token = await new SubscriberTokenService(ctx, new Fixtures.StubSettingService()).MintAsync(subscriberId, SubscriberTokenScope.ManagePreferences);
         var hash = SubscriberTokenService.HashForLookup(token);
         await ctx.SubscriberTokens.Where(t => t.TokenHash == hash)
             .ExecuteUpdateAsync(s => s.SetProperty(t => t.CreatedAtUtc, DateTime.UtcNow - age));

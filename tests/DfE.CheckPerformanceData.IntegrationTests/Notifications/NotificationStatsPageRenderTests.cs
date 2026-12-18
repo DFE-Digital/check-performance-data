@@ -37,7 +37,7 @@ public sealed class NotificationStatsPageRenderTests(PostgresFixture fixture) : 
         NotificationStatsWindow? windowOverride = null, bool canOpenPages = true)
     {
         var stats = new NotificationStatsService(ctx, new SteppableTimeProvider(new DateTimeOffset(now, TimeSpan.Zero)));
-        var health = new NotificationHealthService(ctx, new SteppableTimeProvider(new DateTimeOffset(now, TimeSpan.Zero)));
+        var health = new NotificationHealthService(ctx, Fixtures.NotifyRuntimeStub.Simulating(), new SteppableTimeProvider(new DateTimeOffset(now, TimeSpan.Zero)));
         var window = windowOverride ?? NotificationStatsWindow.Resolve("90d", null, null, now);
 
         var tiles = await stats.GetTilesAsync();

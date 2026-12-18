@@ -32,7 +32,7 @@ public sealed partial class ListWelcomeTests
         {
             var subscriberId = await drain.NotificationSendRecipients
                 .Where(r => r.NotificationSendId == send.Id).Select(r => r.SubscriberId!.Value).SingleAsync();
-            var tokens = new SubscriberTokenService(drain);
+            var tokens = new SubscriberTokenService(drain, new Fixtures.StubSettingService());
             var sent = await tokens.MintAsync(subscriberId, SubscriberTokenScope.ManagePreferences);
             await tokens.RevokeEarlierPreferencesLinksAsync([sent], send.Id);
         }

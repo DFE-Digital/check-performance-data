@@ -32,6 +32,7 @@ public sealed class MailingListAdminControllerTests
 
     private MailingListAdminController Build()
     {
+        _lists.ExportFileName(Arg.Any<string>()).Returns(call => $"mailing-list-{call.Arg<string>()}-20310501-090000.csv");
         // The rules are the service's; the substitute applies them as the service does.
         _lists.ValidateDetails(Arg.Any<string?>(), Arg.Any<string?>())
             .Returns(call => MailingListDetailsRules.Validate(call.ArgAt<string?>(0), call.ArgAt<string?>(1)));
@@ -168,69 +169,37 @@ public sealed class MailingListAdminControllerTests
 
     // ── Index ───────────────────────────────────────────────────────────────
 
+    // The service filters and pages (AdminListPagingTests). The controller passes the request on and
+    // shows what comes back.
     [Fact]
-    public async Task Index_ShowsEveryListWithItsTotals()
+    public async Task Index_ShowsThePageTheServiceReturns_WithTheTotals()
     {
-        _lists.GetAllAsync(Arg.Any<CancellationToken>()).Returns([Summary(total: 5)]);
+        _lists.GetIndexPageAsync("ks4", true, 2, 20, Arg.Any<CancellationToken>()).Returns(
+            new AdminListPage<MailingListSummary>([Summary(total: 5)], Total: 25, Page: 2, PageSize: 20, Unfiltered: 30));
         _suppressions.CountAsync(Arg.Any<CancellationToken>()).Returns(3);
 
-        var result = await Build().Index(null, false, CancellationToken.None);
+        var model = IndexModel(await Build().Index("  ks4 ", true, 2, CancellationToken.None));
 
-        var view = Assert.IsType<ViewResult>(result);
-        var model = Assert.IsType<MailingListIndexViewModel>(view.Model);
         Assert.Equal(5, Assert.Single(model.Lists).TotalMembers);
         Assert.Equal(3, model.SuppressedCount);
-    }
-
-    [Fact]
-    public async Task Index_ByDefault_HidesClosedLists()
-    {
-        _lists.GetAllAsync(Arg.Any<CancellationToken>()).Returns(
-            [Summary(key: "open", name: "Open one"), Summary(key: "shut", name: "Shut one", isActive: false)]);
-
-        var model = IndexModel(await Build().Index(null, false, CancellationToken.None));
-
-        Assert.Equal("open", Assert.Single(model.Lists).Key);
-        Assert.False(model.ShowClosed);
-        Assert.Equal(2, model.AllListsCount);
-    }
-
-    [Fact]
-    public async Task Index_WithClosedTrue_IncludesClosedLists()
-    {
-        _lists.GetAllAsync(Arg.Any<CancellationToken>()).Returns(
-            [Summary(key: "open", name: "Open one"), Summary(key: "shut", name: "Shut one", isActive: false)]);
-
-        var model = IndexModel(await Build().Index(null, true, CancellationToken.None));
-
-        Assert.Equal(2, model.Lists.Count);
+        Assert.Equal("ks4", model.Query);
         Assert.True(model.ShowClosed);
+        Assert.Equal((2, 2, 30), (model.Page, model.TotalPages, model.AllListsCount));
     }
 
     [Fact]
-    public async Task Index_Search_MatchesNameOrKey_IgnoringCase()
+    public async Task Index_WithNoPage_AsksForTheFirst_AndAPageLinkKeepsTheFilters()
     {
-        _lists.GetAllAsync(Arg.Any<CancellationToken>()).Returns(
-            [Summary(key: "ks4", name: "Results Updates"), Summary(key: "abc", name: "Other"),
-             Summary(key: "primary-news", name: "News")]);
+        _lists.GetIndexPageAsync(null, false, 1, 20, Arg.Any<CancellationToken>()).Returns(
+            new AdminListPage<MailingListSummary>([], 0, 1, 20, 0));
 
-        var byName = IndexModel(await Build().Index("  UPDATES ", false, CancellationToken.None));
-        Assert.Equal("ks4", Assert.Single(byName.Lists).Key);
-        Assert.Equal("UPDATES", byName.Query);
+        var model = IndexModel(await Build().Index(null, false, null, CancellationToken.None));
 
-        var byKey = IndexModel(await Build().Index("PRIMARY", false, CancellationToken.None));
-        Assert.Equal("primary-news", Assert.Single(byKey.Lists).Key);
-    }
-
-    [Fact]
-    public async Task Index_SearchWithClosedUnticked_DoesNotFindAClosedList()
-    {
-        _lists.GetAllAsync(Arg.Any<CancellationToken>()).Returns(
-            [Summary(key: "shut", name: "Shut one", isActive: false)]);
-
-        var model = IndexModel(await Build().Index("shut", false, CancellationToken.None));
-
-        Assert.Empty(model.Lists);
+        Assert.Equal("/admin/notifications/lists", model.PageUrl(1));
+        Assert.Equal("/admin/notifications/lists?page=3", model.PageUrl(3));
+        Assert.Equal(
+            "/admin/notifications/lists?q=a%20b&closed=true&page=2",
+            (model with { Query = "a b", ShowClosed = true }).PageUrl(2));
     }
 
     private static MailingListIndexViewModel IndexModel(IActionResult result) =>

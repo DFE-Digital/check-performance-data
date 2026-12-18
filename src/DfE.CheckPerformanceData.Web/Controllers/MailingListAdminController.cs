@@ -40,28 +40,22 @@ public sealed class MailingListAdminController(
         $"A list with the key '{key}' already exists. Keys cannot be reused, even by a closed list.";
 
     [HttpGet("/admin/notifications/lists")]
-    public async Task<IActionResult> Index(string? q, bool closed, CancellationToken cancellationToken)
+    public async Task<IActionResult> Index(string? q, bool closed, int? page, CancellationToken cancellationToken)
     {
-        var all = await lists.GetAllAsync(cancellationToken);
+        var pageSize = await ResolvePageSizeAsync();
         var query = string.IsNullOrWhiteSpace(q) ? null : q.Trim();
-
-        // Lists are few, so filter here rather than in the query. Closed lists stay out of sight
-        // unless asked for; the search matches the name or the key, ignoring case.
-        var shown = all
-            .Where(l => closed || l.IsActive)
-            .Where(l => query is null
-                || l.Name.Contains(query, StringComparison.OrdinalIgnoreCase)
-                || l.Key.Contains(query, StringComparison.OrdinalIgnoreCase))
-            .ToList();
+        var result = await lists.GetIndexPageAsync(query, closed, page ?? 1, pageSize, cancellationToken);
 
         var suppressedCount = await suppressions.CountAsync(cancellationToken);
         return View(new MailingListIndexViewModel
         {
-            Lists = shown,
+            Lists = result.Items,
             SuppressedCount = suppressedCount,
-            AllListsCount = all.Count,
+            AllListsCount = result.Unfiltered,
             Query = query,
-            ShowClosed = closed
+            ShowClosed = closed,
+            Page = result.Page,
+            TotalPages = result.TotalPages
         });
     }
 
@@ -299,7 +293,7 @@ public sealed class MailingListAdminController(
         // IMailingListAdminService.RecordExportAsync.
         await lists.RecordExportAsync(summary.Id, filter, currentUser.UserId, cancellationToken);
 
-        var fileName = $"mailing-list-{summary.Key}-{DateTime.UtcNow:yyyyMMdd-HHmmss}.csv";
+        var fileName = lists.ExportFileName(summary.Key);
         return new StreamedCsvResult(lists.StreamMembersAsync(summary.Id, filter, cancellationToken), fileName);
     }
 

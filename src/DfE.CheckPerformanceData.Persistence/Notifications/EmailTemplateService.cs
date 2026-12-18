@@ -40,6 +40,10 @@ public sealed class EmailTemplateService(
         CancellationToken cancellationToken = default) =>
         GetListAsync(TemplateListFilter.Active, cancellationToken);
 
+    public async Task<AdminListPage<EmailTemplateSummary>> GetListPageAsync(
+        TemplateListFilter filter, int page, int pageSize, CancellationToken cancellationToken = default) =>
+        AdminListPage<EmailTemplateSummary>.Slice(await GetListAsync(filter, cancellationToken), page, pageSize);
+
     public async Task<IReadOnlyList<EmailTemplateSummary>> GetListAsync(
         TemplateListFilter filter, CancellationToken cancellationToken = default)
     {

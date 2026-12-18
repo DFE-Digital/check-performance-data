@@ -1,5 +1,6 @@
 @using DfE.CheckPerformanceData.Application.Notifications
 @using DfE.CheckPerformanceData.Web.Extensions
+@using DfE.CheckPerformanceData.Web.Models
 @using DfE.CheckPerformanceData.Web.Models.EmailTemplates
 @using DfE.CheckPerformanceData.Web.ViewComponents
 @model EmailTemplateIndexViewModel
@@ -121,4 +122,6 @@ else
             }
         </tbody>
     </table>
+
+    <partial name="_AdminPager" model="new AdminPagerModel(Model.Page, Model.TotalPages, Model.PageUrl)" />
 }

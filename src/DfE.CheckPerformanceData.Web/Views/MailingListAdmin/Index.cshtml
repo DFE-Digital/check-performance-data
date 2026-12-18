@@ -1,5 +1,6 @@
 @using DfE.CheckPerformanceData.Application.Notifications
 @using DfE.CheckPerformanceData.Web.Models.Notifications
+@using DfE.CheckPerformanceData.Web.Models
 @model MailingListIndexViewModel
 @{
     ViewData["Title"] = "Mailing lists";
@@ -112,4 +113,6 @@ else
             }
         </tbody>
     </table>
+
+    <partial name="_AdminPager" model="new AdminPagerModel(Model.Page, Model.TotalPages, Model.PageUrl)" />
 }

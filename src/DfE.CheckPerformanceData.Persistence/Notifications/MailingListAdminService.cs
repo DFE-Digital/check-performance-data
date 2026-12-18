@@ -33,6 +33,33 @@ public sealed class MailingListAdminService(
         return summaries.OrderBy(l => l.Name, StringComparer.OrdinalIgnoreCase).ToList();
     }
 
+    public async Task<AdminListPage<MailingListSummary>> GetIndexPageAsync(
+        string? query, bool includeClosed, int page, int pageSize, CancellationToken cancellationToken = default)
+    {
+        var size = pageSize > 0 ? pageSize : 20;
+        var term = string.IsNullOrWhiteSpace(query) ? null : query.Trim();
+        var summaries = SummaryQuery(_clock.GetUtcNow().UtcDateTime)
+            .Where(l => includeClosed || l.IsActive);
+        if (term is not null)
+        {
+            // ILike with the wildcards escaped, so a typed % or _ matches itself.
+            var pattern = $"%{term.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_")}%";
+            summaries = summaries.Where(l => EF.Functions.ILike(l.Name, pattern) || EF.Functions.ILike(l.Key, pattern));
+        }
+
+        var total = await summaries.CountAsync(cancellationToken);
+        var current = AdminListPage<MailingListSummary>.Clamp(page, total, size);
+        var items = await summaries
+            .OrderBy(l => l.Name.ToLower()).ThenBy(l => l.Key)
+            .Skip((current - 1) * size).Take(size)
+            .ToListAsync(cancellationToken);
+        var unfiltered = await dbContext.MailingLists.CountAsync(cancellationToken);
+        return new AdminListPage<MailingListSummary>(items, total, current, size, unfiltered);
+    }
+
+    public string ExportFileName(string key) =>
+        $"mailing-list-{key}-{_clock.GetUtcNow().UtcDateTime:yyyyMMdd-HHmmss}.csv";
+
     public Task<MailingListSummary?> GetAsync(Guid id, CancellationToken cancellationToken = default) =>
         SummaryQuery(_clock.GetUtcNow().UtcDateTime).SingleOrDefaultAsync(l => l.Id == id, cancellationToken);
 

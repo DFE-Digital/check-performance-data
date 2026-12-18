@@ -11,6 +11,14 @@ public interface IMailingListAdminService
 {
     Task<IReadOnlyList<MailingListSummary>> GetAllAsync(CancellationToken cancellationToken = default);
 
+    /// <summary>One page of the list index. Closed lists are left out unless <paramref name="includeClosed"/>.
+    /// <paramref name="query"/> matches the name or the key, ignoring case. Ordered by name.</summary>
+    Task<AdminListPage<MailingListSummary>> GetIndexPageAsync(
+        string? query, bool includeClosed, int page, int pageSize, CancellationToken cancellationToken = default);
+
+    /// <summary>The file name for an export of this list, with the time the service takes it at.</summary>
+    string ExportFileName(string key);
+
     Task<MailingListSummary?> GetAsync(Guid id, CancellationToken cancellationToken = default);
 
     /// <summary>Same lookup as <see cref="GetAsync"/>, by the stable key instead of the id. Keys are

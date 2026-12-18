@@ -108,14 +108,7 @@ public sealed class ImpersonationContextMiddleware(RequestDelegate next)
 
         var releaseBeforeAction = safeMethod && !session.IsImpersonating
             && context.GetEndpoint()?.Metadata.GetMetadata<LongLivedReadResponseAttribute>() is not null;
-        if (releaseBeforeAction)
-        {
-            // The response stays open, so the lock must not wait for it to end.
-            await context.Session.CommitAsync(context.RequestAborted);
-            var unlocked = context.Features.GetRequiredFeature<ISessionFeature>();
-            unlocked.Session = new LongLivedReadSession(unlocked.Session);
-            await lease.DisposeAsync();
-        }
+        using var readOnlySession = releaseBeforeAction ? await ReleaseBeforeActionAsync(context, lease) : null;
 
         try { await next(context); }
         catch (ImpersonationWriteDeniedException) when (!context.Response.HasStarted)
@@ -138,11 +131,27 @@ public sealed class ImpersonationContextMiddleware(RequestDelegate next)
             session.OrganisationLaestab, session.OrganisationUrn, operation, DateTime.UtcNow), context.RequestAborted);
     }
 
+    private static async Task<IDisposable> ReleaseBeforeActionAsync(HttpContext context, IAsyncDisposable lease)
+    {
+        // The response stays open, so the lock must not wait for it to end.
+        await context.Session.CommitAsync(context.RequestAborted);
+        var feature = context.Features.GetRequiredFeature<ISessionFeature>();
+        var restore = new SessionRestore(feature, feature.Session);
+        feature.Session = new LongLivedReadSession(feature.Session);
+        await lease.DisposeAsync();
+        return restore;
+    }
+
     private sealed class SingleReleaseLease(IAsyncDisposable inner) : IAsyncDisposable
     {
         private IAsyncDisposable? _inner = inner;
 
         public ValueTask DisposeAsync() =>
             Interlocked.Exchange(ref _inner, null) is { } lease ? lease.DisposeAsync() : ValueTask.CompletedTask;
+    }
+
+    private sealed class SessionRestore(ISessionFeature feature, ISession session) : IDisposable
+    {
+        public void Dispose() => feature.Session = session;
     }
 }

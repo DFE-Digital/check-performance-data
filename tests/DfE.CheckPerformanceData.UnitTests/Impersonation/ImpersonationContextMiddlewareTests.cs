@@ -111,9 +111,43 @@ public sealed class ImpersonationContextMiddlewareTests
     [Fact]
     public async Task Marked_read_gives_the_action_a_session_that_refuses_a_write()
     {
+        ISession? inAction = null;
+
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             RunAsync(HttpMethods.Get, "Observability", "Stream", marked: true,
-                inAction: c => c.Session.Set("key", [1])));
+                inAction: c =>
+                {
+                    inAction = c.Session;
+                    c.Session.Set("key", [1]);
+                }));
+
+        Assert.IsType<LongLivedReadSession>(inAction);
+    }
+
+    [Fact]
+    public async Task Marked_read_puts_the_original_session_back_when_the_action_ends()
+    {
+        HttpContext? request = null;
+
+        await RunAsync(HttpMethods.Get, "Observability", "Stream", marked: true, inAction: c => request = c);
+
+        Assert.IsType<TestSession>(request!.Session);
+    }
+
+    [Fact]
+    public async Task Marked_read_puts_the_original_session_back_when_the_action_fails()
+    {
+        HttpContext? request = null;
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            RunAsync(HttpMethods.Get, "Observability", "Stream", marked: true,
+                inAction: c =>
+                {
+                    request = c;
+                    c.Session.Set("key", [1]);
+                }));
+
+        Assert.IsType<TestSession>(request!.Session);
     }
 
     [Fact]

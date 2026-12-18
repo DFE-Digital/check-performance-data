@@ -726,6 +726,20 @@ public sealed class NotifySettingsControllerTests
     }
 
     [Fact]
+    public async Task VerifyPost_RateLimitedWithNoResetTime_DoesNotInventOne()
+    {
+        _keyVerifier.VerifyAsync("admin-1", Arg.Any<CancellationToken>())
+            .Returns(new NotifyVerifyResult { Status = NotifyVerifyStatus.RateLimited, LimitValue = 20 });
+
+        var sut = Sut();
+        await sut.Verify(CancellationToken.None);
+
+        var body = (string)sut.TempData["NotifySettingsBannerBody"]!;
+        Assert.Contains("Try again later", body);
+        Assert.DoesNotContain("UTC", body);
+    }
+
+    [Fact]
     public async Task VerifyKey_RateLimitedDuringBritishSummerTime_ShowsTheResetTimeInUtc()
     {
         // 12:30 UTC is 1:30pm in London in July. Admin pages show UTC.
@@ -763,6 +777,8 @@ public sealed class NotifySettingsControllerTests
     [Fact]
     public async Task UnconfirmedSignupsGet_CarriesTheVersionOfTheStoredValues()
     {
+        _settings.GetValueAsync(SettingKeys.NotificationsUnconfirmedSignupPurgeEnabled).Returns("True");
+        _settings.GetValueAsync(SettingKeys.NotificationsUnconfirmedSignupPurgeDays).Returns("14");
         _settings.GetBoolAsync(SettingKeys.NotificationsUnconfirmedSignupPurgeEnabled).Returns(true);
         _settings.GetIntAsync(SettingKeys.NotificationsUnconfirmedSignupPurgeDays).Returns(14);
 
@@ -775,6 +791,10 @@ public sealed class NotifySettingsControllerTests
     [Fact]
     public async Task UnconfirmedSignupsPost_WhenTheValuesChangedSinceTheFormLoaded_ReportsItAndSavesNothing()
     {
+        _settings.GetValueAsync(SettingKeys.NotificationsUnconfirmedSignupPurgeEnabled).Returns("True");
+        _settings.GetValueAsync(SettingKeys.NotificationsUnconfirmedSignupPurgeDays).Returns("14");
+        _settings.SaveManyIfUnchangedAsync(Arg.Any<IReadOnlyDictionary<string, string?>>(), Arg.Any<IReadOnlyDictionary<string, string?>>())
+            .Returns(false);
         _settings.GetBoolAsync(SettingKeys.NotificationsUnconfirmedSignupPurgeEnabled).Returns(true);
         _settings.GetIntAsync(SettingKeys.NotificationsUnconfirmedSignupPurgeDays).Returns(14);
 
@@ -825,10 +845,16 @@ public sealed class NotifySettingsControllerTests
     [Fact]
     public async Task UnconfirmedSignupsPost_SavesBothValuesTogether_AndReturnsToTheSettingsPage()
     {
+        _settings.SaveManyIfUnchangedAsync(Arg.Any<IReadOnlyDictionary<string, string?>>(), Arg.Any<IReadOnlyDictionary<string, string?>>())
+            .Returns(true);
         var result = await Sut().UnconfirmedSignups(LoadedVersion, "true", " 30 ");
 
         Assert.Equal("/admin/notifications/settings", Assert.IsType<RedirectResult>(result).Url);
-        await _settings.Received(1).SaveManyAsync(Arg.Is<IReadOnlyDictionary<string, string?>>(d =>
+        await _settings.Received(1).SaveManyIfUnchangedAsync(
+            Arg.Is<IReadOnlyDictionary<string, string?>>(e =>
+                e[SettingKeys.NotificationsUnconfirmedSignupPurgeEnabled] == "False"
+                && e[SettingKeys.NotificationsUnconfirmedSignupPurgeDays] == "7"),
+            Arg.Is<IReadOnlyDictionary<string, string?>>(d =>
             d.Count == 2
             && d[SettingKeys.NotificationsUnconfirmedSignupPurgeEnabled] == "true"
             && d[SettingKeys.NotificationsUnconfirmedSignupPurgeDays] == "30"));
@@ -837,10 +863,14 @@ public sealed class NotifySettingsControllerTests
     [Fact]
     public async Task UnconfirmedSignupsPost_UntickedBox_SavesOff()
     {
+        _settings.SaveManyIfUnchangedAsync(Arg.Any<IReadOnlyDictionary<string, string?>>(), Arg.Any<IReadOnlyDictionary<string, string?>>())
+            .Returns(true);
         await Sut().UnconfirmedSignups(LoadedVersion, null, "7");
 
-        await _settings.Received(1).SaveManyAsync(Arg.Is<IReadOnlyDictionary<string, string?>>(d =>
-            d[SettingKeys.NotificationsUnconfirmedSignupPurgeEnabled] == "false"));
+        await _settings.Received(1).SaveManyIfUnchangedAsync(
+            Arg.Any<IReadOnlyDictionary<string, string?>>(),
+            Arg.Is<IReadOnlyDictionary<string, string?>>(d =>
+                d[SettingKeys.NotificationsUnconfirmedSignupPurgeEnabled] == "false"));
     }
 
     [Theory]

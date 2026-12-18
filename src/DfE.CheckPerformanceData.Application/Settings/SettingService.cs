@@ -88,9 +88,44 @@ public sealed class SettingService(ISettingRepository repository) : ISettingServ
 
         await repository.ExecuteInTransactionAsync(async () =>
         {
+            await repository.LockWritesAsync();
             foreach (var (key, value) in values)
                 await WriteAsync(key, value);
         });
+    }
+
+    public async Task<bool> SaveManyIfUnchangedAsync(
+        IReadOnlyDictionary<string, string?> expected, IReadOnlyDictionary<string, string?> values)
+    {
+        foreach (var key in expected.Keys.Concat(values.Keys))
+        {
+            _ = Require(key); // reject unknown keys before touching the store
+        }
+
+        foreach (var (key, value) in values)
+        {
+            CheckValue(key, value);
+        }
+
+        var saved = false;
+        await repository.ExecuteInTransactionAsync(async () =>
+        {
+            // The work may run again after a transient fault, so the result starts clean each time.
+            saved = false;
+            await repository.LockWritesAsync();
+            foreach (var (key, want) in expected)
+            {
+                var stored = await repository.GetValueAsync(key);
+                var current = string.IsNullOrWhiteSpace(stored) ? Require(key).DefaultValue : stored!.Trim();
+                if (!string.Equals(current, want?.Trim(), StringComparison.OrdinalIgnoreCase)) return;
+            }
+
+            foreach (var (key, value) in values)
+                await WriteAsync(key, value);
+            saved = true;
+        });
+
+        return saved;
     }
 
     private async Task WriteAsync(string key, string? value)

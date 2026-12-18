@@ -207,6 +207,7 @@ public sealed class SiteAssetsTests(PostgresFixture fixture)
         public Task<Dictionary<string, string>> GetAllAsync() => inner.GetAllAsync();
         public Task<string?> GetValueAsync(string key) => inner.GetValueAsync(key);
         public Task ExecuteInTransactionAsync(Func<Task> work) => inner.ExecuteInTransactionAsync(work);
+        public Task LockWritesAsync() => inner.LockWritesAsync();
 
         public Task UpsertAsync(string key, string value)
         {

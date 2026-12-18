@@ -13,4 +13,9 @@ public interface ISettingService
     Task SaveAsync(string key, string? value);
     // Writes all of the values or none of them.
     Task SaveManyAsync(IReadOnlyDictionary<string, string?> values);
+    // Writes the values only when each key in `expected` still has that effective value (the stored
+    // value, or the default when none is stored). The check and the write run in one transaction
+    // under the settings write lock. Returns false, and writes nothing, when a value changed.
+    Task<bool> SaveManyIfUnchangedAsync(
+        IReadOnlyDictionary<string, string?> expected, IReadOnlyDictionary<string, string?> values);
 }

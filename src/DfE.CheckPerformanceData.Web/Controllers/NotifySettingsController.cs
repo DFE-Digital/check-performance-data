@@ -294,22 +294,25 @@ public sealed class NotifySettingsController(
     [HttpGet("/admin/notifications/settings/unconfirmed-signups")]
     public async Task<IActionResult> UnconfirmedSignups()
     {
-        var (enabled, days) = await StoredPurgeSettingsAsync();
+        var (storedEnabled, storedDays) = await StoredPurgeValuesAsync();
         return View(new NotifyUnconfirmedSignupsFormModel
         {
-            DeleteEnabled = enabled, Days = days.ToString(), Version = PurgeVersion(enabled, days),
+            DeleteEnabled = await settings.GetBoolAsync(SettingKeys.NotificationsUnconfirmedSignupPurgeEnabled),
+            Days = UnconfirmedSignupPurgeRules.ClampDays(
+                await settings.GetIntAsync(SettingKeys.NotificationsUnconfirmedSignupPurgeDays), ConfirmationLifetime).ToString(),
+            Version = PurgeVersion(storedEnabled, storedDays),
             MinDays = UnconfirmedSignupPurgeRules.MinDays(ConfirmationLifetime)
         });
     }
 
     // These two values live in the settings table, which has no row version. The version is the
-    // stored values the form loaded with, so a save is refused when they changed meanwhile.
-    private async Task<(bool Enabled, int Days)> StoredPurgeSettingsAsync() =>
-        (await settings.GetBoolAsync(SettingKeys.NotificationsUnconfirmedSignupPurgeEnabled),
-         UnconfirmedSignupPurgeRules.ClampDays(
-             await settings.GetIntAsync(SettingKeys.NotificationsUnconfirmedSignupPurgeDays), ConfirmationLifetime));
+    // stored values the form loaded with. The service saves only when they are still stored, in
+    // one step, so a save after somebody else's change is refused.
+    private async Task<(string Enabled, string Days)> StoredPurgeValuesAsync() =>
+        (await settings.GetValueAsync(SettingKeys.NotificationsUnconfirmedSignupPurgeEnabled),
+         await settings.GetValueAsync(SettingKeys.NotificationsUnconfirmedSignupPurgeDays));
 
-    private static string PurgeVersion(bool enabled, int days) => $"{enabled}:{days}";
+    private static string PurgeVersion(string enabled, string days) => $"{enabled}:{days}";
 
     // The two values save together or not at all. SettingService writes them through the audited
     // settings table, so each change is recorded with who made it.
@@ -318,32 +321,39 @@ public sealed class NotifySettingsController(
     public async Task<IActionResult> UnconfirmedSignups(string? version, string? deleteEnabled, string? days)
     {
         var enabled = string.Equals(deleteEnabled, "true", StringComparison.OrdinalIgnoreCase);
-        var (storedEnabled, storedDays) = await StoredPurgeSettingsAsync();
-        var current = PurgeVersion(storedEnabled, storedDays);
-        if (version != current)
-        {
-            return View(new NotifyUnconfirmedSignupsFormModel
-            {
-                DeleteEnabled = enabled, Days = days, Version = current, Error = ConcurrencyMessage,
-                MinDays = UnconfirmedSignupPurgeRules.MinDays(ConfirmationLifetime)
-            });
-        }
-
         var validation = UnconfirmedSignupPurgeRules.ValidateDays(days, ConfirmationLifetime);
         if (!validation.IsValid)
         {
+            var (storedEnabled, storedDays) = await StoredPurgeValuesAsync();
             return View(new NotifyUnconfirmedSignupsFormModel
             {
-                DeleteEnabled = enabled, Days = days, DaysError = validation.Error, Version = current,
+                DeleteEnabled = enabled, Days = days, DaysError = validation.Error,
+                Version = version ?? PurgeVersion(storedEnabled, storedDays),
                 MinDays = UnconfirmedSignupPurgeRules.MinDays(ConfirmationLifetime)
             });
         }
 
-        await settings.SaveManyAsync(new Dictionary<string, string?>
+        var loaded = version?.Split(':', 2);
+        var saved = loaded is { Length: 2 } && await settings.SaveManyIfUnchangedAsync(
+            new Dictionary<string, string?>
+            {
+                [SettingKeys.NotificationsUnconfirmedSignupPurgeEnabled] = loaded[0],
+                [SettingKeys.NotificationsUnconfirmedSignupPurgeDays] = loaded[1]
+            },
+            new Dictionary<string, string?>
+            {
+                [SettingKeys.NotificationsUnconfirmedSignupPurgeEnabled] = enabled ? "true" : "false",
+                [SettingKeys.NotificationsUnconfirmedSignupPurgeDays] = validation.Days!.Value.ToString()
+            });
+        if (!saved)
         {
-            [SettingKeys.NotificationsUnconfirmedSignupPurgeEnabled] = enabled ? "true" : "false",
-            [SettingKeys.NotificationsUnconfirmedSignupPurgeDays] = validation.Days!.Value.ToString()
-        });
+            var (currentEnabled, currentDays) = await StoredPurgeValuesAsync();
+            return View(new NotifyUnconfirmedSignupsFormModel
+            {
+                DeleteEnabled = enabled, Days = days, Version = PurgeVersion(currentEnabled, currentDays),
+                Error = ConcurrencyMessage, MinDays = UnconfirmedSignupPurgeRules.MinDays(ConfirmationLifetime)
+            });
+        }
 
         TempData[BannerHeadingKey] = "Unconfirmed sign-up settings saved";
         TempData[BannerIsSuccessKey] = true;
@@ -386,7 +396,12 @@ public sealed class NotifySettingsController(
 
     private static string RateLimitedBody(NotifyVerifyResult result)
     {
-        var resets = result.ResetsAtUtc ?? DateTime.UtcNow;
+        // The verifier gives the reset time. Without it the page does not guess one.
+        if (result.ResetsAtUtc is not { } resets)
+        {
+            return $"You have checked the API key {result.LimitValue} times in the last hour. Try again later.";
+        }
+
         var time = DateTime.SpecifyKind(resets, DateTimeKind.Utc).ToString("h:mmtt", System.Globalization.CultureInfo.InvariantCulture).ToLowerInvariant();
         return $"You have checked the API key {result.LimitValue} times in the last hour. Try again after {time} UTC.";
     }

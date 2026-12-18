@@ -54,6 +54,18 @@ public sealed class StubSettingService : ISettingService
             await SaveAsync(key, value);
     }
 
+    public async Task<bool> SaveManyIfUnchangedAsync(
+        IReadOnlyDictionary<string, string?> expected, IReadOnlyDictionary<string, string?> values)
+    {
+        foreach (var (key, want) in expected)
+        {
+            if (!string.Equals(await GetValueAsync(key), want, StringComparison.OrdinalIgnoreCase)) return false;
+        }
+
+        await SaveManyAsync(values);
+        return true;
+    }
+
     private string Resolve(string key) =>
         _values.TryGetValue(key, out var v) && !string.IsNullOrWhiteSpace(v) ? v : DefaultFor(key);
 

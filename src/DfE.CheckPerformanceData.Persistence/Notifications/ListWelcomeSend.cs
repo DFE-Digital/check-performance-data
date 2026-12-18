@@ -19,17 +19,9 @@ internal static class ListWelcomeSend
     internal static readonly TimeSpan RepeatWindow = TimeSpan.FromHours(24);
 
     public static async Task StageAsync(
-        IPortalDbContext dbContext, INotificationRuleService? rules, Subscriber subscriber, MailingList list,
+        IPortalDbContext dbContext, INotificationRuleService rules, Subscriber subscriber, MailingList list,
         string? userId, TimeProvider clock, ILogger logger, CancellationToken cancellationToken)
     {
-        if (rules is null)
-        {
-            logger.LogWarning(
-                "No notification rule service is registered, so no welcome is queued for mailing list {ListKey}",
-                list.Key);
-            return;
-        }
-
         // Nothing may email an address nobody has proven, or one that bounced.
         if (subscriber.ConfirmedAtUtc is null || subscriber.SuppressedAtUtc is not null) return;
         if (await AddressSuppression.IsSuppressedAsync(dbContext, subscriber.EmailNormalised, cancellationToken)) return;

@@ -212,7 +212,7 @@ public sealed class NotificationClockTests(PostgresFixture fixture) : IAsyncLife
         TimeProvider clock) =>
         new(ctx, new SubscriberTokenService(ctx, clock: clock), queue, TestRateLimiter.For(ctx),
             new FakeSourceCheck(), Options.Create(new NotificationAbuseSettings()),
-            NullLogger<OpenSignupService>.Instance, clock: clock);
+            NullLogger<OpenSignupService>.Instance, NoRules.Service(), clock: clock);
 
     private static INotificationMailer Mailer()
     {

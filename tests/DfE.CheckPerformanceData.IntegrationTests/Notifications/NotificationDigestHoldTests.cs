@@ -243,7 +243,7 @@ public sealed class NotificationDigestHoldTests(PostgresFixture fixture) : IAsyn
         var sendId = await EnqueueAsync();
 
         await using var ctx = fixture.CreateContext();
-        await new SubscriptionService(ctx, new FakeSourceCheck()).UnfollowPageAsync($"dsi-{id:N}", _pageId);
+        await new SubscriptionService(ctx, new FakeSourceCheck(), NoRules.Service()).UnfollowPageAsync($"dsi-{id:N}", _pageId);
 
         await using var verify = fixture.CreateContext();
         var left = Assert.Single(await ItemsAsync(sendId));
@@ -281,7 +281,7 @@ public sealed class NotificationDigestHoldTests(PostgresFixture fixture) : IAsyn
         var second = await EnqueueAsync(pageId: _otherPageId);
 
         await using var ctx = fixture.CreateContext();
-        Assert.Equal(2, await new SubscriptionService(ctx, new FakeSourceCheck()).UnsubscribeFromEverythingAsync($"dsi-{id:N}"));
+        Assert.Equal(2, await new SubscriptionService(ctx, new FakeSourceCheck(), NoRules.Service()).UnsubscribeFromEverythingAsync($"dsi-{id:N}"));
 
         Assert.Empty(await ItemsAsync(first));
         Assert.Empty(await ItemsAsync(second));

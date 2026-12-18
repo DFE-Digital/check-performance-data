@@ -76,7 +76,7 @@ public sealed class SubscriptionServiceTests(PostgresFixture fixture) : IAsyncLi
         return key;
     }
 
-    private SubscriptionService Sut(DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx) => new(ctx, new FakeSourceCheck());
+    private SubscriptionService Sut(DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx) => new(ctx, new FakeSourceCheck(), NoRules.Service());
 
     // A join that read the list just before an admin deleted or closed it must not commit a
     // membership after that change: the query filter would hide it on a deleted list, and a
@@ -207,7 +207,7 @@ public sealed class SubscriptionServiceTests(PostgresFixture fixture) : IAsyncLi
         var pageId = await SeedPageAsync();
         await using var ctx = fixture.CreateContext();
 
-        var followed = await new SubscriptionService(ctx, new FakeSourceCheck { Open = false })
+        var followed = await new SubscriptionService(ctx, new FakeSourceCheck { Open = false }, NoRules.Service())
             .FollowPageAsync(Identity(), pageId);
 
         Assert.False(followed);
@@ -222,7 +222,7 @@ public sealed class SubscriptionServiceTests(PostgresFixture fixture) : IAsyncLi
         var listKey = await SeedListAsync();
         await using var ctx = fixture.CreateContext();
 
-        var joined = await new SubscriptionService(ctx, new FakeSourceCheck { Open = false })
+        var joined = await new SubscriptionService(ctx, new FakeSourceCheck { Open = false }, NoRules.Service())
             .JoinListAsync(Identity(), listKey, sourcePageNodeId: Guid.NewGuid());
 
         Assert.Equal(JoinListResult.NotJoined, joined);
@@ -237,7 +237,7 @@ public sealed class SubscriptionServiceTests(PostgresFixture fixture) : IAsyncLi
         var pageId = await SeedPageAsync();
         var listKey = await SeedListAsync();
         await using var ctx = fixture.CreateContext();
-        var sut = new SubscriptionService(ctx, new FakeSourceCheck());
+        var sut = new SubscriptionService(ctx, new FakeSourceCheck(), NoRules.Service());
 
         Assert.True(await sut.FollowPageAsync(Identity(), pageId));
         Assert.Equal(JoinListResult.Done, await sut.JoinListAsync(Identity(), listKey, sourcePageNodeId: pageId));

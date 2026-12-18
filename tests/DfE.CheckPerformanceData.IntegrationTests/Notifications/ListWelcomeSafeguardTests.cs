@@ -4,7 +4,6 @@ using DfE.CheckPerformanceData.Persistence.Contexts;
 using DfE.CheckPerformanceData.Persistence.Entities;
 using DfE.CheckPerformanceData.Persistence.Notifications;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Logging;
 using DfE.CheckPerformanceData.Web.Models.Notifications;
 
 namespace DfE.CheckPerformanceData.IntegrationTests.Notifications;
@@ -245,39 +244,6 @@ public sealed class ListWelcomeSafeguardTests(PostgresFixture fixture) : IAsyncL
         var own = await new ListWelcomeDetailsReader(ctx).GetAsync(_listId, other);
         Assert.Equal("Alex", own!.FirstName);
         Assert.Equal("Other", own.LastName);
-    }
-
-    [Fact]
-    public async Task Join_WithNoRuleService_LogsAWarning()
-    {
-        var logger = new CapturingLogger();
-        var identity = NewIdentity();
-
-        await using (var ctx = fixture.CreateContext())
-        {
-            await new SubscriptionService(ctx, new FakeSourceCheck(), rules: null, logger).JoinListAsync(identity, _listKey);
-        }
-
-        Assert.Empty(await WelcomeRowsAsync());
-        var warning = Assert.Single(logger.Warnings);
-        Assert.Contains(_listKey, warning, StringComparison.Ordinal);
-        Assert.DoesNotContain("@", warning, StringComparison.Ordinal);
-    }
-
-    private sealed class CapturingLogger : ILogger<SubscriptionService>
-    {
-        public List<string> Warnings { get; } = [];
-
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-
-        public bool IsEnabled(LogLevel logLevel) => true;
-
-        public void Log<TState>(
-            LogLevel logLevel, EventId eventId, TState state, Exception? exception,
-            Func<TState, Exception?, string> formatter)
-        {
-            if (logLevel == LogLevel.Warning) Warnings.Add(formatter(state, exception));
-        }
     }
 
     // A clock that always gives the same instant.

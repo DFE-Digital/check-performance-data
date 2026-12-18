@@ -15,7 +15,7 @@ namespace DfE.CheckPerformanceData.Persistence.Notifications;
 // read-then-insert races a double-submitted form, so the insert is attempted and a unique violation
 // is read as "already done" rather than propagated.
 public sealed class SubscriptionService(
-    IPortalDbContext dbContext, IOpenSignupSourceCheck sourceCheck, INotificationRuleService? rules = null,
+    IPortalDbContext dbContext, IOpenSignupSourceCheck sourceCheck, INotificationRuleService rules,
     ILogger<SubscriptionService>? logger = null, TimeProvider? clock = null) : ISubscriptionService
 {
     private readonly ILogger _logger = logger ?? NullLogger<SubscriptionService>.Instance;
@@ -24,8 +24,8 @@ public sealed class SubscriptionService(
     // The source check is asked here as well as in the controller: a follow or a join is allowed only
     // for a published page that offers it, so no caller can write a subscription for a page or list
     // that nothing offers. OpenSignupService asks the same check for the same reason.
-    // The rules service is optional so that code which only reads or removes subscriptions needs
-    // no rules. Without it a join queues no welcome, and logs a warning that says so.
+    // The rules service is required: a join queues its welcome through it, and a missing one would
+    // drop every welcome without a word.
 
     public async Task<bool> FollowPageAsync(
         SubscriberIdentity identity, Guid pageNodeId, CancellationToken cancellationToken = default)

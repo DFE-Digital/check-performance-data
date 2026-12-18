@@ -111,7 +111,7 @@ public sealed class MockedSignupConfirmationTests(PostgresFixture fixture) : IAs
         await using var ctx = fixture.CreateContext();
         await request(new OpenSignupService(
             ctx, new SubscriberTokenService(ctx), queue, TestRateLimiter.For(ctx), new FakeSourceCheck(),
-            Options.Create(new NotificationAbuseSettings()), NullLogger<OpenSignupService>.Instance));
+            Options.Create(new NotificationAbuseSettings()), NullLogger<OpenSignupService>.Instance, NoRules.Service()));
         await queue.DrainAsync();
     }
 

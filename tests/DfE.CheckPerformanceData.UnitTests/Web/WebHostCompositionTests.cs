@@ -65,6 +65,19 @@ public sealed class WebHostCompositionTests
             app.Services.GetRequiredService<ISignupConfirmationQueue>());
     }
 
+    // Both services queue the list welcome through the rule service, and neither takes it as
+    // optional, so a registration that goes missing fails here rather than dropping every welcome.
+    [Fact]
+    public void AddCpdWebHostServices_TheServicesThatQueueAListWelcomeResolveWithTheRuleService()
+    {
+        using var app = BuildWebHost();
+
+        using var scope = app.Services.CreateScope();
+        Assert.NotNull(scope.ServiceProvider.GetRequiredService<INotificationRuleService>());
+        Assert.NotNull(scope.ServiceProvider.GetRequiredService<IOpenSignupService>());
+        Assert.NotNull(scope.ServiceProvider.GetRequiredService<ISubscriptionService>());
+    }
+
     [Fact]
     public void AddCpdWebHostServices_DoesNotRegisterAStaticNotifyEmailClient()
     {

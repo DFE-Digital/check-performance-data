@@ -22,7 +22,7 @@ public sealed class OpenSignupService(
     IOpenSignupSourceCheck sourceCheck,
     IOptions<NotificationAbuseSettings> abuse,
     ILogger<OpenSignupService> logger,
-    INotificationRuleService? rules = null,
+    INotificationRuleService rules,
     TimeProvider? clock = null) : IOpenSignupService
 {
     /// <summary>

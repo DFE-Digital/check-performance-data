@@ -255,7 +255,7 @@ public sealed class EmailLinkRenewerTests(PostgresFixture fixture) : IAsyncLifet
 
     private OpenSignupService Signups(PortalDbContext ctx) =>
         new(ctx, new SubscriberTokenService(ctx), new ImmediateSignupConfirmationQueue(_mailer), TestRateLimiter.For(ctx), new FakeSourceCheck { AskName = true },
-            Options.Create(new NotificationAbuseSettings()), NullLogger<OpenSignupService>.Instance);
+            Options.Create(new NotificationAbuseSettings()), NullLogger<OpenSignupService>.Instance, NoRules.Service());
 
     private string NewSignupAddress()
     {

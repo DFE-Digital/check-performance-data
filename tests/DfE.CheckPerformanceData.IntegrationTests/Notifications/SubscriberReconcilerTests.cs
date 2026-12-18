@@ -739,7 +739,7 @@ public sealed class SubscriberReconcilerTests(PostgresFixture fixture) : IAsyncL
                 Id = listId, Key = listKey, Name = "List", IsActive = true, CreatedAtUtc = DateTime.UtcNow
             });
             await ctx.SaveChangesAsync();
-            await new SubscriptionService(ctx, new FakeSourceCheck()).JoinListAsync(Identity(), listKey);
+            await new SubscriptionService(ctx, new FakeSourceCheck(), NoRules.Service()).JoinListAsync(Identity(), listKey);
         }
 
         await using var verify = fixture.CreateContext();

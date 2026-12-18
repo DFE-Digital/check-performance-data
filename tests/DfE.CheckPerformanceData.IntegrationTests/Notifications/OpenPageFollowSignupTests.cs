@@ -66,7 +66,8 @@ public sealed class OpenPageFollowSignupTests(PostgresFixture fixture) : IAsyncL
             new ImmediateSignupConfirmationQueue(_mailer),
             TestRateLimiter.For(ctx), sourceCheck ?? new FakeSourceCheck(),
             Options.Create(abuse ?? new NotificationAbuseSettings()),
-            NullLogger<OpenSignupService>.Instance);
+            NullLogger<OpenSignupService>.Instance,
+            NoRules.Service());
 
     private static string NewClient() => $"client-{Guid.NewGuid():N}";
 
@@ -507,7 +508,7 @@ public sealed class OpenPageFollowSignupTests(PostgresFixture fixture) : IAsyncL
         var queue = new ImmediateSignupConfirmationQueue(mailer);
         var sut = new OpenSignupService(
             ctx, new SubscriberTokenService(ctx), queue, TestRateLimiter.For(ctx), new FakeSourceCheck(),
-            Options.Create(new NotificationAbuseSettings()), NullLogger<OpenSignupService>.Instance);
+            Options.Create(new NotificationAbuseSettings()), NullLogger<OpenSignupService>.Instance, NoRules.Service());
 
         await sut.RequestPageFollowAsync(address, Source(), NewClient());
         await queue.DrainAsync();

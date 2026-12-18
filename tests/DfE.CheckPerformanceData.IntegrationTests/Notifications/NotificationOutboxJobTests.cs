@@ -1431,7 +1431,7 @@ public sealed partial class NotificationOutboxJobTests(PostgresFixture fixture) 
 
         await using (var ctx = fixture.CreateContext())
         {
-            await new SubscriptionService(ctx, new FakeSourceCheck()).UnfollowPageAsync($"dsi-{unfollowedId:N}", _pageId);
+            await new SubscriptionService(ctx, new FakeSourceCheck(), NoRules.Service()).UnfollowPageAsync($"dsi-{unfollowedId:N}", _pageId);
         }
 
         await AssertUnfollowedRecipientIsSkippedAsync(sendId, unfollowedId);

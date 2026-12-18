@@ -257,7 +257,8 @@ public sealed class MailingListDeletionTests(PostgresFixture fixture) : IAsyncLi
         var sut = new OpenSignupService(
             ctx, new SubscriberTokenService(ctx), new ImmediateSignupConfirmationQueue(Substitute.For<INotificationMailer>()),
             TestRateLimiter.For(ctx), new FakeSourceCheck(), Options.Create(new NotificationAbuseSettings()),
-            NullLogger<OpenSignupService>.Instance);
+            NullLogger<OpenSignupService>.Instance,
+            NoRules.Service());
 
         var outcome = await sut.RequestAsync(_email, key, $"client-{Guid.NewGuid():N}");
 
@@ -271,7 +272,7 @@ public sealed class MailingListDeletionTests(PostgresFixture fixture) : IAsyncLi
         await DeleteAsync(id);
         await using var ctx = fixture.CreateContext();
 
-        await new SubscriptionService(ctx, new FakeSourceCheck()).JoinListAsync(Identity(), key);
+        await new SubscriptionService(ctx, new FakeSourceCheck(), NoRules.Service()).JoinListAsync(Identity(), key);
 
         Assert.False(await ctx.ListSubscriptions.IgnoreQueryFilters().AnyAsync(s => s.MailingListId == id));
     }
@@ -294,7 +295,7 @@ public sealed class MailingListDeletionTests(PostgresFixture fixture) : IAsyncLi
         await DeleteAsync(id);
 
         await using var ctx = fixture.CreateContext();
-        var preferences = await new SubscriptionService(ctx, new FakeSourceCheck()).GetPreferencesAsync(_userSub);
+        var preferences = await new SubscriptionService(ctx, new FakeSourceCheck(), NoRules.Service()).GetPreferencesAsync(_userSub);
         Assert.Equal("Kept list", Assert.Single(preferences.Lists).Name);
     }
 
@@ -402,7 +403,7 @@ public sealed class MailingListDeletionTests(PostgresFixture fixture) : IAsyncLi
         await HideListAsync(id);
         await using var ctx = fixture.CreateContext();
 
-        await new SubscriptionService(ctx, new FakeSourceCheck()).UnsubscribeFromEverythingAsync(_userSub);
+        await new SubscriptionService(ctx, new FakeSourceCheck(), NoRules.Service()).UnsubscribeFromEverythingAsync(_userSub);
 
         await using var verify = fixture.CreateContext();
         Assert.False(await verify.ListSubscriptions.IgnoreQueryFilters().AnyAsync(s => s.SubscriberId == subscriberId));

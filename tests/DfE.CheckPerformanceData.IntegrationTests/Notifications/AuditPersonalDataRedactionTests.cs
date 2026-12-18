@@ -56,7 +56,7 @@ public sealed class AuditPersonalDataRedactionTests(PostgresFixture fixture) : I
 
         await using (var ctx = fixture.CreateContext())
         {
-            await new SubscriptionService(ctx, new FakeSourceCheck()).JoinListAsync(identity, listKey);
+            await new SubscriptionService(ctx, new FakeSourceCheck(), NoRules.Service()).JoinListAsync(identity, listKey);
         }
 
         await using var readCtx = fixture.CreateContext();
@@ -98,7 +98,7 @@ public sealed class AuditPersonalDataRedactionTests(PostgresFixture fixture) : I
 
         await using (var ctx = fixture.CreateContext())
         {
-            await new SubscriptionService(ctx, new FakeSourceCheck()).JoinListAsync(identity, listKey);
+            await new SubscriptionService(ctx, new FakeSourceCheck(), NoRules.Service()).JoinListAsync(identity, listKey);
         }
 
         Guid id;
@@ -155,7 +155,7 @@ public sealed class AuditPersonalDataRedactionTests(PostgresFixture fixture) : I
 
         await using (var ctx = fixture.CreateContext())
         {
-            await new SubscriptionService(ctx, new FakeSourceCheck()).JoinListAsync(identity, listKey);
+            await new SubscriptionService(ctx, new FakeSourceCheck(), NoRules.Service()).JoinListAsync(identity, listKey);
         }
 
         await using var readCtx = fixture.CreateContext();
@@ -203,7 +203,7 @@ public sealed class AuditPersonalDataRedactionTests(PostgresFixture fixture) : I
         {
             var sut = new OpenSignupService(
                 ctx, new SubscriberTokenService(ctx), new ImmediateSignupConfirmationQueue(mailer), TestRateLimiter.For(ctx), new FakeSourceCheck(),
-                Options.Create(new NotificationAbuseSettings()), NullLogger<OpenSignupService>.Instance);
+                Options.Create(new NotificationAbuseSettings()), NullLogger<OpenSignupService>.Instance, NoRules.Service());
             await sut.RequestAsync(address, listKey, "client-redact");
         }
 

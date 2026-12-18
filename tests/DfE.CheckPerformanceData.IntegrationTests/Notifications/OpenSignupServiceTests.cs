@@ -70,7 +70,8 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
             queue ?? new ImmediateSignupConfirmationQueue(_mailer),
             TestRateLimiter.For(ctx), sourceCheck ?? new FakeSourceCheck(),
             Options.Create(abuse ?? new NotificationAbuseSettings()),
-            logger ?? NullLogger<OpenSignupService>.Instance);
+            logger ?? NullLogger<OpenSignupService>.Instance,
+            NoRules.Service());
 
     private static string CapturedUrl(INotificationMailer mailer)
     {
@@ -1812,7 +1813,7 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
         });
         await ctx.SaveChangesAsync();
 
-        await new SubscriptionService(ctx, new FakeSourceCheck()).LeaveListAsync(sub, _listKey);
+        await new SubscriptionService(ctx, new FakeSourceCheck(), NoRules.Service()).LeaveListAsync(sub, _listKey);
 
         Assert.Equal(ConfirmSignupResult.LinkInvalid, (await Sut(Fresh()).ConfirmAsync(oldLink, null, null)).Result);
         await using var verify = Fresh();
@@ -1833,7 +1834,7 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
         var otherAddress = TokenFrom(CapturedUrl(_mailer));
         var (_, sub) = await SignedInSubscriberAsync(ctx, address);
 
-        await new SubscriptionService(ctx, new FakeSourceCheck()).LeaveListAsync(sub, _listKey);
+        await new SubscriptionService(ctx, new FakeSourceCheck(), NoRules.Service()).LeaveListAsync(sub, _listKey);
 
         Assert.NotNull(await Sut(Fresh()).PreviewConfirmAsync(otherList));
         Assert.NotNull(await Sut(Fresh()).PreviewConfirmAsync(otherAddress));
@@ -1847,7 +1848,7 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
         await Sut(ctx).RequestAsync(address, _listKey, NewClient());
         var link = TokenFrom(CapturedUrl(_mailer));
         var (_, sub) = await SignedInSubscriberAsync(ctx, address);
-        var service = new SubscriptionService(ctx, new FakeSourceCheck());
+        var service = new SubscriptionService(ctx, new FakeSourceCheck(), NoRules.Service());
 
         await service.LeaveListAsync(sub, "no-such-list");
         await service.LeaveListAsync("   ", _listKey);
@@ -1880,7 +1881,7 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
                 .ExecuteUpdateAsync(u => u.SetProperty(t => t.ExpiresAtUtc, DateTime.UtcNow.AddDays(7)));
             Assert.NotNull(await Sut(Fresh()).PreviewConfirmAsync(pageToken));
 
-            await new SubscriptionService(ctx, new FakeSourceCheck()).UnfollowPageAsync(sub, pageId);
+            await new SubscriptionService(ctx, new FakeSourceCheck(), NoRules.Service()).UnfollowPageAsync(sub, pageId);
 
             Assert.Null(await Sut(Fresh()).PreviewConfirmAsync(pageToken));
             Assert.NotNull(await Sut(Fresh()).PreviewConfirmAsync(listToken));
@@ -1906,7 +1907,7 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
         var second = TokenFrom(CapturedUrl(_mailer));
         var (_, sub) = await SignedInSubscriberAsync(ctx, address);
 
-        await new SubscriptionService(ctx, new FakeSourceCheck()).UnsubscribeFromEverythingAsync(sub);
+        await new SubscriptionService(ctx, new FakeSourceCheck(), NoRules.Service()).UnsubscribeFromEverythingAsync(sub);
 
         Assert.Equal(ConfirmSignupResult.LinkInvalid, (await Sut(Fresh()).ConfirmAsync(first, null, null)).Result);
         Assert.Equal(ConfirmSignupResult.LinkInvalid, (await Sut(Fresh()).ConfirmAsync(second, null, null)).Result);

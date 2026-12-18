@@ -1,7 +1,8 @@
 @using DfE.CheckPerformanceData.Web.Models.NotifySettings
 @model NotifySendingFormModel
 @{
-    ViewData["Title"] = "Email sending";
+    var heading = "Should the system send emails?";
+    ViewData["Title"] = heading;
     ViewData["HasError"] = Model.Error is not null;
 }
 
@@ -30,7 +31,7 @@
     <div class="govuk-form-group @(Model.Error is not null ? "govuk-form-group--error" : "")">
         <fieldset class="govuk-fieldset">
             <legend class="govuk-fieldset__legend govuk-fieldset__legend--l">
-                <h1 class="govuk-fieldset__heading">Should the system send emails?</h1>
+                <h1 class="govuk-fieldset__heading">@heading</h1>
             </legend>
             @if (Model.Error is not null)
             {

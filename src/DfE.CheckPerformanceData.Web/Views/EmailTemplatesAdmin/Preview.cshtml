@@ -1,7 +1,8 @@
 @using DfE.CheckPerformanceData.Web.Models.EmailTemplates
 @model EmailTemplatePreviewViewModel
 @{
-    ViewData["Title"] = $"Preview version {Model.VersionId}";
+    var heading = $"Preview version {Model.VersionId}{(Model.IsDraft ? " (draft)" : "")}";
+    ViewData["Title"] = heading;
 }
 
 @section BackLink {
@@ -9,7 +10,7 @@
 }
 
 <span class="govuk-caption-l">@Model.Name</span>
-<h1 class="govuk-heading-l">Preview version @Model.VersionId@(Model.IsDraft ? " (draft)" : "")</h1>
+<h1 class="govuk-heading-l">@heading</h1>
 
 @if (Model.IsArchived)
 {

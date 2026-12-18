@@ -1536,4 +1536,40 @@ public sealed class AccessibilityAuditViewTests
 		var input = view.IndexOf("type=\"file\"", StringComparison.Ordinal);
 		Assert.True(wrapper >= 0 && wrapper < input);
 	}
+
+	// ── Notification admin pages: the title and the h1 hold the same words ─────────────
+
+	[Fact]
+	public void NotifySendingPage_BuildsItsTitleAndHeadingFromOneString()
+	{
+		var view = ReadView("Views", "NotifySettings", "Sending.cshtml");
+
+		Assert.Contains("ViewData[\"Title\"] = heading;", view);
+		Assert.Contains("<h1 class=\"govuk-fieldset__heading\">@heading</h1>", view);
+	}
+
+	[Fact]
+	public void TemplatePreviewPage_BuildsItsTitleAndHeadingFromOneString_DraftMarkerIncluded()
+	{
+		var view = ReadView("Views", "EmailTemplatesAdmin", "Preview.cshtml");
+
+		Assert.Contains("ViewData[\"Title\"] = heading;", view);
+		Assert.Contains("<h1 class=\"govuk-heading-l\">@heading</h1>", view);
+		Assert.Contains("(draft)", view);
+	}
+
+	[Fact]
+	public void NotificationListLinks_CarryAVisuallyHiddenRowSuffix()
+	{
+		foreach (var (folder, file) in new[]
+		{
+			("NotificationSends", "Index.cshtml"),
+			("PageFollowerAdmin", "Detail.cshtml"),
+			("NotificationStats", "Index.cshtml")
+		})
+		{
+			var view = ReadView("Views", folder, file);
+			Assert.Contains("<span class=\"govuk-visually-hidden\"> sent @", view);
+		}
+	}
 }

@@ -54,7 +54,7 @@
 
 <a class="govuk-button" role="button" draggable="false" data-module="govuk-button" href="/admin/notifications/rules/new">Add a rule</a>
 
-@if (Model.Rules.Count == 0)
+@if (Model.Rules.Total == 0)
 {
     <p class="govuk-body">There are no email rules, so no page offers Publish and notify.</p>
 }
@@ -72,7 +72,7 @@ else
             </tr>
         </thead>
         <tbody class="govuk-table__body">
-            @foreach (var rule in Model.Rules)
+            @foreach (var rule in Model.Rules.Items)
             {
                 var modalId = $"confirm-delete-rule-{rule.Id}";
                 <tr class="govuk-table__row">
@@ -160,4 +160,11 @@ else
             }
         </tbody>
     </table>
+
+    @await Component.InvokeAsync("Pager", new
+    {
+        currentPage = Model.Rules.Page,
+        totalPages = Model.Rules.TotalPages,
+        urlBuilder = (Func<int, string>)NotificationRulesIndexViewModel.PageUrl
+    })
 }

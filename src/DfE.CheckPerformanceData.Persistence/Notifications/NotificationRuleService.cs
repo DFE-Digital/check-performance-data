@@ -27,6 +27,16 @@ public sealed class NotificationRuleService(
         return await BuildViewsAsync(rules, ct);
     }
 
+    public async Task<AdminListPage<NotificationRuleView>> GetPageAsync(
+        int page, int pageSize, CancellationToken ct = default)
+    {
+        var rules = await dbContext.NotificationRules
+            .OrderBy(r => r.ScopePathPrefix).ThenBy(r => r.Name.ToLower()).ThenBy(r => r.Id)
+            .ToAdminPageAsync(page, pageSize, ct);
+        var views = await BuildViewsAsync(rules.Items, ct, keepOrder: true);
+        return new AdminListPage<NotificationRuleView>(views, rules.Total, rules.Page, rules.PageSize);
+    }
+
     public async Task<RuleTemplateChoices> GetTemplateChoicesAsync(
         string? currentKey, string? trigger, CancellationToken ct = default) =>
         NotificationRuleChoices.Templates(await _templates.GetAllAsync(ct), currentKey, trigger);
@@ -530,8 +540,10 @@ public sealed class NotificationRuleService(
         DetachTrackedAuditEntries();
     }
 
+    // keepOrder leaves the rows in the order the database gave, so that a page keeps the order
+    // of the pages around it.
     private async Task<IReadOnlyList<NotificationRuleView>> BuildViewsAsync(
-        IReadOnlyList<NotificationRule> rules, CancellationToken ct)
+        IReadOnlyList<NotificationRule> rules, CancellationToken ct, bool keepOrder = false)
     {
         if (rules.Count == 0) return [];
 
@@ -549,7 +561,7 @@ public sealed class NotificationRuleService(
             : await dbContext.MailingLists.Where(l => listKeys.Contains(l.Key))
                 .ToDictionaryAsync(l => l.Key, l => l.Name, ct);
 
-        return rules
+        var views = rules
             .Select(r =>
             {
                 templates.TryGetValue(r.EmailTemplateKey, out var template);
@@ -590,9 +602,13 @@ public sealed class NotificationRuleService(
                     Version = RowVersion.Of(dbContext, r)
                 };
             })
-            .OrderBy(v => v.ScopePathPrefix, StringComparer.Ordinal)
-            .ThenBy(v => v.Name, StringComparer.OrdinalIgnoreCase)
             .ToList();
+        return keepOrder
+            ? views
+            : views
+                .OrderBy(v => v.ScopePathPrefix, StringComparer.Ordinal)
+                .ThenBy(v => v.Name, StringComparer.OrdinalIgnoreCase)
+                .ToList();
     }
 
     private async Task<string> UniqueKeyAsync(string baseSlug, CancellationToken ct)

@@ -1,6 +1,7 @@
 using System.Reflection;
 using DfE.CheckPerformanceData.Application.CurrentUser;
 using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.Application.Settings;
 using DfE.CheckPerformanceData.Web.Admin;
 using DfE.CheckPerformanceData.Web.Admin.Nav;
 using DfE.CheckPerformanceData.Web.Controllers;
@@ -20,6 +21,7 @@ public sealed partial class NotificationRulesControllerTests
     private readonly IEmailTemplateService _templates = Substitute.For<IEmailTemplateService>();
     private readonly IMailingListAdminService _lists = Substitute.For<IMailingListAdminService>();
     private readonly ICurrentUserService _currentUser = Substitute.For<ICurrentUserService>();
+    private readonly ISettingService _settings = Substitute.For<ISettingService>();
 
     public NotificationRulesControllerTests()
     {
@@ -38,8 +40,9 @@ public sealed partial class NotificationRulesControllerTests
     private NotificationRulesController Build()
     {
         _currentUser.UserId.Returns("admin-sub");
+        _settings.GetIntAsync(SettingKeys.CmsPageLength).Returns(20);
         var httpContext = new DefaultHttpContext();
-        var controller = new NotificationRulesController(_rules, _currentUser)
+        var controller = new NotificationRulesController(_rules, _currentUser, _settings)
         {
             ControllerContext = new ControllerContext { HttpContext = httpContext }
         };
@@ -87,27 +90,46 @@ public sealed partial class NotificationRulesControllerTests
     // ── Index ───────────────────────────────────────────────────────────────
 
     [Fact]
-    public async Task Index_ReturnsTheRulesInServiceOrder()
+    public async Task Index_ReturnsThePageTheServiceGives()
     {
-        var rules = new[] { View(name: "B"), View(Guid.NewGuid(), name: "A") };
-        _rules.GetAllAsync(Arg.Any<CancellationToken>()).Returns(rules);
+        var page = new AdminListPage<NotificationRuleView>([View(name: "B"), View(Guid.NewGuid(), name: "A")], 2, 1, 20);
+        _rules.GetPageAsync(1, 20, Arg.Any<CancellationToken>()).Returns(page);
 
-        var result = await Build().Index(CancellationToken.None);
+        var result = await Build().Index(1, CancellationToken.None);
 
         var view = Assert.IsType<ViewResult>(result);
         var vm = Assert.IsType<NotificationRulesIndexViewModel>(view.Model);
-        Assert.Same(rules, vm.Rules);
+        Assert.Same(page, vm.Rules);
+    }
+
+    // The service pages and clamps (NotificationRuleServiceTests). The controller passes the page
+    // asked for and the CMS:PageLength setting.
+    [Fact]
+    public async Task Index_PageSize_ComesFromTheCmsPageLengthSetting()
+    {
+        var controller = Build();
+        _settings.GetIntAsync(SettingKeys.CmsPageLength).Returns(5);
+        _rules.GetPageAsync(3, 5, Arg.Any<CancellationToken>())
+            .Returns(new AdminListPage<NotificationRuleView>([View()], 11, 3, 5));
+
+        var vm = Assert.IsType<NotificationRulesIndexViewModel>(
+            Assert.IsType<ViewResult>(await controller.Index(3, CancellationToken.None)).Model);
+
+        Assert.Equal(3, vm.Rules.Page);
+        Assert.Equal(3, vm.Rules.TotalPages);
+        Assert.Equal("/admin/notifications/rules?page=2", NotificationRulesIndexViewModel.PageUrl(2));
     }
 
     [Fact]
     public async Task Index_SurfacesTheResultAndErrorBanners()
     {
-        _rules.GetAllAsync(Arg.Any<CancellationToken>()).Returns([]);
+        _rules.GetPageAsync(Arg.Any<int>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(new AdminListPage<NotificationRuleView>([], 0, 1, 20));
         var controller = Build();
         controller.TempData["NotificationRulesResult"] = "Rule added";
         controller.TempData["NotificationRulesError"] = "Conflict";
 
-        var result = await controller.Index(CancellationToken.None);
+        var result = await controller.Index(1, CancellationToken.None);
 
         var vm = Assert.IsType<NotificationRulesIndexViewModel>(Assert.IsType<ViewResult>(result).Model);
         Assert.Equal("Rule added", vm.Result);

@@ -9,6 +9,10 @@ public interface INotificationRuleService
 {
     Task<IReadOnlyList<NotificationRuleView>> GetAllAsync(CancellationToken ct = default);
 
+    /// <summary>One page of the rules index, by scope, then name, then id. A page out of range shows
+    /// the nearest page.</summary>
+    Task<AdminListPage<NotificationRuleView>> GetPageAsync(int page, int pageSize, CancellationToken ct = default);
+
     Task<NotificationRuleView?> GetAsync(Guid id, CancellationToken ct = default);
 
     /// <summary>The templates a rule form offers (see <see cref="NotificationRuleChoices.Templates"/>).</summary>

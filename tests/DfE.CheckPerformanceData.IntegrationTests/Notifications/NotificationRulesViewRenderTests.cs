@@ -149,7 +149,24 @@ public sealed class NotificationRulesViewRenderTests
         await RenderViewAsync("Edit", model);
 
     private static async Task<string> RenderAsync(params NotificationRuleView[] rules) =>
-        await RenderViewAsync("Index", new NotificationRulesIndexViewModel { Rules = rules });
+        await RenderViewAsync("Index", new NotificationRulesIndexViewModel
+        {
+            Rules = new AdminListPage<NotificationRuleView>(rules, rules.Length, 1, 20)
+        });
+
+    [Fact]
+    public async Task Index_WithMoreThanOnePage_ShowsAPager()
+    {
+        var html = await RenderViewAsync("Index", new NotificationRulesIndexViewModel
+        {
+            Rules = new AdminListPage<NotificationRuleView>(
+                [Rule("Good rule", enabled: true, NotificationRuleProblem.None)], Total: 25, Page: 2, PageSize: 20)
+        });
+
+        Assert.Contains("govuk-pagination", html);
+        Assert.Contains("href=\"/admin/notifications/rules?page=1\" rel=\"prev\"", html);
+        Assert.DoesNotContain("rel=\"next\"", html);
+    }
 
     private static async Task<string> RenderViewAsync<TModel>(string viewName, TModel model)
     {

@@ -1,3 +1,4 @@
+using DfE.CheckPerformanceData.Application.Settings;
 using DfE.CheckPerformanceData.Application.CurrentUser;
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Web.Admin;
@@ -14,18 +15,20 @@ namespace DfE.CheckPerformanceData.Web.Controllers;
 [RequireAdminSection(AdminNavKeys.NotificationRules)]
 public sealed class NotificationRulesController(
     INotificationRuleService rules,
-    ICurrentUserService currentUser) : Controller
+    ICurrentUserService currentUser,
+    ISettingService settings) : Controller
 {
     private const string ResultBannerKey = "NotificationRulesResult";
     private const string ErrorBannerKey = "NotificationRulesError";
 
     [HttpGet("/admin/notifications/rules")]
-    public async Task<IActionResult> Index(CancellationToken cancellationToken)
+    public async Task<IActionResult> Index(int page, CancellationToken cancellationToken)
     {
-        var all = await rules.GetAllAsync(cancellationToken);
+        var pageSize = await settings.GetIntAsync(SettingKeys.CmsPageLength);
+        var rows = await rules.GetPageAsync(page, pageSize, cancellationToken);
         return View(new NotificationRulesIndexViewModel
         {
-            Rules = all,
+            Rules = rows,
             Result = TempData[ResultBannerKey] as string,
             Error = TempData[ErrorBannerKey] as string
         });

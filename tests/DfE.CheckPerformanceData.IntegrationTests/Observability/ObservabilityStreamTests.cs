@@ -11,9 +11,11 @@ using DfE.CheckPerformanceData.IntegrationTests.Fixtures;
 using DfE.CheckPerformanceData.Persistence.Contexts;
 using DfE.CheckPerformanceData.Persistence.Observability;
 using DfE.CheckPerformanceData.Web.Controllers;
+using DfE.CheckPerformanceData.Web.Impersonation;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -51,6 +53,19 @@ public sealed class ObservabilityStreamTests
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal("text/event-stream", response.Content.Headers.ContentType?.MediaType);
+    }
+
+    [Fact]
+    public async Task Stream_EndpointCarriesTheLongLivedReadMarker()
+    {
+        using var host = await BuildHostAsync(authenticated: true, heartbeatSeconds: 1);
+
+        var endpoint = host.Services.GetRequiredService<EndpointDataSource>().Endpoints
+            .OfType<RouteEndpoint>()
+            .Single(e => string.Equals(e.RoutePattern.RawText?.Trim('/'), "admin/observability/stream",
+                StringComparison.OrdinalIgnoreCase));
+
+        Assert.NotNull(endpoint.Metadata.GetMetadata<LongLivedReadResponseAttribute>());
     }
 
     [Fact]

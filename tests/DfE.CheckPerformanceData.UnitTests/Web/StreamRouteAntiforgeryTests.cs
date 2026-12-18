@@ -2,6 +2,7 @@ using System.Reflection;
 using DfE.CheckPerformanceData.Web.Controllers;
 using DfE.CheckPerformanceData.Web.Controllers.Egress;
 using DfE.CheckPerformanceData.Web.Controllers.WindowAdmin;
+using DfE.CheckPerformanceData.Web.Impersonation;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Routing;
 
@@ -48,6 +49,37 @@ public sealed class StreamRouteAntiforgeryTests
 
         Assert.True(getStreams.Count == 0,
             "GET stream routes not listed as read-only: " + string.Join(", ", getStreams));
+    }
+
+    [Fact]
+    public void Each_read_only_get_stream_releases_the_session_lock()
+    {
+        var unmarked = ReadOnlyStreams
+            .Where(m => m.GetCustomAttribute<LongLivedReadResponseAttribute>() is null)
+            .Select(m => $"{m.DeclaringType!.Name}.{m.Name}")
+            .ToList();
+
+        Assert.True(unmarked.Count == 0,
+            "Read-only GET streams without [LongLivedReadResponse]: " + string.Join(", ", unmarked));
+    }
+
+    [Fact]
+    public void Each_long_lived_read_is_a_listed_get_only_stream()
+    {
+        var wrong = typeof(AdminController).Assembly
+            .GetTypes()
+            .SelectMany(t => t.GetMethods(BindingFlags.Public | BindingFlags.NonPublic
+                | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly))
+            .Where(m => m.GetCustomAttribute<LongLivedReadResponseAttribute>() is not null)
+            .Where(m => !ReadOnlyStreams.Contains(m)
+                || !m.GetCustomAttributes<HttpGetAttribute>().Any()
+                || m.GetCustomAttributes<HttpMethodAttribute>().Any(a => a is not HttpGetAttribute)
+                || m.GetCustomAttribute<AcceptVerbsAttribute>() is not null)
+            .Select(m => $"{m.DeclaringType!.Name}.{m.Name}")
+            .ToList();
+
+        Assert.True(wrong.Count == 0,
+            "[LongLivedReadResponse] on an action that is not a listed GET-only stream: " + string.Join(", ", wrong));
     }
 
     private static void AssertPostWithAntiforgery(MethodInfo action)

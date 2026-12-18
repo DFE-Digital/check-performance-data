@@ -14,7 +14,16 @@ namespace DfE.CheckPerformanceData.Persistence.Notifications;
 // address is known to the service. Someone who types a colleague's address must get exactly the
 // same page as someone who types their own, or the form becomes a way to test whether a given
 // person is on a government mailing list.
-public sealed class OpenSignupService : IOpenSignupService
+public sealed class OpenSignupService(
+    IPortalDbContext dbContext,
+    ISubscriberTokenService tokens,
+    ISignupConfirmationQueue confirmations,
+    IRateLimiter rateLimiter,
+    IOpenSignupSourceCheck sourceCheck,
+    IOptions<NotificationAbuseSettings> abuse,
+    ILogger<OpenSignupService> logger,
+    INotificationRuleService? rules = null,
+    TimeProvider? clock = null) : IOpenSignupService
 {
     /// <summary>
     /// How long a confirm link whose email has not gone yet still counts as live. The queue sends
@@ -23,39 +32,10 @@ public sealed class OpenSignupService : IOpenSignupService
     /// </summary>
     public static readonly TimeSpan UnsentLinkGrace = TimeSpan.FromMinutes(10);
 
-    private readonly IPortalDbContext _dbContext;
-    private readonly ISubscriberTokenService _tokens;
-    private readonly ISignupConfirmationQueue _confirmations;
-    private readonly IRateLimiter _rateLimiter;
-    private readonly IOpenSignupSourceCheck _sourceCheck;
-    private readonly NotificationAbuseSettings _abuse;
-    private readonly ILogger<OpenSignupService> _logger;
-    private readonly INotificationRuleService? _rules;
-    private readonly TimeProvider _clock;
+    private readonly NotificationAbuseSettings _abuse = abuse.Value;
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
 
     private DateTime Now => _clock.GetUtcNow().UtcDateTime;
-
-    public OpenSignupService(
-        IPortalDbContext dbContext,
-        ISubscriberTokenService tokens,
-        ISignupConfirmationQueue confirmations,
-        IRateLimiter rateLimiter,
-        IOpenSignupSourceCheck sourceCheck,
-        IOptions<NotificationAbuseSettings> abuse,
-        ILogger<OpenSignupService> logger,
-        INotificationRuleService? rules = null,
-        TimeProvider? clock = null)
-    {
-        _rules = rules;
-        _clock = clock ?? TimeProvider.System;
-        _dbContext = dbContext;
-        _tokens = tokens;
-        _confirmations = confirmations;
-        _rateLimiter = rateLimiter;
-        _sourceCheck = sourceCheck;
-        _abuse = abuse.Value;
-        _logger = logger;
-    }
 
     public async Task<OpenSignupOutcome> RequestAsync(
         string email, string listKey, string clientKey, SubscriberNames? names = null,
@@ -71,7 +51,7 @@ public sealed class OpenSignupService : IOpenSignupService
         // are not signed in. The controller asks too; asking here as well means no caller can mail a
         // list that is sign-in only or that no page offers. Checked before the rate limits, so a
         // refusal spends nothing and never depends on the address.
-        if (!await _sourceCheck.AllowsOpenListSignupAsync(sourcePageNodeId, list.Key, cancellationToken))
+        if (!await sourceCheck.AllowsOpenListSignupAsync(sourcePageNodeId, list.Key, cancellationToken))
             return OpenSignupOutcome.NoSuchList;
 
         // An anonymous request's confirmation email never renders the name it was typed with (see
@@ -81,7 +61,7 @@ public sealed class OpenSignupService : IOpenSignupService
             normalised, clientKey, list.NameCollection, names,
             new PendingTarget(
                 $"list {list.Key}", MailingListId: list.Id, PageNodeId: null,
-                (subscriberId, ct) => _dbContext.ListSubscriptions.AnyAsync(
+                (subscriberId, ct) => dbContext.ListSubscriptions.AnyAsync(
                     s => s.SubscriberId == subscriberId && s.MailingListId == list.Id, ct),
                 SignupConfirmationKind.List, list.Name, sourcePageNodeId),
             cancellationToken);
@@ -101,7 +81,7 @@ public sealed class OpenSignupService : IOpenSignupService
             normalised, clientKey, page.AskName ? NameCollection.Optional : NameCollection.None, names,
             new PendingTarget(
                 $"page {page.PageId}", MailingListId: null, PageNodeId: page.PageId,
-                (subscriberId, ct) => _dbContext.PageSubscriptions.AnyAsync(
+                (subscriberId, ct) => dbContext.PageSubscriptions.AnyAsync(
                     s => s.SubscriberId == subscriberId && s.PageNodeId == page.PageId, ct),
                 SignupConfirmationKind.Page, page.Title),
             cancellationToken);
@@ -134,11 +114,11 @@ public sealed class OpenSignupService : IOpenSignupService
         // One transaction from reading the link to the membership insert. A list membership takes
         // a share lock on its list first (see OpenListLock), so a delete or a close of the list
         // cannot commit in between, and the link is not spent when the list has gone.
-        var ownsTransaction = _dbContext.Database.CurrentTransaction is null;
-        return await _dbContext.ExecuteInTransactionAsync(async () =>
+        var ownsTransaction = dbContext.Database.CurrentTransaction is null;
+        return await dbContext.ExecuteInTransactionAsync(async () =>
         {
             // Cleared and read inside the delegate, so a retried transaction starts clean.
-            if (ownsTransaction) _dbContext.ChangeTracker.Clear();
+            if (ownsTransaction) dbContext.ChangeTracker.Clear();
             return await ConfirmInTransactionAsync(token, firstName, lastName, cancellationToken);
         }, cancellationToken);
     }
@@ -152,13 +132,13 @@ public sealed class OpenSignupService : IOpenSignupService
 
         // The list was open when the link was read. The lock waits for a delete or a close in
         // flight and checks again, so the answer is the same as for a list already closed.
-        if (found.List is { } openList && !await OpenListLock.TakeAsync(_dbContext, openList.Id, cancellationToken))
+        if (found.List is { } openList && !await OpenListLock.TakeAsync(dbContext, openList.Id, cancellationToken))
             return ConfirmSignupOutcome.Invalid;
 
         // Then the subscriber row, so two confirms for one address (a double click, or two links
         // opened at once) take turns. Without it each holds its own link and then waits for the
         // other's when it revokes the address's other links: a deadlock.
-        await _dbContext.Database.SqlQuery<int>($"""
+        await dbContext.Database.SqlQuery<int>($"""
             SELECT 1 AS "Value" FROM subscribers WHERE id = {row.SubscriberId} FOR UPDATE
             """).ToListAsync(cancellationToken);
 
@@ -166,7 +146,7 @@ public sealed class OpenSignupService : IOpenSignupService
         // confirm cannot both go ahead. Locked after the list, in the same order as a list delete,
         // which locks the list and then revokes the list's links. The lock may wait for another
         // transaction, so the link's state is read again under it.
-        var stillLive = await _dbContext.Database.SqlQuery<bool>($"""
+        var stillLive = await dbContext.Database.SqlQuery<bool>($"""
             SELECT (revoked_at_utc IS NULL AND used_at_utc IS NULL) AS "Value" FROM subscriber_tokens
             WHERE id = {row.Id}
             FOR UPDATE
@@ -180,9 +160,9 @@ public sealed class OpenSignupService : IOpenSignupService
         if (!stillLive)
         {
             var member = found.Page is { } racedPage
-                ? await _dbContext.PageSubscriptions.AnyAsync(
+                ? await dbContext.PageSubscriptions.AnyAsync(
                     s => s.SubscriberId == row.SubscriberId && s.PageNodeId == racedPage.Id, cancellationToken)
-                : await _dbContext.ListSubscriptions.AnyAsync(
+                : await dbContext.ListSubscriptions.AnyAsync(
                     s => s.SubscriberId == row.SubscriberId && s.MailingListId == found.List!.Id, cancellationToken);
             if (!member) return ConfirmSignupOutcome.Invalid;
             confirmedElsewhere = true;
@@ -203,7 +183,7 @@ public sealed class OpenSignupService : IOpenSignupService
         }
         var names = nameValidation.Names ?? SubscriberNames.None;
 
-        var subscriber = await _dbContext.Subscribers
+        var subscriber = await dbContext.Subscribers
             .SingleAsync(s => s.Id == row.SubscriberId, cancellationToken);
 
         // The click is the proof of control over the address, so this is the moment the row becomes
@@ -212,15 +192,15 @@ public sealed class OpenSignupService : IOpenSignupService
         if (subscriber.ConfirmedAtUtc is null)
         {
             subscriber.ConfirmedAtUtc = Now;
-            await _dbContext.SaveChangesAsync(cancellationToken);
+            await dbContext.SaveChangesAsync(cancellationToken);
         }
 
         if (found.Page is { } page)
         {
-            if (!await _dbContext.PageSubscriptions.AnyAsync(
+            if (!await dbContext.PageSubscriptions.AnyAsync(
                     s => s.SubscriberId == subscriber.Id && s.PageNodeId == page.Id, cancellationToken))
             {
-                _dbContext.PageSubscriptions.Add(new PageSubscription
+                dbContext.PageSubscriptions.Add(new PageSubscription
                 {
                     Id = Guid.NewGuid(),
                     SubscriberId = subscriber.Id,
@@ -231,10 +211,10 @@ public sealed class OpenSignupService : IOpenSignupService
                 });
             }
         }
-        else if (!await _dbContext.ListSubscriptions.AnyAsync(
+        else if (!await dbContext.ListSubscriptions.AnyAsync(
                      s => s.SubscriberId == subscriber.Id && s.MailingListId == found.List!.Id, cancellationToken))
         {
-            _dbContext.ListSubscriptions.Add(new ListSubscription
+            dbContext.ListSubscriptions.Add(new ListSubscription
             {
                 Id = Guid.NewGuid(),
                 SubscriberId = subscriber.Id,
@@ -245,7 +225,7 @@ public sealed class OpenSignupService : IOpenSignupService
                 SourcePageNodeId = row.PendingSourcePageNodeId
             });
             await ListWelcomeSend.StageAsync(
-                _dbContext, _rules, subscriber, found.List!, null, _clock, _logger, cancellationToken);
+                dbContext, rules, subscriber, found.List!, null, _clock, logger, cancellationToken);
         }
 
         // Single-use, unlike the unsubscribe tokens. This one grants joining something, so a
@@ -260,7 +240,7 @@ public sealed class OpenSignupService : IOpenSignupService
 
         try
         {
-            await _dbContext.SaveChangesAsync(cancellationToken);
+            await dbContext.SaveChangesAsync(cancellationToken);
         }
         catch (DbUpdateException ex) when (ex.InnerException is PostgresException
         {
@@ -272,18 +252,18 @@ public sealed class OpenSignupService : IOpenSignupService
             // insert is the one the unique index refuses; the address ends up subscribed either
             // way, which is the outcome that was asked for, so this reports success rather than a
             // 500 that would leave the person unsure whether they are signed up.
-            _dbContext.ChangeTracker.Clear();
+            dbContext.ChangeTracker.Clear();
         }
 
         // Any other link still live for this address and target is now pointless, and after a later
         // unsubscribe it would be a way back in. Revoked here, once this link has been used.
         await ConfirmLinkRevoker.RevokeAsync(
-            _dbContext, subscriber.EmailNormalised, found.List?.Id, found.Page?.Id, row.Id, cancellationToken);
+            dbContext, subscriber.EmailNormalised, found.List?.Id, found.Page?.Id, row.Id, cancellationToken);
 
         // Somebody with no DfE Sign-in account cannot open the signed-in settings page, so the
         // confirmed page links to a preferences page of their own.
         var manageToken = subscriber.UserSub is null
-            ? await _tokens.MintAsync(subscriber.Id, SubscriberTokenScope.ManagePreferences, cancellationToken: cancellationToken)
+            ? await tokens.MintAsync(subscriber.Id, SubscriberTokenScope.ManagePreferences, cancellationToken: cancellationToken)
             : null;
 
         if (found.Page is { } confirmedPage)
@@ -340,7 +320,7 @@ public sealed class OpenSignupService : IOpenSignupService
         //
         // The client is checked first. A source over its own limit then cannot use up the
         // allowance of an address it names, which would stop the owner signing up themselves.
-        if (!await _rateLimiter.TryAcquireAsync(
+        if (!await rateLimiter.TryAcquireAsync(
                 SignupRateLimitKeys.Client(clientKey), _abuse.SignupsPerClientPerWindow,
                 _abuse.SignupWindow, cancellationToken))
         {
@@ -350,14 +330,14 @@ public sealed class OpenSignupService : IOpenSignupService
         // The address limits count against the mailbox, not the address as typed: jane+1@ and
         // jane+2@ reach one inbox. The subscriber row still keeps the address as typed.
         var mailbox = EmailAddressNormaliser.MailboxKey(normalised);
-        if (!await _rateLimiter.TryAcquireAsync(
+        if (!await rateLimiter.TryAcquireAsync(
                 SignupRateLimitKeys.Address(mailbox), _abuse.SignupsPerAddressPerWindow,
                 _abuse.SignupWindow, cancellationToken))
         {
             return OpenSignupOutcome.RateLimited;
         }
 
-        if (!await _rateLimiter.TryAcquireAsync(
+        if (!await rateLimiter.TryAcquireAsync(
                 SignupRateLimitKeys.AddressDay(mailbox), _abuse.SignupsPerAddressPerDay,
                 _abuse.SignupDayWindow, cancellationToken))
         {
@@ -368,11 +348,11 @@ public sealed class OpenSignupService : IOpenSignupService
         // above count toward it. The client key comes from a forwarded header, so a source that
         // can change it escapes the per-client limit. This protects the Notify quota and the
         // sending reputation. Nothing is logged about the request except that the ceiling is reached.
-        if (!await _rateLimiter.TryAcquireAsync(
+        if (!await rateLimiter.TryAcquireAsync(
                 SignupRateLimitKeys.ServiceWide, _abuse.SignupsServiceWidePerWindow,
                 _abuse.SignupWindow, cancellationToken))
         {
-            _logger.LogWarning(
+            logger.LogWarning(
                 "The service-wide limit on sign-up confirmation emails was reached ({Limit} in {Window}). Further requests are refused until the window ends.",
                 _abuse.SignupsServiceWidePerWindow, _abuse.SignupWindow);
             return OpenSignupOutcome.RateLimited;
@@ -385,9 +365,9 @@ public sealed class OpenSignupService : IOpenSignupService
         // prefers a signed-in row for the address, which need not be the row a bounce was recorded
         // against. The page must stay indistinguishable from an ordinary signup either way, so this
         // is accepted the same as any other request rather than answered differently.
-        if (await AddressSuppression.IsSuppressedAsync(_dbContext, normalised, cancellationToken))
+        if (await AddressSuppression.IsSuppressedAsync(dbContext, normalised, cancellationToken))
         {
-            _logger.LogInformation(
+            logger.LogInformation(
                 "A sign-up request for {Target} matched a suppressed address; no confirmation was sent.",
                 target.Description);
             return OpenSignupOutcome.Accepted;
@@ -418,14 +398,14 @@ public sealed class OpenSignupService : IOpenSignupService
         await ClearSupersededPendingNamesAsync(subscriber.Id, target, cancellationToken);
 
         var token = await ConfirmAddressToken.MintAsync(
-            _dbContext, _tokens, Now, _abuse.ConfirmationLifetime, subscriber.Id,
+            dbContext, tokens, Now, _abuse.ConfirmationLifetime, subscriber.Id,
             target.MailingListId, target.PageNodeId, validatedNames, cancellationToken,
             target.SourcePageNodeId);
 
         // The email is queued, not sent here. A known address above returns without an email, so
         // a wait on GOV.UK Notify here would make a new address measurably slower. A background
         // service sends it, and the mailer writes the email log row then.
-        var queued = _confirmations.TryEnqueue(new SignupConfirmationEmail
+        var queued = confirmations.TryEnqueue(new SignupConfirmationEmail
         {
             Kind = target.Kind,
             Email = normalised,
@@ -441,7 +421,7 @@ public sealed class OpenSignupService : IOpenSignupService
             // and stop a repeat request sending one. Logged without the address, as the sender does
             // for a failed send.
             await RevokeUnsentLinkAsync(token, cancellationToken);
-            _logger.LogWarning(
+            logger.LogWarning(
                 "Could not queue a sign-up confirmation for {Target}; the link was revoked, so a " +
                 "repeat request sends a fresh one.", target.Description);
         }
@@ -462,7 +442,7 @@ public sealed class OpenSignupService : IOpenSignupService
         var hash = SubscriberTokenService.HashForLookup(token);
         if (hash is null) return null;
 
-        var row = await _dbContext.SubscriberTokens
+        var row = await dbContext.SubscriberTokens
             .SingleOrDefaultAsync(t => t.TokenHash == hash, cancellationToken);
 
         // Unknown, revoked, expired, used, or minted for a different purpose — one answer for all
@@ -480,7 +460,7 @@ public sealed class OpenSignupService : IOpenSignupService
         if (row.PageNodeId is { } pageId)
         {
             // The query filter hides a deleted page, so a link to one is no longer valid.
-            var page = await _dbContext.PageNodes
+            var page = await dbContext.PageNodes
                 .Where(p => p.Id == pageId)
                 .Select(p => new ConfirmedPage(p.Id, p.Title, p.Path))
                 .SingleOrDefaultAsync(cancellationToken);
@@ -489,7 +469,7 @@ public sealed class OpenSignupService : IOpenSignupService
             // The page must still take sign-up without sign-in. An editor can turn on "sign-in only"
             // or unpublish the page after the link was sent, and the link must not follow it then.
             // Nothing is spent: the link works again if the page opens again.
-            var source = await _sourceCheck.GetOpenPageFollowAsync(pageId, cancellationToken);
+            var source = await sourceCheck.GetOpenPageFollowAsync(pageId, cancellationToken);
             return source is null
                 ? null
                 : (row, null, page, PageNameCollection(row, source.AskName));
@@ -498,14 +478,14 @@ public sealed class OpenSignupService : IOpenSignupService
         if (row.MailingListId is not { } listId) return null;
 
         // A closed list takes no new members, so a link sent before it closed is no longer valid.
-        var list = await _dbContext.MailingLists
+        var list = await dbContext.MailingLists
             .SingleOrDefaultAsync(l => l.Id == listId && l.IsActive, cancellationToken);
         if (list is null) return null;
 
         // As for a page follow, the page the sign-up came from must still open the list to people who
         // are not signed in. An editor can turn on "sign-in only", remove the widget or unpublish the
         // page after the link was sent. Nothing is spent: the link works again if the page opens again.
-        return await _sourceCheck.AllowsOpenListSignupAsync(row.PendingSourcePageNodeId, list.Key, cancellationToken)
+        return await sourceCheck.AllowsOpenListSignupAsync(row.PendingSourcePageNodeId, list.Key, cancellationToken)
             ? (row, list, null, NameCollection.None)
             : null;
     }
@@ -514,7 +494,7 @@ public sealed class OpenSignupService : IOpenSignupService
     {
         if (string.IsNullOrWhiteSpace(listKey)) return Task.FromResult<MailingList?>(null);
         var normalised = listKey.Trim().ToLowerInvariant();
-        return _dbContext.MailingLists
+        return dbContext.MailingLists
             .SingleOrDefaultAsync(l => l.Key == normalised && l.IsActive, cancellationToken);
     }
 
@@ -536,10 +516,10 @@ public sealed class OpenSignupService : IOpenSignupService
             CreatedAtUtc = Now
         };
 
-        _dbContext.Subscribers.Add(subscriber);
+        dbContext.Subscribers.Add(subscriber);
         try
         {
-            await _dbContext.SaveChangesAsync(cancellationToken);
+            await dbContext.SaveChangesAsync(cancellationToken);
             return subscriber;
         }
         catch (DbUpdateException ex) when (ex.InnerException is PostgresException
@@ -550,7 +530,7 @@ public sealed class OpenSignupService : IOpenSignupService
             // A second request for the same address (a double submit, or two tabs) passed the
             // check above and inserted first. Its row is the one to use, the same as the other
             // insert paths here. The failed row is rejected so that no later save tries it again.
-            _dbContext.ChangeTracker.RejectPendingChanges();
+            dbContext.ChangeTracker.RejectPendingChanges();
             return (await FindRowForAddressAsync(normalisedEmail, cancellationToken))!;
         }
     }
@@ -565,7 +545,7 @@ public sealed class OpenSignupService : IOpenSignupService
     private async Task<Subscriber?> FindRowForAddressAsync(
         string normalisedEmail, CancellationToken cancellationToken)
     {
-        var rows = await _dbContext.Subscribers
+        var rows = await dbContext.Subscribers
             .Where(s => s.EmailNormalised == normalisedEmail)
             .OrderBy(s => s.CreatedAtUtc).ThenBy(s => s.Id)
             .ToListAsync(cancellationToken);
@@ -583,7 +563,7 @@ public sealed class OpenSignupService : IOpenSignupService
         Guid subscriberId, PendingTarget target, CancellationToken cancellationToken)
     {
         var scope = SubscriberTokenScope.ConfirmAddress.ToString();
-        var earlier = await _dbContext.SubscriberTokens
+        var earlier = await dbContext.SubscriberTokens
             .Where(t => t.SubscriberId == subscriberId
                 && t.MailingListId == target.MailingListId && t.PageNodeId == target.PageNodeId
                 && t.Scope == scope
@@ -600,7 +580,7 @@ public sealed class OpenSignupService : IOpenSignupService
             row.PendingSourcePageNodeId = null;
         }
 
-        await _dbContext.SaveChangesAsync(cancellationToken);
+        await dbContext.SaveChangesAsync(cancellationToken);
     }
 
     // True when the subscriber has a confirm link for the target that is unused, unrevoked and not
@@ -614,7 +594,7 @@ public sealed class OpenSignupService : IOpenSignupService
         var scope = SubscriberTokenScope.ConfirmAddress.ToString();
         var now = Now;
         var stillQueuedAfter = now - UnsentLinkGrace;
-        var live = await _dbContext.SubscriberTokens
+        var live = await dbContext.SubscriberTokens
             .Where(t => t.SubscriberId == subscriberId
                 && t.MailingListId == target.MailingListId && t.PageNodeId == target.PageNodeId
                 && t.Scope == scope
@@ -631,8 +611,8 @@ public sealed class OpenSignupService : IOpenSignupService
             row.PendingSourcePageNodeId = target.SourcePageNodeId;
         }
 
-        await _dbContext.SaveChangesAsync(cancellationToken);
-        _logger.LogInformation(
+        await dbContext.SaveChangesAsync(cancellationToken);
+        logger.LogInformation(
             "A sign-up request for {Target} matched a confirm link that still works; no email was sent.",
             target.Description);
         return true;
@@ -640,7 +620,7 @@ public sealed class OpenSignupService : IOpenSignupService
 
     private Task RevokeUnsentLinkAsync(string token, CancellationToken cancellationToken) =>
         ConfirmAddressToken.RevokeUnsentAsync(
-            _dbContext, SubscriberTokenService.HashForLookup(token)!, Now, cancellationToken);
+            dbContext, SubscriberTokenService.HashForLookup(token)!, Now, cancellationToken);
 
     private static string BuildConfirmUrl(string token) => EmailLinkRedaction.ConfirmPath(token);
 }

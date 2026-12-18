@@ -14,29 +14,18 @@ namespace DfE.CheckPerformanceData.Persistence.Notifications;
 // Every method is idempotent. The unique indexes make that a guarantee rather than a hope — a
 // read-then-insert races a double-submitted form, so the insert is attempted and a unique violation
 // is read as "already done" rather than propagated.
-public sealed class SubscriptionService : ISubscriptionService
+public sealed class SubscriptionService(
+    IPortalDbContext dbContext, IOpenSignupSourceCheck sourceCheck, INotificationRuleService? rules = null,
+    ILogger<SubscriptionService>? logger = null, TimeProvider? clock = null) : ISubscriptionService
 {
-    private readonly IPortalDbContext _dbContext;
-    private readonly INotificationRuleService? _rules;
-    private readonly ILogger _logger;
-    private readonly TimeProvider _clock;
-    private readonly IOpenSignupSourceCheck _sourceCheck;
+    private readonly ILogger _logger = logger ?? NullLogger<SubscriptionService>.Instance;
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
 
     // The source check is asked here as well as in the controller: a follow or a join is allowed only
     // for a published page that offers it, so no caller can write a subscription for a page or list
     // that nothing offers. OpenSignupService asks the same check for the same reason.
     // The rules service is optional so that code which only reads or removes subscriptions needs
     // no rules. Without it a join queues no welcome, and logs a warning that says so.
-    public SubscriptionService(
-        IPortalDbContext dbContext, IOpenSignupSourceCheck sourceCheck, INotificationRuleService? rules = null,
-        ILogger<SubscriptionService>? logger = null, TimeProvider? clock = null)
-    {
-        _clock = clock ?? TimeProvider.System;
-        _dbContext = dbContext;
-        _sourceCheck = sourceCheck;
-        _rules = rules;
-        _logger = logger ?? NullLogger<SubscriptionService>.Instance;
-    }
 
     public async Task<bool> FollowPageAsync(
         SubscriberIdentity identity, Guid pageNodeId, CancellationToken cancellationToken = default)
@@ -45,20 +34,20 @@ public sealed class SubscriptionService : ISubscriptionService
 
         // A page that does not exist (or is deleted: the query filter hides it) has nothing to follow,
         // and the insert would fail on the foreign key.
-        if (!await _dbContext.PageNodes.AnyAsync(p => p.Id == pageNodeId, cancellationToken)) return false;
+        if (!await dbContext.PageNodes.AnyAsync(p => p.Id == pageNodeId, cancellationToken)) return false;
 
         // Only a published page that offers following can be followed.
-        if (!await _sourceCheck.OffersPageFollowAsync(pageNodeId, cancellationToken)) return false;
+        if (!await sourceCheck.OffersPageFollowAsync(pageNodeId, cancellationToken)) return false;
 
         var subscriber = await EnsureSubscriberAsync(identity, cancellationToken);
 
-        if (await _dbContext.PageSubscriptions.AnyAsync(
+        if (await dbContext.PageSubscriptions.AnyAsync(
                 s => s.SubscriberId == subscriber.Id && s.PageNodeId == pageNodeId, cancellationToken))
         {
             return false;
         }
 
-        _dbContext.PageSubscriptions.Add(new PageSubscription
+        dbContext.PageSubscriptions.Add(new PageSubscription
         {
             Id = Guid.NewGuid(),
             SubscriberId = subscriber.Id,
@@ -77,7 +66,7 @@ public sealed class SubscriptionService : ISubscriptionService
         if (string.IsNullOrWhiteSpace(userSub) || pageNodeId == Guid.Empty) return;
 
         await SubscriptionRemoval.RemoveAsync(
-            _dbContext, s => s.UserSub == userSub, pageNodeId, null, cancellationToken);
+            dbContext, s => s.UserSub == userSub, pageNodeId, null, cancellationToken);
     }
 
     public async Task<JoinListResult> JoinListAsync(
@@ -93,7 +82,7 @@ public sealed class SubscriptionService : ISubscriptionService
 
         // A list that no published page offers cannot be joined from this page. The result is the same
         // as for a closed list: nothing is stored, and the caller says the list is not available.
-        if (!await _sourceCheck.OffersListAsync(sourcePageNodeId, list.Key, cancellationToken))
+        if (!await sourceCheck.OffersListAsync(sourcePageNodeId, list.Key, cancellationToken))
             return JoinListResult.NotJoined;
 
         // A name typed on the names form wins over the sign-in claim. Both pass the same rules as a
@@ -106,20 +95,20 @@ public sealed class SubscriptionService : ISubscriptionService
         // missing.
         if (names is null)
         {
-            var alreadyMember = await _dbContext.ListSubscriptions.AnyAsync(
+            var alreadyMember = await dbContext.ListSubscriptions.AnyAsync(
                 s => s.MailingListId == list.Id && s.Subscriber.UserSub == identity.UserSub, cancellationToken);
             return alreadyMember ? JoinListResult.Done : JoinListResult.NamesNeeded;
         }
 
         // One transaction from the list lock to the membership insert, so a delete or a close of
         // the list cannot commit in between (see OpenListLock).
-        var ownsTransaction = _dbContext.Database.CurrentTransaction is null;
-        return await _dbContext.ExecuteInTransactionAsync(async () =>
+        var ownsTransaction = dbContext.Database.CurrentTransaction is null;
+        return await dbContext.ExecuteInTransactionAsync(async () =>
         {
             // Cleared inside the delegate, so a retried transaction starts clean.
-            if (ownsTransaction) _dbContext.ChangeTracker.Clear();
+            if (ownsTransaction) dbContext.ChangeTracker.Clear();
 
-            if (!await OpenListLock.TakeAsync(_dbContext, list.Id, cancellationToken))
+            if (!await OpenListLock.TakeAsync(dbContext, list.Id, cancellationToken))
                 return JoinListResult.NotJoined;
 
             return await JoinOpenListAsync(identity, list, names, sourcePageNodeId, cancellationToken);
@@ -132,13 +121,13 @@ public sealed class SubscriptionService : ISubscriptionService
     {
         var subscriber = await EnsureSubscriberAsync(identity, cancellationToken);
 
-        if (await _dbContext.ListSubscriptions.AnyAsync(
+        if (await dbContext.ListSubscriptions.AnyAsync(
                 s => s.SubscriberId == subscriber.Id && s.MailingListId == list.Id, cancellationToken))
         {
             return JoinListResult.Done;
         }
 
-        _dbContext.ListSubscriptions.Add(new ListSubscription
+        dbContext.ListSubscriptions.Add(new ListSubscription
         {
             Id = Guid.NewGuid(),
             SubscriberId = subscriber.Id,
@@ -154,7 +143,7 @@ public sealed class SubscriptionService : ISubscriptionService
         // records no sender. The member who joined did not send it, and the send history must not
         // hold their DfE Sign-in account.
         await ListWelcomeSend.StageAsync(
-            _dbContext, _rules, subscriber, list, userId: null, _clock, _logger, cancellationToken);
+            dbContext, rules, subscriber, list, userId: null, _clock, _logger, cancellationToken);
 
         await SaveToleratingDuplicateAsync(cancellationToken);
         return JoinListResult.Done;
@@ -171,7 +160,7 @@ public sealed class SubscriptionService : ISubscriptionService
         if (list is null) return;
 
         await SubscriptionRemoval.RemoveAsync(
-            _dbContext, s => s.UserSub == userSub, null, list.Id, cancellationToken);
+            dbContext, s => s.UserSub == userSub, null, list.Id, cancellationToken);
     }
 
     public async Task<bool> SetCadenceAsync(
@@ -179,7 +168,7 @@ public sealed class SubscriptionService : ISubscriptionService
     {
         if (string.IsNullOrWhiteSpace(userSub) || !DigestCadence.IsKnown(cadence)) return false;
 
-        var changed = await _dbContext.Subscribers
+        var changed = await dbContext.Subscribers
             .Where(s => s.UserSub == userSub)
             .ExecuteUpdateAsync(u => u.SetProperty(s => s.DigestCadence, cadence), cancellationToken);
         return changed > 0;
@@ -195,7 +184,7 @@ public sealed class SubscriptionService : ISubscriptionService
 
         if (string.IsNullOrWhiteSpace(userSub)) return empty;
 
-        var found = await _dbContext.Subscribers
+        var found = await dbContext.Subscribers
             .Where(s => s.UserSub == userSub)
             .Select(s => new { s.Id, s.SuppressedAtUtc, s.EmailNormalised, s.DigestCadence })
             .SingleOrDefaultAsync(cancellationToken);
@@ -207,7 +196,7 @@ public sealed class SubscriptionService : ISubscriptionService
         // Address-level: a bounce recorded against a different row that happens to share this
         // person's address (a second DfE Sign-in account, or an anonymous row not yet merged in)
         // pauses their mail just as much as one recorded against their own row would.
-        var suppression = await _dbContext.Subscribers
+        var suppression = await dbContext.Subscribers
             .Where(s => s.EmailNormalised == found.EmailNormalised && s.SuppressedAtUtc != null)
             .OrderByDescending(s => s.SuppressedAtUtc)
             .Select(s => new { s.SuppressedAtUtc, s.SuppressionReason })
@@ -219,14 +208,14 @@ public sealed class SubscriptionService : ISubscriptionService
         // subscription they can neither see nor cancel — and EF cannot translate that join together
         // with the projection. Both sides are indexed lookups over one person's rows, so the second
         // round trip costs less than the workarounds.
-        var followed = await _dbContext.PageSubscriptions
+        var followed = await dbContext.PageSubscriptions
             .Where(s => s.SubscriberId == subscriberId)
             .Select(s => new { s.PageNodeId, s.CreatedAtUtc })
             .ToListAsync(cancellationToken);
 
         var followedIds = followed.Select(f => f.PageNodeId).ToList();
 
-        var nodes = await _dbContext.PageNodes
+        var nodes = await dbContext.PageNodes
             .IgnoreQueryFilters()
             .Where(p => followedIds.Contains(p.Id))
             .Select(p => new { p.Id, p.Title, p.Path })
@@ -240,7 +229,7 @@ public sealed class SubscriptionService : ISubscriptionService
 
         // Projected to an anonymous type and mapped afterwards: EF will not build a positional
         // record inside a translated projection, and the mapping is free on a handful of rows.
-        var joined = await _dbContext.ListSubscriptions
+        var joined = await dbContext.ListSubscriptions
             .Where(s => s.SubscriberId == subscriberId)
             .Select(s => new
             {
@@ -278,8 +267,8 @@ public sealed class SubscriptionService : ISubscriptionService
         // subscriber the next time anything touched their address. One transaction, so the person
         // is never left with the pages gone and the lists still there.
         // Leaving everything includes lists that have since been deleted.
-        return await _dbContext.ExecuteInTransactionAsync(
-            () => SubscriptionRemoval.RemoveAsync(_dbContext, s => s.UserSub == userSub, null, null, cancellationToken),
+        return await dbContext.ExecuteInTransactionAsync(
+            () => SubscriptionRemoval.RemoveAsync(dbContext, s => s.UserSub == userSub, null, null, cancellationToken),
             cancellationToken);
     }
 
@@ -295,7 +284,7 @@ public sealed class SubscriptionService : ISubscriptionService
         if (string.IsNullOrWhiteSpace(listKey)) return Task.FromResult<MailingList?>(null);
 
         var normalised = listKey.Trim().ToLowerInvariant();
-        return _dbContext.MailingLists.SingleOrDefaultAsync(l => l.Key == normalised, cancellationToken);
+        return dbContext.MailingLists.SingleOrDefaultAsync(l => l.Key == normalised, cancellationToken);
     }
 
     // Creates the subscriber row on first subscription. A later one only notes last-seen: the
@@ -305,7 +294,7 @@ public sealed class SubscriptionService : ISubscriptionService
     private async Task<Subscriber> EnsureSubscriberAsync(
         SubscriberIdentity identity, CancellationToken cancellationToken)
     {
-        var existing = await _dbContext.Subscribers
+        var existing = await dbContext.Subscribers
             .SingleOrDefaultAsync(s => s.UserSub == identity.UserSub, cancellationToken);
 
         var normalisedEmail = EmailAddressNormaliser.Normalise(identity.Email);
@@ -318,7 +307,7 @@ public sealed class SubscriptionService : ISubscriptionService
             // method is called from later, ordinary requests within that same session — writing the
             // address again here would apply none of those rules and could revert a merge or move.
             SubscriberSnapshot.Touch(existing, _clock.GetUtcNow().UtcDateTime);
-            await _dbContext.SaveChangesAsync(cancellationToken);
+            await dbContext.SaveChangesAsync(cancellationToken);
             return existing;
         }
 
@@ -336,10 +325,10 @@ public sealed class SubscriptionService : ISubscriptionService
         };
         SubscriberSnapshot.Apply(subscriber, identity, now);
 
-        _dbContext.Subscribers.Add(subscriber);
+        dbContext.Subscribers.Add(subscriber);
         try
         {
-            await _dbContext.SaveChangesAsync(cancellationToken);
+            await dbContext.SaveChangesAsync(cancellationToken);
             return subscriber;
         }
         catch (DbUpdateException ex) when (ex.InnerException is Npgsql.PostgresException
@@ -350,8 +339,8 @@ public sealed class SubscriptionService : ISubscriptionService
             // A second request for the same person (a double click, or two tabs on first use)
             // inserted first. Its row is the one to use, as the sibling paths in this file do. The
             // failed row is rejected so that no later save tries it again.
-            _dbContext.ChangeTracker.RejectPendingChanges();
-            return await _dbContext.Subscribers
+            dbContext.ChangeTracker.RejectPendingChanges();
+            return await dbContext.Subscribers
                 .SingleAsync(s => s.UserSub == identity.UserSub, cancellationToken);
         }
     }
@@ -363,7 +352,7 @@ public sealed class SubscriptionService : ISubscriptionService
     {
         try
         {
-            await _dbContext.SaveChangesAsync(cancellationToken);
+            await dbContext.SaveChangesAsync(cancellationToken);
             return true;
         }
         catch (DbUpdateException ex) when (ex.InnerException is Npgsql.PostgresException
@@ -373,7 +362,7 @@ public sealed class SubscriptionService : ISubscriptionService
         {
             // Intentionally swallowed: the row exists, which is what was wanted. The rejected
             // insert and its audit row must not stay tracked for the next save.
-            _dbContext.ChangeTracker.RejectPendingChanges();
+            dbContext.ChangeTracker.RejectPendingChanges();
             return false;
         }
     }

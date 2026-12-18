@@ -10,33 +10,18 @@ namespace DfE.CheckPerformanceData.Infrastructure.Notify;
 // first send. Nothing here writes a log row itself: the senders do. Before anything is sent, the
 // guard checks suppression, the page follow and the rate limits, and the original row is claimed,
 // so a double click sends one email.
-public sealed class EmailLogResender : IEmailLogResender
+public sealed class EmailLogResender(
+    IEmailLog log, INotificationMailer mailer, INotifyService journey, IEmailResendGuard guard,
+    IEmailLinkRenewer links, ILogger<EmailLogResender>? logger = null) : IEmailLogResender
 {
     // Who the original row says resent it when the caller could not say.
     private const string UnknownResender = "Unknown user";
 
-    private readonly IEmailLog _log;
-    private readonly INotificationMailer _mailer;
-    private readonly INotifyService _journey;
-    private readonly IEmailResendGuard _guard;
-    private readonly IEmailLinkRenewer _links;
-    private readonly ILogger<EmailLogResender> _logger;
-
-    public EmailLogResender(
-        IEmailLog log, INotificationMailer mailer, INotifyService journey, IEmailResendGuard guard,
-        IEmailLinkRenewer links, ILogger<EmailLogResender>? logger = null)
-    {
-        _logger = logger ?? NullLogger<EmailLogResender>.Instance;
-        _log = log;
-        _mailer = mailer;
-        _journey = journey;
-        _guard = guard;
-        _links = links;
-    }
+    private readonly ILogger _logger = logger ?? NullLogger<EmailLogResender>.Instance;
 
     public async Task<EmailLogResendResult> ResendAsync(Guid id, string? resentBy, CancellationToken ct = default)
     {
-        var entry = await _log.GetAsync(id, ct);
+        var entry = await log.GetAsync(id, ct);
         if (entry is null)
         {
             return new EmailLogResendResult(EmailLogResendStatus.NotFound, "There is no such email in the log.");
@@ -58,7 +43,7 @@ public sealed class EmailLogResender : IEmailLogResender
 
         // The log keeps no live token. Checked before the guard, so a row that cannot get fresh
         // links spends none of the admin's allowance.
-        if (await _links.RefuseAsync(entry, ct) is { } linkRefusal)
+        if (await links.RefuseAsync(entry, ct) is { } linkRefusal)
         {
             return new EmailLogResendResult(EmailLogResendStatus.NotResendable, linkRefusal);
         }
@@ -66,7 +51,7 @@ public sealed class EmailLogResender : IEmailLogResender
         // Claimed before the guard, so a second click finds the row taken and spends none of the
         // admin's allowance. The row can be resent again once IEmailLog.ResendCooldown has passed.
         var claimedBy = string.IsNullOrWhiteSpace(resentBy) ? UnknownResender : resentBy;
-        if (await _log.TryClaimResendAsync(id, claimedBy, ct) is not { } claimedAt)
+        if (await log.TryClaimResendAsync(id, claimedBy, ct) is not { } claimedAt)
         {
             return new EmailLogResendResult(
                 EmailLogResendStatus.NotResendable,
@@ -74,7 +59,7 @@ public sealed class EmailLogResender : IEmailLogResender
         }
 
         // Nothing is sent on the paths below, so each one gives the claim back and no cooldown sticks.
-        if (await _guard.RefuseAsync(entry, ct) is { } refusal)
+        if (await guard.RefuseAsync(entry, ct) is { } refusal)
         {
             await ReleaseAsync(entry, claimedBy, claimedAt, ct);
             return new EmailLogResendResult(EmailLogResendStatus.NotResendable, refusal);
@@ -82,7 +67,7 @@ public sealed class EmailLogResender : IEmailLogResender
 
         // Minted after the claim, so a double click makes no spare tokens. The last check stops a
         // masked link going out whatever the renewer returned.
-        var renewed = await _links.RenewAsync(entry, ct);
+        var renewed = await links.RenewAsync(entry, ct);
         if (renewed is null || HoldsMaskedLink(renewed))
         {
             await ReleaseAsync(entry, claimedBy, claimedAt, ct);
@@ -105,13 +90,13 @@ public sealed class EmailLogResender : IEmailLogResender
         {
             // A confirm link that went is kept by a repeat sign-up request; one that did not is
             // replaced.
-            await _links.RecordResendOutcomeAsync(renewed, attempt.Outcome, CancellationToken.None);
+            await links.RecordResendOutcomeAsync(renewed, attempt.Outcome, CancellationToken.None);
 
             // An email that went takes over a failed row of the send it came from, so "Retry
             // failed" does not deliver it a second time.
             if (attempt.Outcome == EmailLogOutcome.Sent && attempt.NotifyMessageId is { } messageId)
             {
-                await _guard.RecordResentAsync(entry, messageId, CancellationToken.None);
+                await guard.RecordResentAsync(entry, messageId, CancellationToken.None);
             }
         }
         catch (Exception ex)
@@ -125,7 +110,7 @@ public sealed class EmailLogResender : IEmailLogResender
     }
 
     private Task ReleaseAsync(EmailLogEntryView entry, string claimedBy, DateTime claimedAt, CancellationToken ct) =>
-        _log.ReleaseResendClaimAsync(entry.Id, claimedBy, claimedAt, entry.ResentAtUtc, entry.ResentBy, ct);
+        log.ReleaseResendClaimAsync(entry.Id, claimedBy, claimedAt, entry.ResentAtUtc, entry.ResentBy, ct);
 
     private static bool HoldsMaskedLink(EmailLogEntryView entry) =>
         EmailLinkRedaction.HoldsMaskedLink(entry.Subject)
@@ -149,7 +134,7 @@ public sealed class EmailLogResender : IEmailLogResender
     {
         if (entry.Source == EmailLogSource.Journey)
         {
-            return await _journey.ResendAsync(entry.Recipient, entry.TemplateKey, entry.Personalisation, ct);
+            return await journey.ResendAsync(entry.Recipient, entry.TemplateKey, entry.Personalisation, ct);
         }
 
         switch (entry.TemplateKey)
@@ -161,18 +146,18 @@ public sealed class EmailLogResender : IEmailLogResender
                 }
 
                 var subject = entry.Personalisation.GetValueOrDefault("subject") ?? entry.Subject;
-                var outcome = await _mailer.SendRenderedAsync(
+                var outcome = await mailer.SendRenderedAsync(
                     entry.Recipient, subject, body, entry.UnsubscribeUrl, entry.ClientReference, ct);
                 return FromMailer(outcome);
 
             case NotificationMailer.ListSignupConfirmationTemplateKey:
-                return await _mailer.ResendListConfirmationAsync(entry.Recipient, entry.Personalisation, ct);
+                return await mailer.ResendListConfirmationAsync(entry.Recipient, entry.Personalisation, ct);
 
             case NotificationMailer.PageFollowConfirmationTemplateKey:
-                return await _mailer.ResendPageFollowConfirmationAsync(entry.Recipient, entry.Personalisation, ct);
+                return await mailer.ResendPageFollowConfirmationAsync(entry.Recipient, entry.Personalisation, ct);
 
             case NotificationMailer.PageFollowWelcomeTemplateKey:
-                return await _mailer.ResendPageFollowWelcomeAsync(entry.Recipient, entry.Personalisation, ct);
+                return await mailer.ResendPageFollowWelcomeAsync(entry.Recipient, entry.Personalisation, ct);
 
             default:
                 return null;

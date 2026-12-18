@@ -240,6 +240,8 @@ DfE.CheckPerformanceData.PerformanceTests/
 │   ├── run-id.ts
 │   ├── navigation.ts
 │   ├── assertions.ts
+│   ├── failure-context.ts
+│   ├── failure-reasons.ts
 │   ├── antiforgery.ts
 │   ├── auth.ts
 │   ├── config.ts
@@ -588,6 +590,14 @@ Provides shared response and page assertions.
 
 Failure messages contain the URL, the HTTP status, the expected heading or redirect location, and the configured expectation. They do not contain rendered page text, because that text can hold pupil names and k6 writes failure messages to its logs.
 
+A failure message also gives the failure reason, the UTC time, the journey, the step and the page details. A response of 1 second or more writes a `Slow response` line. See [Journey log output](#journey-log-output).
+
+## `lib/failure-context.ts` and `lib/failure-reasons.ts`
+
+`failure-context.ts` holds the current journey, iteration, step and request reference of each VU. The request helpers in `lib/navigation.ts` record the step. The assertions record why a check failed.
+
+`failure-reasons.ts` lists the failure reasons and their report labels, and makes the `journey_failures` thresholds. It has no k6 imports, so the report can use it.
+
 ## `lib/release-lookup.ts`
 
 Finds the pupil and results files for each window the selected journeys use, before any journey runs. A run of KS4 journeys does not read KS2 files. `setup()` calls `resolveWindowBlobs` for each of those windows.
@@ -688,6 +698,7 @@ pupil_search_duration
 evidence_upload_duration
 submission_duration
 submissions
+journey_failures         one sample per failed journey, tagged with its reason and journey
 ```
 
 Download metrics. One sample for each download:
@@ -1147,6 +1158,45 @@ To keep the log of a long run, add `--console-output=reports/<RUN_ID>.log`. Repo
 
 ---
 
+# Journey log output
+
+Journey lines hold ids and reference numbers only. They never hold a pupil name, a date of birth or page text.
+
+```text
+Using pupil 3f2a9c1e-0b7d-4c5e-9a1f-6d8e2b4c7a90
+Journey failed: reason=duplicate_request, utc=2026-12-18T13:58:17.509Z, journey=ks4-remove-pupil-died, window=ks4, iteration=7, vu=12, step=submit-amendment-request, errorSummary=yes, errorSummaryItems=2, existingRequestLink=yes
+Journey failed: reason=server_error, utc=2026-12-18T13:58:17.510Z, journey=ks4-remove-pupil-died, window=ks4, iteration=9, vu=4, step=remove-select-pupil, requestId=00-abc123-def-01
+Slow response: status=200, duration=1350 ms, utc=2026-12-18T13:58:20.004Z, journey=post16-remove-other, window=post16, iteration=11, vu=3, step=summary-page
+```
+
+Each failed journey writes one `Journey failed` line. The line gives:
+
+- `reason`: why the journey failed. The reasons are listed below.
+- `utc`: the time in UTC. App logs also use UTC. k6 prints `ERRO[1057]`, which is seconds since the start of the run.
+- `journey`, `window`, `iteration` and `vu`: which journey failed.
+- `step`: the transaction tag of the last request.
+- `reference`: the request reference, when the journey has one.
+- `requestId`: for a server error, the Request ID on the error page. The app logs the same id, so use it to find the server error.
+- `errorSummary`, `errorSummaryItems` and `existingRequestLink`: what the page showed in place of the expected page or redirect. These are counts only, because error messages can hold pupil names.
+
+| Reason | Meaning |
+| --- | --- |
+| `server_error` | Status 500 or more |
+| `duplicate_request` | A page in place of the redirect, with an error summary and a link to an existing request |
+| `unexpected_page` | A page in place of the redirect, with no link to an existing request |
+| `wrong_redirect` | A redirect to the wrong place, or another unexpected status |
+| `wrong_page` | A page with the wrong status or heading |
+| `no_response` | No response, for example a timeout |
+| `other` | A failure that no page check recorded, for example sign-in or test data |
+
+The `Page check failed` and `Redirect check failed` errors that k6 prints also include the reason and these fields.
+
+Each response that takes 1 second or more writes a `Slow response` line. It names the step, so you can find the slow page.
+
+To keep the log of a run, add `--console-output=reports/<RUN_ID>.log`. Then search it for `Journey failed`, and search the app logs near each UTC time or for each Request ID.
+
+---
+
 # Pass criteria
 
 Do not use the k6 process exit code alone as proof that a run succeeded.
@@ -1273,6 +1323,8 @@ The business metrics section shows:
   - submission duration: each submission request
   - ZIP download duration and single CSV download duration: each file request
 - the download success rate and the number of downloads completed
+
+For a run with journeys, the report then has a **Journey failures** section. It counts failed journeys by reason and by journey. The reasons are in [Journey log output](#journey-log-output). The section uses the `journey_failures` counter. Each reason and journey has a `count>=0` threshold, so that k6 puts its count in the summary. These thresholds always pass, and the threshold table does not show them.
 
 A measure with no samples shows "not recorded". A measure for a kind or type of iteration that the run does not do shows "n/a". A ZIP-only run shows "n/a" for the CSV duration row. For example, a download-only run shows "n/a" for the journey figures.
 

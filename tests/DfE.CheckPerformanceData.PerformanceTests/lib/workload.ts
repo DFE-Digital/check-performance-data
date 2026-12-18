@@ -57,6 +57,10 @@ import {
 } from "./window-selection.ts";
 
 import {
+    failureThresholds,
+} from "./failure-reasons.ts";
+
+import {
     resolvePagePause,
 } from "./page-pause.ts";
 
@@ -341,12 +345,14 @@ function rejectProfileVariables(
  * an exact completion count.
  */
 function thresholdsFor(
-    expectedCompletions: number | undefined
+    expectedCompletions: number | undefined,
+    journeys: readonly JourneyConfig[]
 ): Record<string, string[]> {
     const thresholds: Record<string, string[]> = {
         checks: ["rate==1"],
         http_req_failed: ["rate==0"],
         journey_completion: ["rate==1"],
+        ...failureThresholds(journeys.map((journey) => journey.id)),
     };
 
     if (expectedCompletions !== undefined) {
@@ -479,7 +485,8 @@ function fixedWorkload(
 
         thresholds:
             thresholdsFor(
-                iterations
+                iterations,
+                journeys
             ),
     };
 
@@ -584,7 +591,7 @@ function sequentialWorkload(
         windows: windowsOf(schedule),
         options: {
             scenarios: expectedScenarios as unknown as NonNullable<Options["scenarios"]>,
-            thresholds: thresholdsFor(iterations),
+            thresholds: thresholdsFor(iterations, mix),
         },
         journeyFor(iteration) {
             return schedule[iteration % schedule.length]!;
@@ -675,7 +682,7 @@ function concurrentWorkload(
         windows: windowsOf(schedule),
         options: {
             scenarios: expectedScenarios as unknown as NonNullable<Options["scenarios"]>,
-            thresholds: thresholdsFor(iterations),
+            thresholds: thresholdsFor(iterations, mix),
         },
         journeyFor(iteration) {
             return schedule[iteration % schedule.length]!;
@@ -847,7 +854,7 @@ function loadWorkload(
             expectedScenarios as unknown as NonNullable<Options["scenarios"]>,
 
         thresholds: {
-            ...thresholdsFor(undefined),
+            ...thresholdsFor(undefined, mix),
             dropped_iterations: ["count==0"],
             ...(downloads
                 ? downloadThresholds(

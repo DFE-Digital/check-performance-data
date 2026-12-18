@@ -8,6 +8,10 @@ import {
     pagePauseMsInJourney,
 } from "./page-pause.ts";
 
+import {
+    JOURNEY_FAILURES_METRIC,
+} from "./failure-reasons.ts";
+
 /*
  * One sample per journey iteration. True when the journey
  * completed and, for amendment journeys, the request was
@@ -42,6 +46,14 @@ export const journeyPauseDuration =
 
 export const journeyActiveDuration =
     new Trend("journey_active_duration");
+
+/*
+ * One sample per failed journey, tagged with its reason (see
+ * failure-reasons.ts) and journey id. The HTML report counts
+ * failures by reason and by journey.
+ */
+export const journeyFailures =
+    new Counter(JOURNEY_FAILURES_METRIC);
 
 /*
  * Incremented once for each request that is submitted.

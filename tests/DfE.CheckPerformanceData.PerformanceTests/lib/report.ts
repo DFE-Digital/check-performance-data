@@ -2,6 +2,12 @@ import type {
     DownloadKind,
 } from "./downloads.ts";
 
+import {
+    FAILURE_REASONS,
+    FAILURE_REASON_LABELS,
+    JOURNEY_FAILURES_METRIC,
+} from "./failure-reasons.ts";
+
 /*
  * Builds the HTML and console reports from the data that
  * k6 passes to handleSummary(). The reports hold aggregated
@@ -107,7 +113,8 @@ function thresholdRows(summary: SummaryData): ThresholdRow[] {
     for (const metric of Object.keys(summary.metrics).sort()) {
         const thresholds = summary.metrics[metric].thresholds;
 
-        if (thresholds === undefined) {
+        /* These thresholds always pass. They only make the failure counts visible. */
+        if (thresholds === undefined || metric.startsWith(`${JOURNEY_FAILURES_METRIC}{`)) {
             continue;
         }
 
@@ -276,6 +283,69 @@ function durationRowsHtml(
         .join("\n");
 }
 
+function failureCount(summary: SummaryData, tag: string): number {
+    return valueOf(summary, `${JOURNEY_FAILURES_METRIC}{${tag}}`, "count") ?? 0;
+}
+
+/*
+ * Failed journeys by reason and by journey. Empty for a run
+ * with no journeys. Each failure also has a "Journey failed"
+ * line in the console log, with its step and UTC time.
+ */
+function failuresHtml(summary: SummaryData): string {
+    if (summary.metrics[JOURNEY_RUN_METRIC] === undefined) {
+        return "";
+    }
+
+    const failed = valueOf(summary, JOURNEY_RUN_METRIC, "fails") ?? 0;
+
+    if (failed === 0) {
+        return "<h2>Journey failures</h2>\n<p>No journeys failed.</p>";
+    }
+
+    const reasonRows = FAILURE_REASONS
+        .map((reason) => ({
+            label: FAILURE_REASON_LABELS[reason],
+            code: reason,
+            count: failureCount(summary, `reason:${reason}`),
+        }))
+        .filter((row) => row.count > 0)
+        .map((row) =>
+            `<tr><th scope="row">${escapeHtml(row.label)}</th>` +
+            `<td>${escapeHtml(row.code)}</td><td>${row.count}</td></tr>`)
+        .join("\n");
+
+    const prefix = `${JOURNEY_FAILURES_METRIC}{journey:`;
+
+    const journeyRows = Object.keys(summary.metrics)
+        .filter((name) => name.startsWith(prefix))
+        .map((name) => ({
+            journey: name.slice(prefix.length, -1),
+            count: valueOf(summary, name, "count") ?? 0,
+        }))
+        .filter((row) => row.count > 0)
+        .sort((a, b) => b.count - a.count || a.journey.localeCompare(b.journey))
+        .map((row) =>
+            `<tr><th scope="row">${escapeHtml(row.journey)}</th><td>${row.count}</td></tr>`)
+        .join("\n");
+
+    return `<h2>Journey failures</h2>
+<p>${failed} journeys failed.</p>
+<table>
+<thead><tr><th scope="col">Reason</th><th scope="col">Code in the log</th><th scope="col">Failures</th></tr></thead>
+<tbody>
+${reasonRows || "<tr><td colspan=\"3\">not recorded</td></tr>"}
+</tbody>
+</table>
+<table>
+<thead><tr><th scope="col">Journey</th><th scope="col">Failures</th></tr></thead>
+<tbody>
+${journeyRows || "<tr><td colspan=\"2\">not recorded</td></tr>"}
+</tbody>
+</table>
+<p class="note">Each failure has a "Journey failed" line in the console log. It gives the step, the UTC time and, for a server error, the Request ID that the app logs.</p>`;
+}
+
 function metricRowsHtml(summary: SummaryData): string {
     return Object.keys(summary.metrics)
         .filter((name) => !isSubMetric(name))
@@ -404,6 +474,8 @@ ${durationRowsHtml(summary, context.downloadKinds)}
 </tbody>
 </table>
 <p class="note">Durations use successful steps only. Journey duration covers the journey from its start to submission. It excludes authentication and cleanup. Journey page pause duration is the time that the journey waits on pages, set by PAGE_PAUSE_SECONDS. Journey active duration is journey duration less the page pauses. Pupil search, evidence upload and submission durations exclude the page pauses. Download durations cover the file request only. They exclude sign-in and the Check your pupil data page.</p>
+
+${failuresHtml(summary)}
 
 <h2>Run settings</h2>
 <ul>

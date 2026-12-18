@@ -54,10 +54,19 @@ import {
 import {
     journeyCompletion,
     journeyDuration,
+    journeyFailures,
     journeyPauseDuration,
     journeyActiveDuration,
     journeysCompleted,
 } from "../lib/metrics.ts";
+
+import {
+    contextText,
+    currentStep,
+    setJourneyReference,
+    startJourneyContext,
+    takeFailure,
+} from "../lib/failure-context.ts";
 
 import {
     pagePauseMsInJourney,
@@ -305,6 +314,12 @@ export default function (
     exec.vu.metrics.tags.window =
         windowOf(config);
 
+    startJourneyContext(
+        config.id,
+        windowOf(config),
+        iteration
+    );
+
     /*
      * Set once a window is known and once runJourney
      * returns a reference. The catch block uses them to
@@ -383,13 +398,13 @@ export default function (
                 )
                 : undefined;
 
+        /*
+         * The pupil id only. Names and dates of birth are
+         * personal data and must not reach the logs.
+         */
         if (pupil) {
             console.log(
-                "Using pupil " +
-                `${pupil.firstName} ` +
-                `${pupil.surname} ` +
-                `${pupil.dateOfBirth} ` +
-                `(${pupil.id})`
+                `Using pupil ${pupil.id}`
             );
         }
 
@@ -403,11 +418,7 @@ export default function (
 
         if (secondPupil) {
             console.log(
-                "Using second pupil " +
-                `${secondPupil.firstName} ` +
-                `${secondPupil.surname} ` +
-                `${secondPupil.dateOfBirth} ` +
-                `(${secondPupil.id})`
+                `Using second pupil ${secondPupil.id}`
             );
         }
 
@@ -433,6 +444,10 @@ export default function (
 
         requestReference =
             result.referenceNumber;
+
+        setJourneyReference(
+            result.referenceNumber
+        );
 
         const journeyElapsedMs =
             Date.now() - journeyStarted;
@@ -476,6 +491,25 @@ export default function (
         journeyCompletion.add(true);
     } catch (error) {
         journeyCompletion.add(false);
+
+        /*
+         * Read before the cleanup below: its requests would
+         * replace the step and the recorded failure. A throw
+         * that no assertion recorded, such as a sign-in or
+         * test-data error, counts as "other".
+         */
+        const failure = takeFailure();
+        const reason = failure?.reason ?? "other";
+
+        journeyFailures.add(1, { reason, journey: config.id });
+
+        console.log(
+            `Journey failed: reason=${reason}, ` +
+            contextText(failure?.step ?? currentStep()) +
+            (failure !== undefined && failure.detail !== ""
+                ? `, ${failure.detail}`
+                : "")
+        );
 
         /*
          * Best-effort cleanup. The original error is

@@ -33,10 +33,9 @@ public sealed class MailingListAdminService(
         return summaries.OrderBy(l => l.Name, StringComparer.OrdinalIgnoreCase).ToList();
     }
 
-    public async Task<AdminListPage<MailingListSummary>> GetIndexPageAsync(
-        string? query, bool includeClosed, int page, int pageSize, CancellationToken cancellationToken = default)
+    public async Task<MailingListIndexResult> GetIndexAsync(
+        string? query, bool includeClosed, CancellationToken cancellationToken = default)
     {
-        var size = pageSize > 0 ? pageSize : 20;
         var term = string.IsNullOrWhiteSpace(query) ? null : query.Trim();
         var summaries = SummaryQuery(_clock.GetUtcNow().UtcDateTime)
             .Where(l => includeClosed || l.IsActive);
@@ -47,14 +46,11 @@ public sealed class MailingListAdminService(
             summaries = summaries.Where(l => EF.Functions.ILike(l.Name, pattern) || EF.Functions.ILike(l.Key, pattern));
         }
 
-        var total = await summaries.CountAsync(cancellationToken);
-        var current = AdminListPage<MailingListSummary>.Clamp(page, total, size);
         var items = await summaries
             .OrderBy(l => l.Name.ToLower()).ThenBy(l => l.Key)
-            .Skip((current - 1) * size).Take(size)
             .ToListAsync(cancellationToken);
         var unfiltered = await dbContext.MailingLists.CountAsync(cancellationToken);
-        return new AdminListPage<MailingListSummary>(items, total, current, size, unfiltered);
+        return new MailingListIndexResult(items, unfiltered);
     }
 
     public string ExportFileName(string key) =>

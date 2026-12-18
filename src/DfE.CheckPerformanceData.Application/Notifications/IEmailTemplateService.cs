@@ -12,10 +12,6 @@ public interface IEmailTemplateService
 {
     Task<IReadOnlyList<EmailTemplateSummary>> GetAllAsync(CancellationToken cancellationToken = default);
 
-    /// <summary>One page of <see cref="GetListAsync"/>.</summary>
-    Task<AdminListPage<EmailTemplateSummary>> GetListPageAsync(
-        TemplateListFilter filter, int page, int pageSize, CancellationToken cancellationToken = default);
-
     /// <summary>The admin list: active templates, archived ones, or both. <see cref="GetAllAsync"/>
     /// stays active-only so pickers and lookups never offer an archived template.</summary>
     Task<IReadOnlyList<EmailTemplateSummary>> GetListAsync(

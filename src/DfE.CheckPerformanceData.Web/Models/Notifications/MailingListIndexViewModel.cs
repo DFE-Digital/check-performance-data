@@ -17,19 +17,4 @@ public sealed record MailingListIndexViewModel
 
     /// <summary>Whether closed lists are included. They are hidden by default.</summary>
     public bool ShowClosed { get; init; }
-
-    /// <summary>The page shown, from 1.</summary>
-    public int Page { get; init; } = 1;
-
-    public int TotalPages { get; init; } = 1;
-
-    /// <summary>The link to a page of this list, keeping the search and the closed filter.</summary>
-    public string PageUrl(int page)
-    {
-        var parts = new List<string>();
-        if (Query is not null) parts.Add($"q={Uri.EscapeDataString(Query)}");
-        if (ShowClosed) parts.Add("closed=true");
-        if (page > 1) parts.Add($"page={page}");
-        return "/admin/notifications/lists" + (parts.Count == 0 ? "" : "?" + string.Join("&", parts));
-    }
 }

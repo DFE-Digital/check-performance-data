@@ -24,14 +24,12 @@ namespace DfE.CheckPerformanceData.Application.UnitTests.Web.Controllers;
 public sealed class EmailTemplatesAdminControllerTests
 {
     private readonly IEmailTemplateService _templates = Substitute.For<IEmailTemplateService>();
-    private readonly ISettingService _settings = Substitute.For<ISettingService>();
     private readonly IEmailTemplatePreviewService _previews = Substitute.For<IEmailTemplatePreviewService>();
     private readonly IAdminAccessPolicy _adminAccess = Substitute.For<IAdminAccessPolicy>();
     private readonly ICurrentUserService _currentUser = Substitute.For<ICurrentUserService>();
 
     public EmailTemplatesAdminControllerTests()
     {
-        _settings.GetIntAsync(SettingKeys.CmsPageLength).Returns(20);
         _templates.ValidateDetails(Arg.Any<string?>(), Arg.Any<string?>())
             .Returns(call => EmailTemplateDetailsRules.Validate(call.ArgAt<string?>(0), call.ArgAt<string?>(1)));
         _currentUser.UserId.Returns("admin-1");
@@ -57,8 +55,7 @@ public sealed class EmailTemplatesAdminControllerTests
 
         var controller = new EmailTemplatesAdminController(
             _templates, _previews, _adminAccess, _currentUser,
-            Options.Create(new NotifySettings { ApiKey = "x", GenericEmailTemplateId = Guid.NewGuid().ToString() }),
-            _settings);
+            Options.Create(new NotifySettings { ApiKey = "x", GenericEmailTemplateId = Guid.NewGuid().ToString() }));
 
         var httpContext = new DefaultHttpContext
         {
@@ -215,10 +212,10 @@ public sealed class EmailTemplatesAdminControllerTests
     public async Task Index_ListsActiveTemplatesByDefault()
     {
         var id = Guid.NewGuid();
-        _templates.GetListPageAsync(TemplateListFilter.Active, 1, 20, Arg.Any<CancellationToken>())
-            .Returns(AdminListPage<EmailTemplateSummary>.Slice([Summary(id)], 1, 20));
+        _templates.GetListAsync(TemplateListFilter.Active, Arg.Any<CancellationToken>())
+            .Returns([Summary(id)]);
 
-        var result = await Sut().Index(null, null, CancellationToken.None);
+        var result = await Sut().Index(null, CancellationToken.None);
 
         var view = Assert.IsType<ViewResult>(result);
         var model = Assert.IsType<EmailTemplateIndexViewModel>(view.Model);
@@ -232,27 +229,27 @@ public sealed class EmailTemplatesAdminControllerTests
     [InlineData("active", TemplateListFilter.Active)]
     public async Task Index_AsksForTheChosenFilter(string show, TemplateListFilter expected)
     {
-        _templates.GetListPageAsync(expected, 1, 20, Arg.Any<CancellationToken>())
-            .Returns(AdminListPage<EmailTemplateSummary>.Slice([Summary(Guid.NewGuid())], 1, 20));
+        _templates.GetListAsync(expected, Arg.Any<CancellationToken>())
+            .Returns([Summary(Guid.NewGuid())]);
 
-        var result = await Sut().Index(show, null, CancellationToken.None);
+        var result = await Sut().Index(show, CancellationToken.None);
 
         var model = Assert.IsType<EmailTemplateIndexViewModel>(Assert.IsType<ViewResult>(result).Model);
         Assert.Equal(expected, model.Filter);
-        await _templates.Received(1).GetListPageAsync(expected, 1, 20, Arg.Any<CancellationToken>());
+        await _templates.Received(1).GetListAsync(expected, Arg.Any<CancellationToken>());
     }
 
     [Fact]
     public async Task Index_WithAnInvalidFilter_FallsBackToActive()
     {
-        _templates.GetListPageAsync(TemplateListFilter.Active, 1, 20, Arg.Any<CancellationToken>())
-            .Returns(AdminListPage<EmailTemplateSummary>.Slice([], 1, 20));
+        _templates.GetListAsync(TemplateListFilter.Active, Arg.Any<CancellationToken>())
+            .Returns([]);
 
-        var result = await Sut().Index("nonsense", null, CancellationToken.None);
+        var result = await Sut().Index("nonsense", CancellationToken.None);
 
         var model = Assert.IsType<EmailTemplateIndexViewModel>(Assert.IsType<ViewResult>(result).Model);
         Assert.Equal(TemplateListFilter.Active, model.Filter);
-        await _templates.Received(1).GetListPageAsync(TemplateListFilter.Active, 1, 20, Arg.Any<CancellationToken>());
+        await _templates.Received(1).GetListAsync(TemplateListFilter.Active, Arg.Any<CancellationToken>());
     }
 
     // ── Create ───────────────────────────────────────────────────────────────

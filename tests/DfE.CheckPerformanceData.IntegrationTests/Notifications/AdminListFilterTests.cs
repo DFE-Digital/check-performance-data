@@ -6,15 +6,13 @@ using Microsoft.EntityFrameworkCore;
 
 namespace DfE.CheckPerformanceData.IntegrationTests.Notifications;
 
-// The mailing list and template indexes show one page at a time. The service filters, counts and
-// cuts the page, so the controller holds none of it.
+// The mailing list index filters in the service, so the controller holds none of it.
 [Collection(nameof(PostgresCollection))]
-public sealed class AdminListPagingTests(PostgresFixture fixture) : IAsyncLifetime
+public sealed class AdminListFilterTests(PostgresFixture fixture) : IAsyncLifetime
 {
     private static readonly DateTimeOffset Start = new(2031, 5, 1, 9, 0, 0, TimeSpan.Zero);
     private readonly string _tag = Guid.NewGuid().ToString("N")[..8];
     private readonly List<Guid> _listIds = [];
-    private readonly List<Guid> _templateIds = [];
 
     public Task InitializeAsync() => Task.CompletedTask;
 
@@ -22,7 +20,6 @@ public sealed class AdminListPagingTests(PostgresFixture fixture) : IAsyncLifeti
     {
         await using var ctx = fixture.CreateContext();
         await ctx.MailingLists.IgnoreQueryFilters().Where(l => _listIds.Contains(l.Id)).ExecuteDeleteAsync();
-        await ctx.EmailTemplates.Where(t => _templateIds.Contains(t.Id)).ExecuteDeleteAsync();
     }
 
     private async Task AddListAsync(string key, string name, bool active = true)
@@ -48,12 +45,11 @@ public sealed class AdminListPagingTests(PostgresFixture fixture) : IAsyncLifeti
         await AddListAsync("shut", "Shut", active: false);
         await using var ctx = fixture.CreateContext();
 
-        var open = await Lists(ctx).GetIndexPageAsync(_tag, includeClosed: false, 1, 50);
-        var all = await Lists(ctx).GetIndexPageAsync(_tag, includeClosed: true, 1, 50);
+        var open = await Lists(ctx).GetIndexAsync(_tag, includeClosed: false);
+        var all = await Lists(ctx).GetIndexAsync(_tag, includeClosed: true);
 
-        Assert.Equal([$"{_tag}-open"], open.Items.Select(l => l.Key));
-        Assert.Equal(1, open.Total);
-        Assert.Equal(2, all.Total);
+        Assert.Equal([$"{_tag}-open"], open.Lists.Select(l => l.Key));
+        Assert.Equal(2, all.Lists.Count);
         Assert.True(all.Unfiltered >= 2);
     }
 
@@ -68,30 +64,25 @@ public sealed class AdminListPagingTests(PostgresFixture fixture) : IAsyncLifeti
         await AddListAsync("three", "Gamma");
         await using var ctx = fixture.CreateContext();
 
-        var page = await Lists(ctx).GetIndexPageAsync(search, false, 1, 50);
+        var page = await Lists(ctx).GetIndexAsync(search, false);
 
         // The name carries the tag, the key carries it too, so only the two Alpha rows match.
-        Assert.Contains(page.Items, l => l.Key == $"{_tag}-one");
-        Assert.Contains(page.Items, l => l.Key == $"{_tag}-alpha-two");
-        Assert.DoesNotContain(page.Items, l => l.Key == $"{_tag}-three");
+        Assert.Contains(page.Lists, l => l.Key == $"{_tag}-one");
+        Assert.Contains(page.Lists, l => l.Key == $"{_tag}-alpha-two");
+        Assert.DoesNotContain(page.Lists, l => l.Key == $"{_tag}-three");
     }
 
     [Fact]
-    public async Task ListIndex_CutsPagesInNameOrder_AndClampsAPageBeyondTheLast()
+    public async Task ListIndex_ReturnsEveryMatchInNameOrder()
     {
         await AddListAsync("c", "Charlie");
         await AddListAsync("a", "Alpha");
         await AddListAsync("b", "bravo");
         await using var ctx = fixture.CreateContext();
-        var sut = Lists(ctx);
 
-        var first = await sut.GetIndexPageAsync(_tag, false, 1, 2);
-        var beyond = await sut.GetIndexPageAsync(_tag, false, 99, 2);
+        var all = await Lists(ctx).GetIndexAsync(_tag, false);
 
-        Assert.Equal([$"{_tag}-a", $"{_tag}-b"], first.Items.Select(l => l.Key));
-        Assert.Equal(2, first.TotalPages);
-        Assert.Equal(2, beyond.Page);
-        Assert.Equal([$"{_tag}-c"], beyond.Items.Select(l => l.Key));
+        Assert.Equal([$"{_tag}-a", $"{_tag}-b", $"{_tag}-c"], all.Lists.Select(l => l.Key));
     }
 
     [Fact]
@@ -102,32 +93,6 @@ public sealed class AdminListPagingTests(PostgresFixture fixture) : IAsyncLifeti
         Assert.Equal("mailing-list-news-20310501-090000.csv", Lists(ctx).ExportFileName("news"));
     }
 
-    [Fact]
-    public async Task TemplateListPage_CutsTheFilteredList_AndKeepsTheTotal()
-    {
-        for (var i = 0; i < 3; i++)
-        {
-            var id = Guid.NewGuid();
-            _templateIds.Add(id);
-            await using var seed = fixture.CreateContext();
-            seed.EmailTemplates.Add(new EmailTemplate
-            {
-                Id = id, Key = $"pg-{_tag}-{i}", Name = $"{_tag} template {i}",
-                CreatedAtUtc = DateTime.UtcNow, UpdatedAtUtc = DateTime.UtcNow
-            });
-            await seed.SaveChangesAsync();
-        }
-
-        await using var ctx = fixture.CreateContext();
-        var sut = new EmailTemplateService(ctx);
-        var everything = await sut.GetListAsync(TemplateListFilter.All);
-
-        var second = await sut.GetListPageAsync(TemplateListFilter.All, 2, 2);
-
-        Assert.Equal(everything.Count, second.Total);
-        Assert.Equal(2, second.Page);
-        Assert.Equal(everything.Skip(2).Take(2).Select(t => t.Id), second.Items.Select(t => t.Id));
-    }
 }
 
 // A details form saved from an older load is refused, in the statement that would write it.

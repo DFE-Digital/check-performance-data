@@ -3,7 +3,6 @@ using DfE.CheckPerformanceData.Application.CurrentUser;
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Application.Notify;
 using DfE.CheckPerformanceData.Application.PageTree;
-using DfE.CheckPerformanceData.Application.Settings;
 using DfE.CheckPerformanceData.Web.Admin;
 using DfE.CheckPerformanceData.Web.Admin.Nav;
 using DfE.CheckPerformanceData.Web.Extensions;
@@ -21,23 +20,16 @@ public sealed class EmailTemplatesAdminController(
     IEmailTemplatePreviewService previews,
     IAdminAccessPolicy adminAccess,
     ICurrentUserService currentUser,
-    IOptions<NotifySettings> notifySettings,
-    ISettingService settings) : Controller
+    IOptions<NotifySettings> notifySettings) : Controller
 {
     private const string ResultBannerKey = "EmailTemplateResult";
-    private const int DefaultPageSize = 20;
 
     [HttpGet("/admin/notifications/templates")]
-    public async Task<IActionResult> Index(string? show, int? page, CancellationToken cancellationToken)
+    public async Task<IActionResult> Index(string? show, CancellationToken cancellationToken)
     {
         var filter = TemplateListFilters.Parse(show);
-        var size = await settings.GetIntAsync(SettingKeys.CmsPageLength);
-        var result = await templates.GetListPageAsync(filter, page ?? 1, size > 0 ? size : DefaultPageSize, cancellationToken);
-        return View(new EmailTemplateIndexViewModel
-        {
-            Templates = result.Items, Filter = filter, Total = result.Total,
-            Page = result.Page, TotalPages = result.TotalPages
-        });
+        var all = await templates.GetListAsync(filter, cancellationToken);
+        return View(new EmailTemplateIndexViewModel { Templates = all, Filter = filter });
     }
 
     [HttpGet("/admin/notifications/templates/new")]

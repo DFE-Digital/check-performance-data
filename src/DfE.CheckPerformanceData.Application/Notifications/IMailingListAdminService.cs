@@ -11,10 +11,10 @@ public interface IMailingListAdminService
 {
     Task<IReadOnlyList<MailingListSummary>> GetAllAsync(CancellationToken cancellationToken = default);
 
-    /// <summary>One page of the list index. Closed lists are left out unless <paramref name="includeClosed"/>.
+    /// <summary>The list index. Closed lists are left out unless <paramref name="includeClosed"/>.
     /// <paramref name="query"/> matches the name or the key, ignoring case. Ordered by name.</summary>
-    Task<AdminListPage<MailingListSummary>> GetIndexPageAsync(
-        string? query, bool includeClosed, int page, int pageSize, CancellationToken cancellationToken = default);
+    Task<MailingListIndexResult> GetIndexAsync(
+        string? query, bool includeClosed, CancellationToken cancellationToken = default);
 
     /// <summary>The file name for an export of this list, with the time the service takes it at.</summary>
     string ExportFileName(string key);
@@ -93,3 +93,7 @@ public interface IMailingListAdminService
     Task<int> RecordExportAsync(
         Guid id, MailingListMemberFilter filter, string? userId, CancellationToken cancellationToken = default);
 }
+
+/// <summary>The lists the index shows, and how many lists exist before any filter, to tell
+/// "none yet" from "none match".</summary>
+public sealed record MailingListIndexResult(IReadOnlyList<MailingListSummary> Lists, int Unfiltered);

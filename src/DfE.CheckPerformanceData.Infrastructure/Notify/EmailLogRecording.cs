@@ -28,9 +28,12 @@ internal static partial class EmailLogRecording
     }
 
     // What the log shows for a failed send. A rejected key gets a fixed sentence rather than the
-    // SDK's text, which is about the key and has no business in a table administrators read.
+    // SDK's text, which is about the key and has no business in a table administrators read. Any
+    // other text has addresses masked, because an exception message can name the recipient.
     public static string FailureDetail(Exception ex) =>
-        NotifyAuthExceptionUnwrapper.IsNotifyAuthException(ex) ? RejectedKeyDetail : DescribeNotifyError(ex.Message);
+        NotifyAuthExceptionUnwrapper.IsNotifyAuthException(ex)
+            ? RejectedKeyDetail
+            : SendErrorText.Redact(DescribeNotifyError(ex.Message), int.MaxValue) ?? ex.GetType().Name;
 
     // Notify's client reports a refused send as "Status code 400. Error: {json} , Exception: ..."
     // with the errors repeated after the JSON. The two refusals an administrator can fix themselves

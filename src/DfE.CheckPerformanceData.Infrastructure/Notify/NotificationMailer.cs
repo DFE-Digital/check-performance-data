@@ -507,8 +507,9 @@ public sealed class NotificationMailer : INotificationMailer
             _logger.LogError(
                 "Failed to send a notification email. {ExceptionType}: {Error}",
                 ex.GetType().Name, SendErrorText.Redact(ex.Message));
-            await Record(EmailLogOutcome.Failed, ex.Message, messageId: null);
-            return new NotifySendOutcome { Succeeded = false, Error = ex.Message, Retryable = true };
+            var detail = EmailLogRecording.FailureDetail(ex);
+            await Record(EmailLogOutcome.Failed, detail, messageId: null);
+            return new NotifySendOutcome { Succeeded = false, Error = detail, Retryable = true };
         }
     }
 

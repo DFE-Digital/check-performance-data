@@ -166,6 +166,23 @@ public sealed class NotificationMailerEmailLogTests
         Assert.Equal("connection reset", row.OutcomeDetail);
     }
 
+    // An exception message can hold the address the send was for. Neither the log row nor the
+    // outcome handed to the caller may keep it, and what is left must still say what went wrong.
+    [Fact]
+    public async Task Generic_UnexpectedErrorNamingTheAddress_KeepsTheAddressOutOfTheRowAndTheOutcome()
+    {
+        ClientThrows(new HttpRequestException("connection reset while sending to bob.smith@school.example.org"));
+
+        var outcome = await Sut().SendRenderedAsync("alice@example.org", "s", "b", null, null);
+
+        var row = Assert.Single(_rows);
+        Assert.DoesNotContain("bob.smith@school.example.org", row.OutcomeDetail);
+        Assert.Contains("connection reset while sending to", row.OutcomeDetail);
+        Assert.DoesNotContain("bob.smith@school.example.org", outcome.Error);
+        Assert.Contains("connection reset while sending to", outcome.Error);
+        Assert.True(outcome.Retryable);
+    }
+
     [Fact]
     public async Task Generic_ALogThatThrows_NeverBreaksTheSend()
     {

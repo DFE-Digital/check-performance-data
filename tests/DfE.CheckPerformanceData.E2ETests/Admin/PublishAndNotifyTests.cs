@@ -164,9 +164,13 @@ public sealed class PublishAndNotifyTests(PlaywrightFixture fixture) : PageTest
             try { await DeleteRuleIfPresentAsync(ruleName); } catch (PlaywrightException) { }
             if (systemRuleTurnedOff)
             {
-                await GotoRuleAsync("Page change");
-                await RuleRow("Page change").GetByRole(AriaRole.Button, new() { Name = "Turn on" }).ClickAsync();
-                await Expect(BannerWith("turned on")).ToBeVisibleAsync();
+                // Not the throwing helper: a failure here must not skip the clean-up below.
+                if (await AdminListPager.TryGotoPageWithAsync(
+                        Page, $"{_fixture.BaseUrl}/admin/notifications/rules", RuleRow("Page change")))
+                {
+                    await RuleRow("Page change").GetByRole(AriaRole.Button, new() { Name = "Turn on" }).ClickAsync();
+                    await Expect(BannerWith("turned on")).ToBeVisibleAsync();
+                }
             }
             await DeleteSendsForPageAsync(conn, seeded.PageId);
             await PageFollowerSeedHelper.CleanupAsync(conn, seeded);

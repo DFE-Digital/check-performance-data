@@ -113,10 +113,13 @@ public sealed class ListWelcomeJourneyE2ETests(PlaywrightFixture fixture) : Seed
             {
                 if (turnedRuleOn)
                 {
-                    await AdminListPager.GotoPageWithAsync(
-                        Page, $"{Fixture.BaseUrl}/admin/notifications/rules", RuleRow, "the seeded List welcome rule");
-                    await RuleRow.GetByRole(AriaRole.Button, new() { Name = "Turn off" }).ClickAsync();
-                    await Expect(Banner).ToContainTextAsync("turned off");
+                    // Not the throwing helper: a failure here must not skip the restore below.
+                    if (await AdminListPager.TryGotoPageWithAsync(
+                            Page, $"{Fixture.BaseUrl}/admin/notifications/rules", RuleRow))
+                    {
+                        await RuleRow.GetByRole(AriaRole.Button, new() { Name = "Turn off" }).ClickAsync();
+                        await Expect(Banner).ToContainTextAsync("turned off");
+                    }
                 }
             }
             catch (PlaywrightException) { }

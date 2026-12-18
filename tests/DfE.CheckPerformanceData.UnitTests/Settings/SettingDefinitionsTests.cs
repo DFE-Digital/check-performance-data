@@ -8,6 +8,7 @@ public sealed class SettingDefinitionsTests
     [InlineData("Dlq:FullPayloadEnabled", "false")]
     [InlineData("Dlq:AlertThreshold", "10")]
     [InlineData("Dlq:AlertRecipients", "")]
+    [InlineData("Dlq:AlertIntervalHours", "24")]
     [InlineData("Dlq:RetentionDays", "90")]
     public void All_ContainsDlqKey_WithExpectedDefault(string key, string expectedDefault)
     {
@@ -62,6 +63,7 @@ public sealed class SettingDefinitionsTests
 
     [Theory]
     [InlineData("Dlq:AlertThreshold", SettingKind.Int)]
+    [InlineData("Dlq:AlertIntervalHours", SettingKind.Int)]
     [InlineData("Dlq:RetentionDays", SettingKind.Int)]
     [InlineData("CMS:PageLength", SettingKind.Int)]
     [InlineData("Dlq:AlertRecipients", SettingKind.String)]
@@ -83,4 +85,26 @@ public sealed class SettingDefinitionsTests
         Assert.Equal(SettingKind.Bool, definition.Kind);
         Assert.Equal("false", definition.DefaultValue);
     }
+
+    [Theory]
+    [InlineData("AppLogs:RetentionDays", "14")]
+    [InlineData("AppLogs:RetentionIntervalMinutes", "60")]
+    public void AppLogRetentionSettings_AreIntSettings_WithTheExpectedDefault(string key, string expectedDefault)
+    {
+        var definition = SettingDefinitions.Find(key);
+
+        Assert.NotNull(definition);
+        Assert.Equal(SettingKind.Int, definition!.Kind);
+        Assert.Equal(expectedDefault, definition.DefaultValue);
+    }
+
+    [Fact]
+    public void AppLogRetentionDays_DescriptionNamesTheHardLimit()
+    {
+        var definition = SettingDefinitions.Find(SettingKeys.AppLogsRetentionDays);
+
+        Assert.NotNull(definition);
+        Assert.Contains("90", definition!.Description);
+    }
 }
+

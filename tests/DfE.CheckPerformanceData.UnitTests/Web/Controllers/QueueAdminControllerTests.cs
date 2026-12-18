@@ -1,6 +1,7 @@
 using System.Reflection;
 using DfE.CheckPerformanceData.Application.CurrentUser;
 using DfE.CheckPerformanceData.Application.Queue;
+using DfE.CheckPerformanceData.Application.Settings;
 using DfE.CheckPerformanceData.Persistence.Contexts;
 using DfE.CheckPerformance.Persistence.Entities;
 using DfE.CheckPerformanceData.Web.Admin;
@@ -37,6 +38,27 @@ public sealed class QueueAdminControllerTests : IDisposable
         var gate = typeof(QueueAdminController).GetCustomAttribute<RequireAdminSectionAttribute>();
         Assert.NotNull(gate);
         Assert.Equal("rules-engine-queue", gate!.SectionKey);
+    }
+
+    [Theory]
+    [InlineData("", false)]
+    [InlineData("ops@example.com", true)]
+    public async Task Dlq_SaysWhetherAnyoneGetsTheAlert_AndWhenTheNextMessageIsDeleted(string recipients, bool expected)
+    {
+        var deadLetteredAt = new DateTime(2026, 10, 1, 9, 0, 0, DateTimeKind.Utc);
+        var adminService = Substitute.For<IQueueAdminService>();
+        adminService.GetDlqMessagesAsync(Arg.Any<CancellationToken>()).Returns(
+            [new DlqMessage(Guid.NewGuid(), QueueOptions.ZendeskQueue, 5, "boom", "{}", deadLetteredAt)]);
+        var settings = Substitute.For<ISettingService>();
+        settings.GetIntAsync(SettingKeys.DlqRetentionDays).Returns(90);
+        settings.GetValueAsync(SettingKeys.DlqAlertRecipients).Returns(recipients);
+
+        var result = await new QueueAdminController(adminService, settingService: settings).Dlq();
+
+        var model = Assert.IsType<DlqListViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Equal(expected, model.HasAlertRecipients);
+        Assert.Equal(90, model.RetentionDays);
+        Assert.Equal(deadLetteredAt.AddDays(90), model.NextDeletionUtc);
     }
 
     // --- Destructive verbs require antiforgery ---

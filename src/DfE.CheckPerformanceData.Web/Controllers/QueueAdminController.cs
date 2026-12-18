@@ -179,8 +179,20 @@ public sealed class QueueAdminController : Controller
     public async Task<IActionResult> Dlq(CancellationToken cancellationToken = default)
     {
         var messages = await _queueAdminService.GetDlqMessagesAsync(cancellationToken);
+        if (_settingService is null)
+            return View(new DlqListViewModel { Messages = messages });
 
-        return View(new DlqListViewModel { Messages = messages });
+        var retentionDays = await _settingService.GetIntAsync(SettingKeys.DlqRetentionDays);
+        var recipients = DeadLetterAlert.ParseRecipients(
+            await _settingService.GetValueAsync(SettingKeys.DlqAlertRecipients));
+
+        return View(new DlqListViewModel
+        {
+            Messages = messages,
+            HasAlertRecipients = recipients.Count > 0,
+            RetentionDays = retentionDays,
+            NextDeletionUtc = DeadLetterRetention.NextDeletionUtc(messages.Select(m => m.DeadLetteredAtUtc), retentionDays),
+        });
     }
 
     [HttpGet("admin/queues/dlq/{id:guid}")]

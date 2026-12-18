@@ -13,6 +13,7 @@ using DfE.CheckPerformanceData.Web.Common;
 using DfE.CheckPerformanceData.Web.Controllers.Journey;
 using DfE.CheckPerformanceData.Web.Impersonation;
 using DfE.CheckPerformanceData.Web.Session;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Primitives;
 using Microsoft.AspNetCore.Mvc;
@@ -20,7 +21,9 @@ using Microsoft.AspNetCore.Mvc.Abstractions;
 using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.AspNetCore.Mvc.ViewFeatures;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Options;
 using NSubstitute;
 using DfE.CheckPerformanceData.Application.UnitTests.WindowManagement;
 // Alias, not a namespace import: WindowManagement also declares a CheckingWindowDto and this
@@ -45,8 +48,10 @@ public class JourneyControllerTests
     private readonly DfE.CheckPerformanceData.Application.Notify.IRequestNotificationService _requestNotificationService =
         Substitute.For<DfE.CheckPerformanceData.Application.Notify.IRequestNotificationService>();
     private readonly FakeSession _session = new();
-    private readonly IImpersonationPreviewStore _previewStore = new InMemoryImpersonationPreviewStore(
-        new MemoryCache(new MemoryCacheOptions()), TimeProvider.System);
+    private readonly MemoryDistributedCache _previewCache =
+        new(Options.Create(new MemoryDistributedCacheOptions()));
+    private readonly IDataProtectionProvider _previewProtection = new EphemeralDataProtectionProvider();
+    private readonly IImpersonationPreviewStore _previewStore;
     private readonly DefaultHttpContext _httpContext = new();
     private readonly ICheckingExerciseService _checkingExercises = OpenCheckingExercises.AlwaysOpen();
     private readonly INextStepsService _nextSteps = Substitute.For<INextStepsService>();
@@ -97,6 +102,7 @@ public class JourneyControllerTests
 
     public JourneyControllerTests()
     {
+        _previewStore = new DistributedImpersonationPreviewStore(_previewCache, _previewProtection);
 
         _flowService.GetConfigAsync(Arg.Any<WhatToChange>(), Arg.Any<CheckingWindowType>()).Returns(Config);
         _flowService.GetPage(Config, "page-1").Returns(Config.Pages[0]);
@@ -708,7 +714,7 @@ public class JourneyControllerTests
     [Fact]
     public async Task SummaryConfirm_DuringImpersonationDoesNotSubmitOrNotify()
     {
-        SetupPreviewSession(ValidSession(history: ["page-1", "page-2"]));
+        await SetupPreviewSession(ValidSession(history: ["page-1", "page-2"]));
 
         var result = await _sut.SummaryConfirm(WindowId);
 
@@ -726,7 +732,7 @@ public class JourneyControllerTests
     {
         var state = ValidSession(history: ["page-1", "page-2"]);
         state.SelectedWhatToChange = WhatToChange.IncorrectGrade;
-        SetupPreviewSession(state);
+        await SetupPreviewSession(state);
         _flowService.GetConfigAsync(WhatToChange.IncorrectGrade, CheckingWindowType.KS4June)
             .Returns((QuestionFlowConfig?)null);
 
@@ -1940,7 +1946,7 @@ public class JourneyControllerTests
     [Fact]
     public async Task SaveDraft_DuringImpersonationKeepsAnswersInPreviewMemory()
     {
-        SetupPreviewSession(ValidSession(history: ["page-1", "page-2"]));
+        await SetupPreviewSession(ValidSession(history: ["page-1", "page-2"]));
 
         var result = await _sut.SaveDraft(WindowId, pageId: null);
 
@@ -2697,15 +2703,14 @@ public class JourneyControllerTests
         _session.Set($"request_{WindowId}", Encoding.UTF8.GetBytes(json));
     }
 
-    private void SetupPreviewSession(RequestState state)
+    private async Task SetupPreviewSession(RequestState state)
     {
         const string binding = "admin-binding";
         const string generation = "preview-generation";
-        var previewSession = new ImpersonationPreviewSession(_session, _previewStore, binding, generation);
+        await _previewStore.LoadAsync(binding, generation, default);
+        var previewSession = new ImpersonationPreviewSession(_session, _previewStore);
         _httpContext.Features.Set<ISessionFeature>(new TestSessionFeature(previewSession));
         _httpContext.Items[DfE.CheckPerformanceData.Web.Middleware.ImpersonationContextMiddleware.ReadOnlyItemKey] = true;
-        _httpContext.Items[DfE.CheckPerformanceData.Web.Middleware.ImpersonationContextMiddleware.PreviewBindingItemKey] = binding;
-        _httpContext.Items[DfE.CheckPerformanceData.Web.Middleware.ImpersonationContextMiddleware.PreviewGenerationItemKey] = generation;
         _httpContext.Session.SetRequestState(WindowId, state);
     }
 

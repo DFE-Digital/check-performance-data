@@ -471,10 +471,23 @@ From the Summary, the user can:
 
 ## Impersonation preview
 
-During administrator impersonation, journey answers and evidence stay in process memory. The
-preview store is scoped to the authenticated session and impersonation generation. It expires
-after 15 minutes without activity and is removed when impersonation ends. A restart or a request
-handled by another application instance can lose the preview.
+During administrator impersonation, journey answers and evidence stay in the distributed cache
+that every web replica shares. They never reach the school session, draft rows, request blobs or
+evidence blobs.
+
+`DistributedImpersonationPreviewStore` keeps one record for each authenticated session and
+impersonation generation. The record holds the journey values and the names of the evidence files.
+Each evidence file is a separate cache entry, so a page read does not decrypt every file. Data
+Protection protects every entry, and a value that cannot be unprotected fails closed.
+
+The impersonation middleware loads the record once for each request. It loads after it acquires
+the PostgreSQL impersonation lock. It saves once, before it commits the session and releases the
+lock. The lock is the cross-replica write serialiser, so one replica cannot overwrite the work
+of another.
+
+Every entry expires after 15 minutes without activity. When impersonation ends, the service
+removes the record and its evidence for the previous generation. Every replica then sees the
+removal.
 
 Preview journeys do not write draft or submission records, request blobs, evidence blobs, queue
 messages, or notifications. The final submit action shows a preview-only message. Pupil and results

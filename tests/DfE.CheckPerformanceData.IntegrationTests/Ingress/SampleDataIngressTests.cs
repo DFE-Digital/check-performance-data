@@ -8,6 +8,7 @@ using DfE.CheckPerformanceData.Infrastructure.Ingress;
 using DfE.CheckPerformanceData.Infrastructure.Ingress.SampleData;
 using DfE.CheckPerformanceData.IntegrationTests.Fixtures;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Newtonsoft.Json.Linq;
 
 namespace DfE.CheckPerformanceData.IntegrationTests.Ingress;
@@ -80,7 +81,7 @@ public sealed class SampleDataIngressTests(AzuriteFixture fixture)
         IngressSummaryCapture? summaryCapture, params ISampleDataGenerator[] generators)
     {
         var processor = new CsvSchemaFileProcessor(NullLogger<CsvSchemaFileProcessor>.Instance,
-            new Dictionary<string, BlobServiceClient> { ["app"] = _blobs }, new SampleDataGenerators(generators));
+            new Dictionary<string, BlobServiceClient> { ["app"] = _blobs }, new SampleDataGenerators(generators), Options.Create(new IngressValidationOptions()));
 
         List<ValidationProgress> all = [];
         await foreach (var p in processor.ProcessAsync(windowId, CheckingExerciseType.PupilData, Datasets(schema),

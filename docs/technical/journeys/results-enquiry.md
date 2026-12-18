@@ -125,8 +125,8 @@ needed and one exercise's sweep cannot destroy another's output. Pupil-data chec
 
 `ResultsSources` (Application) is the one list of results files: per window type, the tags in the
 order they arrive and the label schools see. The default slots and every label read it. A file the
-admin adds to a results enquiry needs no row: its rows are stamped with the file's own name, and
-schools see that name as the source.
+admin adds to a results enquiry needs no row: its rows are stamped with the name that the admin
+gave it, and schools see that name as the source.
 
 | Month | 16-19 file | Tag | Label |
 |---|---|---|---|
@@ -164,9 +164,10 @@ read the files the slot holds now (matched by checksum), **Not validated** when 
 the live release did not read, **Not supplied** when it lacks its CSV or schema, and **Retired**. It
 used to say "In use: Yes" for every slot that was not retired, so an empty slot read as if schools saw it.
 
-A file added to a results enquiry **with** a source feeds the journey; one without a source is
-display only (`WindowDatasets.AddedSlotFeedsJourney`). That is how a KS4 Autumn window, or a supplier
-file nobody planned for, is handled without a code change beyond a row in `ResultsSources`.
+A file that an admin adds to a results enquiry feeds the journey, unless the admin adds it as a data
+share (`WindowDatasets.AddedSlotFeedsJourney`). The source of its rows is the name that the admin
+gave it. So a supplier file that nobody planned for needs no code change, and no row in
+`ResultsSources`.
 
 **The included and non-included results files** (the 16-18 results data specifications) use
 `post16/results-included_schema.json` and `post16/results-non-included_schema.json` — one each,

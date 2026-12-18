@@ -42,6 +42,11 @@ updates:
         update-types: ["version-update:semver-major"]
       - dependency-name: "System.Security.Cryptography.Xml"
         update-types: ["version-update:semver-major"]
+      - dependency-name: "System.Security.Cryptography.Pkcs"
+        update-types: ["version-update:semver-major"]
+      # The tool manifest sets rollForward to false, so dotnet-ef 11 needs the .NET 11 runtime.
+      - dependency-name: "dotnet-ef"
+        update-types: ["version-update:semver-major"]
       - dependency-name: "Npgsql*"
         update-types: ["version-update:semver-major"]
       - dependency-name: "Serilog.AspNetCore"
@@ -56,10 +61,6 @@ updates:
       # strict options. Held on 33.x until the port is done with tests for the ingress CSV rules.
       - dependency-name: "CsvHelper"
         versions: [">= 34.0.0"]
-      # 4.4.0 depends on Npgsql 11.0.0, which would put a major Npgsql version into the web app
-      # under the EF Core 10 provider. Held on 4.3.x until the .NET 11 upgrade.
-      - dependency-name: "Serilog.Sinks.PostgreSQL.Alternative"
-        versions: [">= 4.4.0"]
       # 8.25.0 would put part of the IdentityModel family on 8.25.0 and part on 8.23.0 in the web
       # app, because Microsoft.Identity.Web 4.18.0 (the version we use) and 4.19.0 both depend on
       # 8.23.0. Held on 8.23.x until Microsoft.Identity.Web moves.

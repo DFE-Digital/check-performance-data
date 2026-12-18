@@ -1,3 +1,5 @@
+using DfE.CheckPerformanceData.Web.Diagnostics;
+
 namespace DfE.CheckPerformanceData.Web.Analytics;
 
 /// <summary>
@@ -100,7 +102,7 @@ public static class AnalyticsRequestFilter
     {
         // Our own liveness/readiness probe, matched on segments so a real page called
         // "/healthchecker" would still be tracked.
-        if (path.StartsWithSegments("/healthcheck"))
+        if (path.StartsWithSegments(HealthCheckEndpoint.Path))
             return false;
 
         // A pathless request (e.g. "http://host") is not one of the excluded probes.

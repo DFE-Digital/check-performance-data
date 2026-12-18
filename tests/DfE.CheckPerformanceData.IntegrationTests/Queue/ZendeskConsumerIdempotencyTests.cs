@@ -1,10 +1,18 @@
+using Azure.Storage.Blobs;
+using Azure.Storage.Blobs.Models;
+using DfE.CheckPerformanceData.Application.Queue;
 using DfE.CheckPerformanceData.Application.RulesEngine;
 using DfE.CheckPerformanceData.Application.ZendeskClient;
 using DfE.CheckPerformanceData.Domain.Enums;
+using DfE.CheckPerformanceData.Infrastructure.ZendeskClient;
 using DfE.CheckPerformanceData.IntegrationTests.Fixtures;
 using DfE.CheckPerformanceData.Persistence.Entities;
 using DfE.CheckPerformanceData.RulesEngineWorker.Consumers;
+using DfE.CheckPerformanceData.Persistence.Contexts;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using NSubstitute;
 
 namespace DfE.CheckPerformanceData.IntegrationTests.Queue;
@@ -35,6 +43,22 @@ public sealed class ZendeskConsumerIdempotencyTests
         "Answers": []
     }
     """;
+
+    private const string ChangeRequestId = "11111111-2222-3333-4444-555555555555";
+    private const long FirstTicketId = 7200;
+    private static readonly TimeSpan HostedRunLimit = TimeSpan.FromSeconds(30);
+
+    private static readonly string EvidenceMessage = Message.Replace(
+        "\"Answers\": []",
+        """
+        "Answers":[{"QuestionId":"evidence","QuestionTitle":"Evidence","Type":"FileUpload","Files":[{"OriginalFileName":"evidence.pdf","StoredFileName":"stored.pdf","PageCount":1,"FileSizeBytes":3}]}]
+        """.Trim());
+
+    private static readonly string EnquiryMessage = Message.Replace(
+        "\"Answers\": []",
+        """
+        "Answers": [], "Enquiry": {"Type":"Remove","Qan":"60012345","QualificationName":"Test qualification"}
+        """.Trim());
 
     private readonly PostgresFixture _fixture;
 
@@ -214,9 +238,296 @@ public sealed class ZendeskConsumerIdempotencyTests
         await zendesk.DidNotReceive().CreateTicketAsync(Arg.Any<CreateTicketRequestDto>());
     }
 
+    public static TheoryData<bool> NoAnswerFailures => new() { false, true };
+
+    // A call with no answer gives a ZendeskApiException from the Refit 18.1.0 client, or a bare
+    // cancellation. The consumer must be right for both.
+    private static Exception NoAnswer(bool bareCancellation) => bareCancellation
+        ? new TaskCanceledException("timeout", new TimeoutException())
+        : new ZendeskApiException("Failed to create ticket.", new TimeoutException());
+
+    // A Zendesk that remembers its tickets by external id. The first create fails, before or
+    // after the ticket exists.
+    private static (IZendeskService Service, List<CreateTicketRequestDto> Tickets) ZendeskThatFailsFirst(
+        Exception failure, bool madeTicket)
+    {
+        var tickets = new List<CreateTicketRequestDto>();
+        var zendesk = Substitute.For<IZendeskService>();
+        var calls = 0;
+
+        zendesk.FindTicketIdByExternalIdAsync(Arg.Any<string>()).Returns(ci =>
+        {
+            var index = tickets.FindIndex(t => t.Ticket.ExternalId == ci.Arg<string>());
+            return index < 0 ? (long?)null : FirstTicketId + index;
+        });
+        zendesk.CreateTicketAsync(Arg.Any<CreateTicketRequestDto>()).Returns(ci =>
+        {
+            var first = ++calls == 1;
+            if (!first || madeTicket)
+                tickets.Add(ci.Arg<CreateTicketRequestDto>());
+            return first
+                ? throw failure
+                : new CreateTicketResponseDto { Ticket = new TicketDto { Id = FirstTicketId + tickets.Count - 1 } };
+        });
+
+        return (zendesk, tickets);
+    }
+
+    [Theory]
+    [MemberData(nameof(NoAnswerFailures))]
+    public async Task Timeout_with_no_ticket_made_hands_the_claim_back_and_the_retry_creates_the_ticket(
+        bool bareCancellation)
+    {
+        await ResetChangeRequestsAsync();
+        await SeedChangeRequestAsync();
+        var failure = NoAnswer(bareCancellation);
+        var (zendesk, tickets) = ZendeskThatFailsFirst(failure, madeTicket: false);
+
+        var thrown = await Assert.ThrowsAnyAsync<Exception>(() => DeliverAsync(zendesk));
+
+        Assert.Same(failure, thrown);
+        var afterFirst = await SavedRequestAsync();
+        Assert.Equal(ProcessingStatus.TicketQueued, afterFirst.ProcessingStatus);
+        Assert.Null(afterFirst.CrmId);
+
+        await DeliverAsync(zendesk);
+
+        var saved = await SavedRequestAsync();
+        Assert.Equal("7200", saved.CrmId);
+        Assert.Equal(ProcessingStatus.TicketCreated, saved.ProcessingStatus);
+        Assert.Single(tickets);
+    }
+
+    [Theory]
+    [MemberData(nameof(NoAnswerFailures))]
+    public async Task Timeout_after_the_ticket_was_made_records_that_ticket_and_makes_no_second(
+        bool bareCancellation)
+    {
+        await ResetChangeRequestsAsync();
+        await SeedChangeRequestAsync();
+        var (zendesk, tickets) = ZendeskThatFailsFirst(NoAnswer(bareCancellation), madeTicket: true);
+
+        await Assert.ThrowsAnyAsync<Exception>(() => DeliverAsync(zendesk));
+        await DeliverAsync(zendesk);
+
+        var saved = await SavedRequestAsync();
+        Assert.Equal("7200", saved.CrmId);
+        Assert.Equal(ProcessingStatus.TicketCreated, saved.ProcessingStatus);
+        Assert.Single(tickets);
+        await zendesk.Received(1).CreateTicketAsync(Arg.Any<CreateTicketRequestDto>());
+    }
+
+    [Fact]
+    public async Task The_ticket_carries_the_change_request_id_as_its_external_id()
+    {
+        await ResetChangeRequestsAsync();
+        await SeedChangeRequestAsync();
+        var zendesk = Substitute.For<IZendeskService>();
+        zendesk.CreateTicketAsync(Arg.Any<CreateTicketRequestDto>())
+            .Returns(new CreateTicketResponseDto { Ticket = new TicketDto { Id = FirstTicketId } });
+
+        await DeliverAsync(zendesk);
+
+        await zendesk.Received(1).FindTicketIdByExternalIdAsync(ChangeRequestId);
+        await zendesk.Received(1).CreateTicketAsync(
+            Arg.Is<CreateTicketRequestDto>(t => t.Ticket.ExternalId == ChangeRequestId));
+    }
+
+    [Fact]
+    public async Task A_lookup_that_fails_hands_the_claim_back_and_makes_no_ticket()
+    {
+        await ResetChangeRequestsAsync();
+        await SeedChangeRequestAsync();
+        var zendesk = Substitute.For<IZendeskService>();
+        zendesk.FindTicketIdByExternalIdAsync(Arg.Any<string>())
+            .Returns<Task<long?>>(_ => throw new ZendeskApiException("Failed to find a ticket."));
+
+        await Assert.ThrowsAsync<ZendeskApiException>(() => DeliverAsync(zendesk));
+
+        Assert.Equal(ProcessingStatus.TicketQueued, (await SavedRequestAsync()).ProcessingStatus);
+        await zendesk.DidNotReceive().CreateTicketAsync(Arg.Any<CreateTicketRequestDto>());
+    }
+
+    [Fact]
+    public async Task A_ticket_id_that_cannot_be_recorded_hands_the_claim_back()
+    {
+        const string otherReference = "REF-IDEM-002";
+        await ResetChangeRequestsAsync();
+        await ResetChangeRequestsAsync(otherReference);
+        await SeedChangeRequestAsync();
+        await SeedChangeRequestAsync(reference: otherReference, crmId: FirstTicketId.ToString());
+        var zendesk = Substitute.For<IZendeskService>();
+        zendesk.CreateTicketAsync(Arg.Any<CreateTicketRequestDto>())
+            .Returns(new CreateTicketResponseDto { Ticket = new TicketDto { Id = FirstTicketId } });
+
+        try
+        {
+            await Assert.ThrowsAnyAsync<Exception>(() => DeliverAsync(zendesk));
+
+            var saved = await SavedRequestAsync();
+            Assert.Equal(ProcessingStatus.TicketQueued, saved.ProcessingStatus);
+            Assert.Null(saved.CrmId);
+        }
+        finally
+        {
+            await ResetChangeRequestsAsync(otherReference);
+        }
+    }
+
+    [Fact]
+    public async Task A_failure_while_the_ticket_is_built_hands_the_claim_back()
+    {
+        await ResetChangeRequestsAsync();
+        await SeedChangeRequestAsync();
+        var zendesk = Substitute.For<IZendeskService>();
+
+        await using (var ctx = _fixture.CreateContext())
+        {
+            var consumer = new ZendeskConsumer(
+                Substitute.For<IQueueService>(),
+                zendesk,
+                ctx,
+                Substitute.For<IZendeskTicketFieldService>(),
+                new SchoolCheckingExerciseSettings { TargetViewTitle = "Test view" });
+
+            var ex = await Assert.ThrowsAsync<InvalidOperationException>(
+                () => consumer.ProcessMessageBodyAsync(EnquiryMessage, CancellationToken.None));
+            Assert.Contains("is not a results enquiry type", ex.Message);
+        }
+
+        Assert.Equal(ProcessingStatus.TicketQueued, (await SavedRequestAsync()).ProcessingStatus);
+        Assert.Empty(zendesk.ReceivedCalls());
+    }
+
+    [Fact]
+    public async Task A_message_without_a_change_request_id_is_refused_before_the_claim()
+    {
+        await ResetChangeRequestsAsync();
+        await SeedChangeRequestAsync();
+        var zendesk = Substitute.For<IZendeskService>();
+
+        await using (var ctx = _fixture.CreateContext())
+        {
+            var consumer = new ZendeskConsumer(Substitute.For<IQueueService>(), zendesk, ctx);
+
+            var ex = await Assert.ThrowsAsync<InvalidOperationException>(
+                () => consumer.ProcessMessageBodyAsync(
+                    Message.Replace(ChangeRequestId, Guid.Empty.ToString()), CancellationToken.None));
+            Assert.Contains(Reference, ex.Message);
+        }
+
+        Assert.Equal(ProcessingStatus.TicketQueued, (await SavedRequestAsync()).ProcessingStatus);
+        Assert.Empty(zendesk.ReceivedCalls());
+    }
+
+    [Fact]
+    public async Task A_stop_during_the_call_still_adds_the_evidence_and_records_the_ticket()
+    {
+        var attachments = await RunHostedAfterStopDuringCreateAsync(
+            () => Task.FromResult(new CreateTicketResponseDto { Ticket = new TicketDto { Id = FirstTicketId } }));
+
+        var saved = await SavedRequestAsync();
+        Assert.Equal("7200", saved.CrmId);
+        Assert.Equal(ProcessingStatus.TicketCreated, saved.ProcessingStatus);
+        await attachments.Received(1).AddAttachmentAsync(
+            FirstTicketId, "evidence.pdf", Arg.Any<Stream>(), Arg.Any<string>());
+    }
+
+    [Fact]
+    public async Task A_stop_during_the_call_then_a_failure_still_hands_the_claim_back()
+    {
+        await RunHostedAfterStopDuringCreateAsync(
+            () => Task.FromException<CreateTicketResponseDto>(
+                new ZendeskApiException("Failed to create ticket.", new TimeoutException())));
+
+        var saved = await SavedRequestAsync();
+        Assert.Null(saved.CrmId);
+        Assert.Equal(ProcessingStatus.TicketQueued, saved.ProcessingStatus);
+    }
+
+    // Runs the hosted consumer on one message. The create call stops the worker, then does
+    // what afterStop says.
+    private async Task<IZendeskAttachmentService> RunHostedAfterStopDuringCreateAsync(
+        Func<Task<CreateTicketResponseDto>> afterStop)
+    {
+        await ResetChangeRequestsAsync();
+        await SeedChangeRequestAsync();
+        ZendeskConsumer? consumer = null;
+
+        var queue = Substitute.For<IQueueService>();
+        var delivered = false;
+        queue.DequeueAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            if (delivered)
+                return Task.FromResult<QueueMessage?>(null);
+
+            delivered = true;
+            return Task.FromResult<QueueMessage?>(new QueueMessage
+            {
+                Id = Guid.NewGuid(),
+                QueueName = QueueOptions.ZendeskQueue,
+                Payload = EvidenceMessage,
+                Attempts = 1,
+            });
+        });
+
+        var zendesk = Substitute.For<IZendeskService>();
+        zendesk.CreateTicketAsync(Arg.Any<CreateTicketRequestDto>()).Returns(call =>
+        {
+            _ = consumer!.StopAsync(CancellationToken.None);
+            return afterStop();
+        });
+        var attachments = Substitute.For<IZendeskAttachmentService>();
+
+        var blobClient = Substitute.For<BlobClient>();
+        blobClient.OpenReadAsync(
+                Arg.Any<long>(), Arg.Any<int?>(), Arg.Any<BlobRequestConditions?>(), Arg.Any<CancellationToken>())
+            .Returns(call => call.Arg<CancellationToken>().IsCancellationRequested
+                ? throw new OperationCanceledException()
+                : Task.FromResult<Stream>(new MemoryStream([1, 2, 3])));
+        var container = Substitute.For<BlobContainerClient>();
+        container.GetBlobClient(Arg.Any<string>()).Returns(blobClient);
+        var blobService = Substitute.For<BlobServiceClient>();
+        blobService.GetBlobContainerClient(Arg.Any<string>()).Returns(container);
+
+        var services = new ServiceCollection()
+            .AddSingleton(queue)
+            .AddSingleton(zendesk)
+            .AddSingleton(attachments)
+            .AddScoped<IPortalDbContext>(_ => _fixture.CreateContext())
+            .BuildServiceProvider();
+        consumer = new ZendeskConsumer(
+            services.GetRequiredService<IServiceScopeFactory>(),
+            Substitute.For<IZendeskTicketFieldService>(),
+            blobService,
+            Options.Create(new SchoolCheckingExerciseSettings { TargetViewTitle = "Test view" }),
+            Options.Create(new QueueOptions()),
+            NullLogger<ZendeskConsumer>.Instance);
+
+        await consumer.StartAsync(CancellationToken.None);
+        await consumer.ExecuteTask!.WaitAsync(HostedRunLimit);
+
+        return attachments;
+    }
+
+    private async Task DeliverAsync(IZendeskService zendesk)
+    {
+        await using var ctx = _fixture.CreateContext();
+        var consumer = new ZendeskConsumer(Substitute.For<IQueueService>(), zendesk, ctx);
+        await consumer.ProcessMessageBodyAsync(Message, CancellationToken.None);
+    }
+
+    private async Task<ChangeRequest> SavedRequestAsync()
+    {
+        await using var ctx = _fixture.CreateContext();
+        return await ctx.ChangeRequests.SingleAsync(r => r.ReferenceNumber == Reference);
+    }
+
     private async Task<Guid> SeedChangeRequestAsync(
         ProcessingStatus? processingStatus = ProcessingStatus.TicketQueued,
-        RequestType requestType = RequestType.Amendment)
+        RequestType requestType = RequestType.Amendment,
+        string reference = Reference,
+        string? crmId = null)
     {
         await using var ctx = _fixture.CreateContext();
         var window = new CheckingWindow
@@ -240,7 +551,8 @@ public sealed class ZendeskConsumerIdempotencyTests
             SubmittedByName = "Test User",
             ProcessingStatus = processingStatus,
             Status = RequestStatus.Submitted,
-            ReferenceNumber = Reference,
+            ReferenceNumber = reference,
+            CrmId = crmId,
             RequestType = requestType,
             RequestTypeDescription = "Not on roll",
             Outcome = DecisionStatus.Scrutiny,
@@ -249,10 +561,10 @@ public sealed class ZendeskConsumerIdempotencyTests
         return window.Id;
     }
 
-    private async Task ResetChangeRequestsAsync()
+    private async Task ResetChangeRequestsAsync(string reference = Reference)
     {
         await using var ctx = _fixture.CreateContext();
         await ctx.Database.ExecuteSqlRawAsync(
-            "DELETE FROM \"ChangeRequests\" WHERE \"ReferenceNumber\" = {0};", Reference);
+            "DELETE FROM \"ChangeRequests\" WHERE \"ReferenceNumber\" = {0};", reference);
     }
 }

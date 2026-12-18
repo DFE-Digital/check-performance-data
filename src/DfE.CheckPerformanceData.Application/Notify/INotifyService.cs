@@ -52,5 +52,6 @@ public interface INotifyService
     /// <param name="toEmail">Recipient email address.</param>
     /// <param name="dlqDepth">Current depth of the dead-letter queue.</param>
     /// <param name="threshold">Alert threshold for the dead-letter queue.</param>
-    Task SendDlqThresholdEmailAsync(string toEmail, int dlqDepth, int threshold);
+    /// <returns><c>true</c> when the email was accepted for sending; <c>false</c> when it failed. A failure is logged, not thrown.</returns>
+    Task<bool> SendDlqThresholdEmailAsync(string toEmail, int dlqDepth, int threshold);
 }

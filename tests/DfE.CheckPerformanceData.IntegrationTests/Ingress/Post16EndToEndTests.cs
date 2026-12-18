@@ -11,6 +11,7 @@ using DfE.CheckPerformanceData.Persistence.Entities;
 using DfE.CheckPerformanceData.Persistence.Repositories;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using NSubstitute;
 
 namespace DfE.CheckPerformanceData.IntegrationTests.Ingress;
@@ -133,7 +134,7 @@ public sealed class Post16EndToEndTests(AzuriteFixture azurite, PostgresFixture 
     {
         var processor = new CsvSchemaFileProcessor(
             NullLogger<CsvSchemaFileProcessor>.Instance,
-            new Dictionary<string, BlobServiceClient> { ["app"] = _blobs }, new DfE.CheckPerformanceData.Infrastructure.Ingress.SampleData.SampleDataGenerators([]));
+            new Dictionary<string, BlobServiceClient> { ["app"] = _blobs }, new DfE.CheckPerformanceData.Infrastructure.Ingress.SampleData.SampleDataGenerators([]), Options.Create(new IngressValidationOptions()));
 
         ValidationProgress? last = null;
         await foreach (var p in processor.ProcessAsync(windowId, CheckingExerciseType.PupilData, Datasets(), clearExistingFiles: clearExistingFiles))

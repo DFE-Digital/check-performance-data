@@ -11,10 +11,14 @@ public static class SettingKeys
     public const string DlqFullPayloadEnabled = "Dlq:FullPayloadEnabled";
     public const string DlqAlertThreshold = "Dlq:AlertThreshold";
     public const string DlqAlertRecipients = "Dlq:AlertRecipients";
+    public const string DlqAlertIntervalHours = "Dlq:AlertIntervalHours";
     public const string DlqRetentionDays = "Dlq:RetentionDays";
 
     public const string MetricsRetentionDays = "Metrics:RetentionDays";
     public const string MetricsRetentionIntervalMinutes = "Metrics:RetentionIntervalMinutes";
+
+    public const string AppLogsRetentionDays = "AppLogs:RetentionDays";
+    public const string AppLogsRetentionIntervalMinutes = "AppLogs:RetentionIntervalMinutes";
 
     public const string SearchAnalyticsSessionIdleMinutes = "SearchAnalytics:SessionIdleMinutes";
     public const string SearchAnalyticsSessionAbsoluteHours = "SearchAnalytics:SessionAbsoluteHours";
@@ -86,13 +90,17 @@ public static class SettingDefinitions
             "false",
             SettingKind.Bool),
         new(SettingKeys.DlqAlertThreshold,
-            "Dead-letter queue depth at which an email alert is raised to the configured recipients.",
+            "An email alert is sent to the configured recipients when the dead-letter queue holds more messages than this.",
             "10",
             SettingKind.Int),
         new(SettingKeys.DlqAlertRecipients,
-            "Comma-separated email addresses notified when the dead-letter queue crosses the alert threshold.",
+            "Comma-separated email addresses that get the dead-letter queue alert. While this is empty, no alert is sent.",
             "",
             SettingKind.String),
+        new(SettingKeys.DlqAlertIntervalHours,
+            "Least number of hours between alert emails while the dead-letter queue stays above the alert threshold. The value is limited to between 1 and 720.",
+            "24",
+            SettingKind.Int),
         new(SettingKeys.DlqRetentionDays,
             "Number of days a dead-lettered message is retained before it is purged. The admin-action audit trail is kept independently.",
             "90",
@@ -103,6 +111,14 @@ public static class SettingDefinitions
             SettingKind.Int),
         new(SettingKeys.MetricsRetentionIntervalMinutes,
             "How often, in minutes, the metrics retention job runs to purge expired event rows.",
+            "60",
+            SettingKind.Int),
+        new(SettingKeys.AppLogsRetentionDays,
+            "Number of days an application log entry is kept before it is purged. The value is limited to between 1 and 90 days.",
+            "14",
+            SettingKind.Int),
+        new(SettingKeys.AppLogsRetentionIntervalMinutes,
+            "How often, in minutes, the application log retention job runs to purge expired entries. A value above 1440 (one day) is treated as 1440.",
             "60",
             SettingKind.Int),
         new(SettingKeys.HealthDepthAmber,

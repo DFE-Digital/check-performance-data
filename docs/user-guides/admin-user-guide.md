@@ -584,6 +584,8 @@ Appendix C explains every setting in plain English.
 
 Use *View logs* to see what the service has recorded about its own activity, and to download it. This is mainly for the development team when something has gone wrong.
 
+The log holds warnings and errors only. The service deletes entries that are older than 14 days. The *AppLogs:RetentionDays* system setting changes this period (see Appendix C).
+
 ![The top of the View logs screen, showing the filters for level, category, dates and search text](admin/images/app-logs.png)
 *The top of the View logs screen. The list of log entries continues below.*
 
@@ -715,7 +717,7 @@ To open a message, select its ID. The detail screen shows the reason, the number
 
 > **Warning** Select **Purge** to delete a message from the dead-letter queue for good. To delete several, tick them and select **Purge selected**. The service asks you to confirm with *Purge this message?* This cannot be undone. The service keeps a record in the audit log that you purged it. Do not purge a message until you know that the request it carries has been dealt with another way.
 
-The dead-letter queue also sends an email alert when it holds too many messages, and deletes old messages after a set number of days. Both are system settings (see Appendix C).
+The service sends an email alert when the dead-letter queue holds more than a set number of messages. While the queue stays above that number, it sends the alert again after a set number of hours. If no email address is set, it sends no alert, and the screen shows a warning. The service also deletes each message a set number of days after it was dead-lettered. The screen shows the date on which the next message is due to be deleted. These are system settings (see Appendix C).
 
 ## 7. Manage windows
 
@@ -1016,11 +1018,13 @@ Validation checks every record of every data file in use against its schema. Val
 1. Select **Validate** on the exercise's card on the window summary, or **Validate data** on its **Data** tab.
 2. On the page headed *Validate* and the exercise type, such as *Validate Pupil data checking*, select **Run validation**.
 3. Watch the progress. The page counts *Records read*, *Records processed*, *Files written* and *Errors* as it goes.
-4. When it finishes, read the result. *Validation complete* means no errors. *Validation failed* means at least one error, and the page describes what was wrong.
+4. When it finishes, read the result. *Validation complete* means no errors. *Validation failed* means at least one error.
 5. The page lists *Records processed per LAESTAB*: one row for each school, with the number of records checked, and a total.
 6. Select **Return to the checking window** to go back to the window summary.
 
 Without JavaScript the page works differently. There is no live progress. The result appears once validation has finished.
+
+If records break the rules of the schema, the page shows a *Validation errors* table. Each line gives the LAESTAB, the data file, the row, the field and the problem. The row is the row of the CSV file, and the header is row 1. *Sample data* in place of a row number means that the service generated the row. Apart from the LAESTAB, the table never shows the value of a cell. When there are many errors, the page shows the first ones and the total. If the service cannot read a file or its schema, there is no table, and the message says what was wrong.
 
 If validation fails, schools keep the data they saw before. Fix the data at source, put the corrected file in the ingress storage area, choose it again with **Choose CSV**, and validate again.
 
@@ -1354,7 +1358,7 @@ The list shows the newest entries first, 20 to a page. The columns are **User**,
 - For everything else, the Activity is the type of item that changed, with the action beneath it: Insert, Update or Delete.
 - Actions the service takes for itself show *System* as the user.
 
-By default the log shows all activity. Most of it is routine application log entries, marked *App log*, which can hide the entries you want. To find something, use the filters:
+By default the log shows all activity. The log does not record application log entries. A row marked *App log* is an old row, and you can ignore it. To find something, use the filters:
 
 - **Filter by activity**: choose the type of item, such as *Data egress*, *Dead letter* or *Role access*.
 - **Filter by window**: choose a checking window.
@@ -1581,8 +1585,9 @@ This appendix explains every setting on the *System settings* screen. The settin
 
 | Setting | What it does | Default |
 |---|---|---|
-| `Dlq:AlertRecipients` | The email addresses to tell when the dead-letter queue is too long. Separate addresses with commas. | Empty |
-| `Dlq:AlertThreshold` | The number of messages in the dead-letter queue at which the service sends an email alert. | 10 |
+| `Dlq:AlertIntervalHours` | The least number of hours between email alerts while the dead-letter queue stays above the alert threshold. A value below 1 counts as 1, and a value above 720 counts as 720. | 24 |
+| `Dlq:AlertRecipients` | The email addresses that get the alert. Separate addresses with commas. While this is empty, the service sends no alert. | Empty |
+| `Dlq:AlertThreshold` | The service sends an email alert when the dead-letter queue holds more messages than this. | 10 |
 | `Dlq:FullPayloadEnabled` | When on, administrators can see the full contents of a dead-lettered message, including pupil details. Every view is recorded in the audit log. | Off |
 | `Dlq:RetentionDays` | How many days a dead-lettered message is kept before it is deleted. The audit log entries are kept separately. | 90 |
 
@@ -1604,6 +1609,13 @@ These settings decide when the health strip on the Pipeline dashboard changes co
 |---|---|---|
 | `Metrics:RetentionDays` | How many days the service keeps the queue figures behind the Pipeline dashboard charts. | 30 |
 | `Metrics:RetentionIntervalMinutes` | How often, in minutes, the service deletes old queue figures. | 60 |
+
+### Application logs
+
+| Setting | What it does | Default |
+|---|---|---|
+| `AppLogs:RetentionDays` | How many days the service keeps an entry in *View logs* before it deletes it. The most it can be set to is 90. | 14 |
+| `AppLogs:RetentionIntervalMinutes` | How often, in minutes, the service deletes old entries from *View logs*. The most it can be set to is 1440 (one day). | 60 |
 
 ### Notifications
 

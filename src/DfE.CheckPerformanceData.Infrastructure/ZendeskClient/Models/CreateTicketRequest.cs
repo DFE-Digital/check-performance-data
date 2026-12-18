@@ -14,6 +14,9 @@ namespace DfE.CheckPerformanceData.Infrastructure.ZendeskClient.Models
         [JsonProperty("subject")]
         public string? Subject { get; set; }
 
+        [JsonProperty("external_id", NullValueHandling = NullValueHandling.Ignore)]
+        public string? ExternalId { get; set; }
+
         [JsonProperty("status", NullValueHandling = NullValueHandling.Ignore)]
         public string? Status { get; set; }
 

@@ -356,7 +356,7 @@ public sealed class DlqRetentionTests
         var settings = SettingsReturning(retentionDays: 90, threshold: 1000, recipients: "");
 
         var job = new DlqRetentionJob(scopeFactory: null!, NullLogger<DlqRetentionJob>.Instance);
-        await job.RunOnceAsync(settings, adminService, notifyClient, CancellationToken.None);
+        await job.RunOnceAsync(settings, adminService, notifyClient, Substitute.For<IDeadLetterAlertThrottle>(), CancellationToken.None);
 
         var remaining = await adminService.GetDlqMessagesAsync();
         var survivor = Assert.Single(remaining);
@@ -390,7 +390,7 @@ public sealed class DlqRetentionTests
         var settings = SettingsReturning(retentionDays: 90, threshold: 1000, recipients: "");
 
         var job = new DlqRetentionJob(scopeFactory: null!, NullLogger<DlqRetentionJob>.Instance);
-        await job.RunOnceAsync(settings, adminService, Substitute.For<INotifyService>(), CancellationToken.None);
+        await job.RunOnceAsync(settings, adminService, Substitute.For<INotifyService>(), Substitute.For<IDeadLetterAlertThrottle>(), CancellationToken.None);
 
         Assert.Empty(await adminService.GetDlqMessagesAsync());
 
@@ -424,7 +424,7 @@ public sealed class DlqRetentionTests
         var settings = SettingsReturning(retentionDays: retentionDays, threshold: 1000, recipients: "");
 
         var job = new DlqRetentionJob(scopeFactory: null!, NullLogger<DlqRetentionJob>.Instance);
-        await job.RunOnceAsync(settings, adminService, Substitute.For<INotifyService>(), CancellationToken.None);
+        await job.RunOnceAsync(settings, adminService, Substitute.For<INotifyService>(), Substitute.For<IDeadLetterAlertThrottle>(), CancellationToken.None);
 
         // Nothing was purged — a mis-set retention must never silently wipe the dead-letter queue.
         Assert.NotEmpty(await adminService.GetDlqMessagesAsync());
@@ -453,7 +453,7 @@ public sealed class DlqRetentionTests
         var settings = SettingsReturning(retentionDays: 90, threshold: 10, recipients: "ops@example.com");
 
         var job = new DlqRetentionJob(scopeFactory: null!, NullLogger<DlqRetentionJob>.Instance);
-        await job.RunOnceAsync(settings, adminService, notifyClient, CancellationToken.None);
+        await job.RunOnceAsync(settings, adminService, notifyClient, Substitute.For<IDeadLetterAlertThrottle>(), CancellationToken.None);
 
         await notifyClient.DidNotReceive().SendDlqThresholdEmailAsync(
             Arg.Any<string>(),

@@ -1,3 +1,4 @@
+@using System.Globalization
 @using DfE.CheckPerformanceData.Application.Queue
 @model DfE.CheckPerformanceData.Web.Controllers.ViewModels.DlqListViewModel
 @{
@@ -27,12 +28,36 @@
     </div>
 }
 
+@if (!Model.HasAlertRecipients)
+{
+    <div class="govuk-warning-text">
+        <span class="govuk-warning-text__icon" aria-hidden="true">!</span>
+        <strong class="govuk-warning-text__text">
+            <span class="govuk-visually-hidden">Warning</span>
+            No one gets an email when messages build up here. An administrator can add email addresses
+            to Dlq:AlertRecipients on the System settings page (System administration &rsaquo; System settings).
+        </strong>
+    </div>
+}
+
 @if (Model.Messages.Count == 0)
 {
     <p class="govuk-body">The dead-letter queue is empty.</p>
 }
 else
 {
+    @if (Model.NextDeletionUtc is { } nextDeletion)
+    {
+        <p class="govuk-body">
+            The service deletes a message @(Model.RetentionDays == 1 ? "1 day" : $"{Model.RetentionDays} days") after it was dead-lettered.
+            The next one is due to be deleted on @nextDeletion.ToString("d MMMM yyyy", CultureInfo.InvariantCulture) (UTC).
+        </p>
+    }
+    else
+    {
+        <p class="govuk-body">The service does not delete these messages automatically.</p>
+    }
+
     <form id="dlq-selection-form">
         <table class="govuk-table" id="dlq-table">
             <caption class="govuk-table__caption govuk-table__caption--m">Dead-lettered messages</caption>

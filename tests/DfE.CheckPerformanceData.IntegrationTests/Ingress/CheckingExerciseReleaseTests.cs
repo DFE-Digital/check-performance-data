@@ -16,6 +16,7 @@ using DfE.CheckPerformanceData.Persistence.Repositories;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Testcontainers.PostgreSql;
 
 namespace DfE.CheckPerformanceData.IntegrationTests.Ingress;
@@ -196,7 +197,7 @@ public sealed class CheckingExerciseReleaseTests(AzuriteFixture azurite) : IAsyn
             new CheckingExerciseDefinitionRepository(ctx, new WindowRepository(ctx)),
             new CsvSchemaFileProcessor(NullLogger<CsvSchemaFileProcessor>.Instance,
                 new Dictionary<string, BlobServiceClient> { ["app"] = _blobs },
-                generators ?? new SampleDataGenerators([])),
+                generators ?? new SampleDataGenerators([]), Options.Create(new IngressValidationOptions())),
             TimeProvider.System, new SampleSchoolRepository(ctx));
 
         ValidationProgress? last = null;

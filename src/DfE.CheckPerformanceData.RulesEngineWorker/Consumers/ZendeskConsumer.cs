@@ -23,8 +23,8 @@ namespace DfE.CheckPerformanceData.RulesEngineWorker.Consumers;
 /// <summary>
 /// Consumes ticket messages and turns each into a Zendesk ticket, attaching any
 /// evidence the school uploaded. Creation is idempotent: the matching
-/// <see cref="ChangeRequest"/>'s CRM id is checked before creating, so a redelivery
-/// or redrive of the same message never opens a duplicate ticket.
+/// <see cref="ChangeRequest"/>'s CRM id is checked, then Zendesk is asked for a ticket with
+/// the request's id, so a redelivery or redrive of the same message does not make a second ticket.
 /// </summary>
 public sealed class ZendeskConsumer : ConsumerBase
 {
@@ -127,6 +127,12 @@ public sealed class ZendeskConsumer : ConsumerBase
         var message = RequestDocumentParser.Parse(messageBody)
             ?? throw new InvalidOperationException("Failed to parse message.");
 
+        if (message.ChangeRequestId == Guid.Empty)
+        {
+            throw new InvalidOperationException(
+                $"The message for Reference={message.ReferenceNumber} has no change request id.");
+        }
+
         var changeRequest = await LoadChangeRequestAsync(message.ReferenceNumber, cancellationToken);
 
         // Check-before-create: a redelivery of a request whose ticket already exists
@@ -147,7 +153,7 @@ public sealed class ZendeskConsumer : ConsumerBase
         // deliveries that both saw CrmId == null only one flips a row — the loser gets zero rows
         // affected and never calls Zendesk, so no duplicate ticket is created. A failed attempt
         // hands its claim back (see the catch below) so its own redelivery can claim afresh.
-        if (!await TryClaimTicketCreationAsync(message.ReferenceNumber, cancellationToken))
+        if (!await TryClaimTicketCreationAsync(message.ReferenceNumber))
         {
             // A lost claim is only benign when a ticket now exists (a concurrent delivery won and
             // finished). Otherwise the row is stuck in TicketCreating — an attempt that died
@@ -165,54 +171,73 @@ public sealed class ZendeskConsumer : ConsumerBase
                 $"ProcessingStatus={current?.ProcessingStatus?.ToString() ?? "null"}, row found={current is not null}.");
         }
 
-        var decision = DeriveDecision(message, changeRequest);
-        // A results enquiry has its own ticket (#859): its own form, group and fields, and no
-        // decision. A pupil amendment uses BuildTicket.
+        // A repeat is safe, because it finds the ticket that an earlier attempt made. So every
+        // failure hands the claim back, and a stop of the worker does not cut these steps short.
+        try
+        {
+            var decision = DeriveDecision(message, changeRequest);
+            var ticket = BuildTicketFor(message, decision, isSampleData);
+            var ticketId = await FindOrCreateTicketAsync(ticket, message.ReferenceNumber);
+
+            foreach (var file in message.Answers.Where(a => a.Files is not null).SelectMany(a => a.Files!))
+            {
+                await UploadAttachmentToTicketAsync(ticketId, message.CheckingWindowId, file);
+            }
+
+            await RecordTicketAsync(message.ReferenceNumber, ticketId);
+
+            _logger.LogInformation(
+                "Recorded Zendesk ticket {TicketId} for Reference={Reference} (Decision={Status}, Rule={Rule}).",
+                ticketId, message.ReferenceNumber, decision.Status, decision.MatchedRuleId);
+        }
+        catch
+        {
+            await ReleaseTicketCreationClaimAsync(message.ReferenceNumber);
+            throw;
+        }
+    }
+
+    private CreateTicketRequestDto BuildTicketFor(RequestDocument message, Decision decision, bool isSampleData)
+    {
+        // A results enquiry has its own ticket: its own form, group and fields, and no decision.
         var ticket = message.Enquiry is null
             ? BuildTicket(message, decision)
             : new ResultsEnquiryTicketBuilder(_ticketFieldService, _checkingExerciseSettings, _logger).Build(message);
         if (isSampleData)
             MarkAsSampleData(ticket);
 
-        CreateTicketResponseDto response;
-        try
-        {
-            response = await _zendeskService.CreateTicketAsync(ticket);
+        // Not the reference: environments that share one Zendesk can hold the same reference.
+        ticket.Ticket.ExternalId = message.ChangeRequestId.ToString();
+        return ticket;
+    }
 
-            var files = message.Answers
-                .Where(a => a.Files is not null)
-                .SelectMany(a => a.Files!);
-            foreach (var file in files)
-            {
-                await UploadAttachmentToTicketAsync(response.Ticket.Id, message.CheckingWindowId, file, cancellationToken);
-            }
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+    private async Task<long> FindOrCreateTicketAsync(CreateTicketRequestDto ticket, string referenceNumber)
+    {
+        var existing = await _zendeskService.FindTicketIdByExternalIdAsync(ticket.Ticket.ExternalId!);
+        if (existing is { } ticketId)
         {
-            // Hand the claim back so the redelivery can take it. Without this the retry finds the
-            // row in TicketCreating, cannot claim it, and the request is lost — every one of
-            // a 120-request preprod replay went this way after Zendesk returned 422.
-            await ReleaseTicketCreationClaimAsync(message.ReferenceNumber, cancellationToken);
-            throw;
+            _logger.LogInformation(
+                "Found Zendesk ticket {TicketId} from an earlier attempt for Reference={Reference}.",
+                ticketId, referenceNumber);
+            return ticketId;
         }
 
-        var crmId = response.Ticket.Id.ToString(CultureInfo.InvariantCulture);
+        return (await _zendeskService.CreateTicketAsync(ticket)).Ticket.Id;
+    }
 
-        // Record the ticket id only where it is still unset. The partial unique index on CrmId
-        // is the final durable backstop against ever recording two ticket ids for one request.
-        await _dbContext.ExecuteInTransactionAsync(async () =>
+    // Records the ticket id only where it is still unset. The partial unique index on CrmId is the
+    // final guard against two ticket ids for one request.
+    private Task RecordTicketAsync(string referenceNumber, long ticketId)
+    {
+        var crmId = ticketId.ToString(CultureInfo.InvariantCulture);
+        return _dbContext.ExecuteInTransactionAsync(async () =>
         {
             await _dbContext.ChangeRequests
-                .Where(r => r.ReferenceNumber == message.ReferenceNumber && r.CrmId == null)
+                .Where(r => r.ReferenceNumber == referenceNumber && r.CrmId == null)
                 .ExecuteUpdateAsync(s => s
                     .SetProperty(r => r.CrmId, crmId)
-                    .SetProperty(r => r.ProcessingStatus, ProcessingStatus.TicketCreated),
-                    cancellationToken);
-        }, cancellationToken);
-
-        _logger.LogInformation(
-            "Created Zendesk ticket {TicketId} for Reference={Reference} (Decision={Status}, Rule={Rule}).",
-            response.Ticket.Id, message.ReferenceNumber, decision.Status, decision.MatchedRuleId);
+                    .SetProperty(r => r.ProcessingStatus, ProcessingStatus.TicketCreated));
+        });
     }
 
     // Atomically claims the request for ticket creation. Returns true to the single delivery that
@@ -226,7 +251,8 @@ public sealed class ZendeskConsumer : ConsumerBase
     // in any other state was not handed over, and must surface on the DLQ rather than be ticketed.
     // TicketCreating is deliberately NOT claimable — that is what makes the claim exclusive under
     // concurrency — so a failed attempt hands its claim back (ReleaseTicketCreationClaimAsync).
-    private async Task<bool> TryClaimTicketCreationAsync(string referenceNumber, CancellationToken cancellationToken)
+    // It takes no token: a stop must not cut the commit short after the row changed, before the try.
+    private async Task<bool> TryClaimTicketCreationAsync(string referenceNumber)
     {
         var claimed = 0;
         await _dbContext.ExecuteInTransactionAsync(async () =>
@@ -236,18 +262,18 @@ public sealed class ZendeskConsumer : ConsumerBase
                     && r.CrmId == null
                     && r.ProcessingStatus == ProcessingStatus.TicketQueued)
                 .ExecuteUpdateAsync(s => s
-                    .SetProperty(r => r.ProcessingStatus, ProcessingStatus.TicketCreating),
-                    cancellationToken);
-        }, cancellationToken);
+                    .SetProperty(r => r.ProcessingStatus, ProcessingStatus.TicketCreating));
+        });
 
         return claimed == 1;
     }
 
-    // Undoes TryClaimTicketCreationAsync after a failed create so the redelivery can claim again.
+    // Undoes TryClaimTicketCreationAsync after a failure so the redelivery can claim again.
     // Guarded on CrmId == null and the Creating state so it can never disturb a row that a
     // concurrent delivery has since ticketed. Best effort: if this write itself fails, the original
     // exception is the one worth surfacing, and the row's stuck state surfaces on the next attempt.
-    private async Task ReleaseTicketCreationClaimAsync(string referenceNumber, CancellationToken cancellationToken)
+    // A row stays in TicketCreating only when the process ends first (a deploy during a slow call) or the database refuses this write.
+    private async Task ReleaseTicketCreationClaimAsync(string referenceNumber)
     {
         try
         {
@@ -258,11 +284,10 @@ public sealed class ZendeskConsumer : ConsumerBase
                         && r.CrmId == null
                         && r.ProcessingStatus == ProcessingStatus.TicketCreating)
                     .ExecuteUpdateAsync(s => s
-                        .SetProperty(r => r.ProcessingStatus, ProcessingStatus.TicketQueued),
-                        cancellationToken);
-            }, cancellationToken);
+                        .SetProperty(r => r.ProcessingStatus, ProcessingStatus.TicketQueued));
+            });
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex)
         {
             _logger.LogWarning(ex,
                 "Could not release the ticket-creation claim for Reference={Reference}; the next attempt will report the stuck row.",
@@ -1013,7 +1038,7 @@ public sealed class ZendeskConsumer : ConsumerBase
         }
     }
 
-    private async Task UploadAttachmentToTicketAsync(long ticketId, Guid checkingWindowId, FileRecord file, CancellationToken token)
+    private async Task UploadAttachmentToTicketAsync(long ticketId, Guid checkingWindowId, FileRecord file)
     {
         if (_blobServiceClient is null || _zendeskAttachmentService is null)
         {
@@ -1024,7 +1049,7 @@ public sealed class ZendeskConsumer : ConsumerBase
         {
             var container = _blobServiceClient.GetBlobContainerClient(checkingWindowId.ToString());
             var blobClient = container.GetBlobClient($"{EvidenceFolder}/{file.StoredFileName}");
-            using var stream = await blobClient.OpenReadAsync(cancellationToken: token);
+            using var stream = await blobClient.OpenReadAsync();
             await _zendeskAttachmentService.AddAttachmentAsync(
                 ticketId, file.OriginalFileName, stream, $"Evidence: {file.OriginalFileName}");
 

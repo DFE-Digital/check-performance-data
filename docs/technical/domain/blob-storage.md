@@ -33,6 +33,8 @@ There are two layouts. `CheckingExercise.UsesExerciseStorage` chooses the layout
 | Run logs | `exercises/{exerciseId}/logs/` |
 | Ingress summary | `exercises/{exerciseId}/logs/ingress_summary.json`, earlier attempts under `logs/summaryHistory/` |
 
+The run logs include `error_log.txt`. It holds every schema error of the last failed run, with the school, row, field and problem. Apart from the LAESTAB, it never holds a cell value.
+
 `{type}` comes from the data type: `pupils`, `results`, `previously-published`, `value-added` or `data`. The release layout and its rules are in [checking-exercise-releases.md](checking-exercise-releases.md). Deleting an exercise deletes everything under `CheckingExerciseBlobPaths.OwnedPrefixes`: `ingress/{exerciseId}/` and `exercises/{exerciseId}/`.
 
 ### Kind layout (rows with `UsesExerciseStorage = false`)
@@ -61,8 +63,11 @@ feed. **A schema property may name the CSV column it is read from**, or a list o
 columns (`GNUMBER`, `BRDSUBNO`, `EXAM_YEAR_SEASON`/`SEASON_AND_YEAR`, `SYLLABUS_TITLE`/`QUALIFICATION_DESCRIPTION`)
 reach the journey as `QAN`, `SYLLABUS`, `SESSION` and `QUAL_NAME`; in the 16-18 results data file
 `SESSION` is `SEASON` + `EXAMYEAR` and `QUAL_NAME` is `Short_Qual_Desc` + `SubjectDescription`. Never add supplier names to
-`ResultRecord`. A late `Amendment` row is kept beside the result it corrects. `ResultsSources` (Application) is the only list of results files: tags in arrival order, the label
-schools see. Schools see the label, never the tag. A dataset's `SourceFile` is the exact analogue of its `Included`: `Included` stamps inclusion
+`ResultRecord`. A late `Amendment` row is kept beside the result it corrects. `ResultsSources`
+(Application) is the only list of results files: the tags in arrival order, and the label of each. A
+KS4 Autumn school sees the tag. A school in a window of another type sees the label
+(`ResultsSources.SchoolLabelFor`). A dataset's `SourceFile` is the exact analogue of its `Included`:
+`Included` stamps inclusion
 by file of origin, `SourceFile` stamps provenance, and both are stamped by the processor before
 validation and guarded by the schema declaring the column (`INCLUDED` / `SOURCE`), because
 `AllowAdditionalProperties` is false. A third stamp, `INCLUDABLE`, says whether a school may

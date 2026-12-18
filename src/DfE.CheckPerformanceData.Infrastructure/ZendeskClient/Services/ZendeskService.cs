@@ -1,6 +1,7 @@
 ﻿using DfE.CheckPerformanceData.Application.ZendeskClient;
 using DfE.CheckPerformanceData.Infrastructure.Mappers;
 using DfE.CheckPerformanceData.Infrastructure.Resilience;
+using DfE.CheckPerformanceData.Infrastructure.ZendeskClient.Models;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Polly;
@@ -59,14 +60,37 @@ public sealed class ZendeskService : IZendeskService
             ex => new ZendeskApiException("Failed to retrieve user fields.", ex));
     }
 
+    /// <inheritdoc cref="IZendeskService.CreateTicketAsync(CreateTicketRequestDto)" />
     public async Task<CreateTicketResponseDto> CreateTicketAsync(CreateTicketRequestDto request)
     {
+        var idempotencyKey = request.Ticket.ExternalId;
+        ArgumentException.ThrowIfNullOrWhiteSpace(idempotencyKey);
+
         return await ExecuteWithResilienceAndMappingAsync(
-            () => _api.CreateTicket(ZendeskMapper.ToEntity(request)),
+            () => _api.CreateTicketIdempotent(ZendeskMapper.ToEntity(request), idempotencyKey),
             ZendeskMapper.ToDto,
             "Create ticket",
             ex => new ZendeskApiException("Failed to create ticket.", ex));
     }
+
+    /// <inheritdoc cref="IZendeskService.FindTicketIdByExternalIdAsync(string)" />
+    public async Task<long?> FindTicketIdByExternalIdAsync(string externalId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(externalId);
+
+        return await ExecuteWithResilienceAndMappingAsync(
+            () => _api.GetTicketsByExternalId(externalId),
+            response => OldestTicketId(response, externalId),
+            "Find ticket by external id",
+            ex => new ZendeskApiException("Failed to find a ticket by its external id.", ex));
+    }
+
+    // The match is checked here too: the ticket of another request must never be recorded.
+    private static long? OldestTicketId(ListViewTicketsResponse response, string externalId) =>
+        response.Tickets
+            .Where(t => string.Equals(t.ExternalId, externalId, StringComparison.OrdinalIgnoreCase))
+            .Select(t => (long?)t.Id)
+            .Min();
 
     public async Task<GetTicketResponseDto> GetTicketAsync(long ticketId)
     {

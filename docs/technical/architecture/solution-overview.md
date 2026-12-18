@@ -37,7 +37,7 @@ flowchart LR
 | `DfE.CheckPerformanceData.Persistence` | Data layer | `PortalDbContext` (+ `IPortalDbContext`), all entities, **all EF migrations**, repositories, audit interceptor. Owns Npgsql. EF Core lives in this project, **not** in `Infrastructure`. |
 | `DfE.CheckPerformanceData.Infrastructure` | External adapters | Azure Blob clients, `PostgresQueueService`, Zendesk (Refit), GOV.UK Notify, DfE Sign-In OIDC + API client, DfE Analytics adapter, blob rules provider/seeder. No DbContext. |
 | `DfE.CheckPerformanceData.Web` | ASP.NET Core MVC front end | Controllers, Razor views, GOV.UK/DfE frontend, session-backed journeys, admin area. |
-| `DfE.CheckPerformanceData.RulesEngineWorker` | Background worker | Queue consumers (`RulesConsumer`, `ZendeskConsumer`), rules-config self-seeder, DLQ retention job, health endpoints. |
+| `DfE.CheckPerformanceData.RulesEngineWorker` | Background worker | Queue consumers (`RulesConsumer`, `ZendeskConsumer`), rules-config self-seeder, DLQ retention job, app log retention job, health endpoints. |
 
 Service registration is by extension methods / `DependencyManager.cs` in each owning layer. Central package versions: `src/Directory.Packages.props` (note: does **not** reach `tests/`). Every project has a committed `packages.lock.json` (`RestorePackagesWithLockFile` in `src/Directory.Build.props`, imported by `tests/Directory.Build.props`), and CI and both Docker builds restore in locked mode — a package change is committed together with the lock files `dotnet restore` rewrites, or `Build` fails with NU1004.
 
@@ -131,7 +131,7 @@ sequenceDiagram
   W->>Q: Enqueue saved RequestDocument per Decided request ("zendesk") + ProcessingStatus=TicketQueued
   ZC->>Q: Dequeue
   ZC->>DB: Claim (CrmId null AND TicketQueued → TicketCreating)
-  ZC->>Z: Create ticket + upload evidence attachments
+  ZC->>Z: Find ticket by external_id, or create it, + upload evidence attachments
   ZC->>DB: CrmId + ProcessingStatus=TicketCreated
 ```
 
@@ -140,7 +140,7 @@ Key points (`Application/RequestSubmission/RequestService.cs`, `RulesEngineWorke
 - The `ChangeRequest` row is written **before** enqueueing so its id can ride in the message. The `RequestDocument` is saved to blob storage at submit (`request_{reference}.json`); the close sweep sends that copy. The journey JSON blob backs the read-only view.
 - `RulesConsumer` converts **any** mapping/engine exception into a synthetic **Scrutiny** decision (`_mapper_error` / `_engine_error`) — a fault never silently auto-decides. Decision persistence runs in a transaction; the `request_decision` analytics event is emitted after commit, never inside it.
 - **Rules → Zendesk hand-over.** Closing a checking exercise, or **Send … requests for processing** after it closed, sends each `Decided` amendment's saved `RequestDocument` to `zendesk` and sets `TicketQueued`. A request the Rules Engine has not decided is reported as waiting and sent by a later run. The same sweep cancels unsubmitted drafts (`NotSubmitted`). The service also runs the sweep by itself: `ExerciseHandOverJob` starts 2 hours after an exercise's end and tries every 5 minutes for 24 hours (`ExerciseHandOver__Enabled`, on by default). See `docs/technical/domain/exercise-close-and-hand-over.md`.
-- `ZendeskConsumer` is idempotent: conditional `ExecuteUpdateAsync` claim + a **partial unique index on `CrmId`** (migration `20260615083842`). Ticket priority/status derive from the decision (Scrutiny → high/new/question; Auto\* → normal/open/task); custom fields carry decision, URN, CYPMD id, pupil identifiers.
+- `ZendeskConsumer` is idempotent: conditional `ExecuteUpdateAsync` claim + a **partial unique index on `CrmId`** (migration `20260615083842`). Ticket priority/status derive from the decision (Scrutiny → high/new/question; Auto\* → normal/open/task); custom fields carry decision, URN, CYPMD id, pupil identifiers. It finds a ticket from an earlier attempt by `external_id`, and hands its claim back after a failure. See `docs/technical/journeys/rules-engine.md`.
 
 **Status enums** (`Domain/Enums/RequestStatus.cs`):
 
@@ -156,7 +156,7 @@ ProcessingStatus: (null) → Decided → TicketQueued → TicketCreating → Tic
 `Infrastructure/Queue/PostgresQueueService.cs` over tables `queue_messages` / `queue_dead_letters` (entities `QueueMessageEntity`, `DeadLetterEntity`).
 
 - **Dequeue** uses raw SQL `FOR UPDATE SKIP LOCKED` with a `visible_after_utc` push-forward, giving a **visibility timeout** (default 30 s) so a crashed worker's claim resurfaces. `Attempts` counts every claim; `MaxAttempts = 5`.
-- **Dead-lettering** copies to `queue_dead_letters` **before** deleting from `queue_messages` (never loses a message), with a sanitised PII-free reason and a SHA-256 payload hash. `RedriveAsync` re-inserts with the same id (idempotent); `PurgeExpiredAsync` backs `DlqRetentionJob`. A DLQ-depth alert email exists (`INotifyService.SendDlqThresholdEmailAsync`).
+- **Dead-lettering** copies to `queue_dead_letters` **before** deleting from `queue_messages` (never loses a message), with a sanitised PII-free reason and a SHA-256 payload hash. `RedriveAsync` re-inserts with the same id (idempotent); `PurgeExpiredAsync` backs `DlqRetentionJob`. When the depth is above `Dlq:AlertThreshold`, `DlqRetentionJob` emails `Dlq:AlertRecipients` (`INotifyService.SendDlqThresholdEmailAsync`), at most once in `Dlq:AlertIntervalHours` across all worker replicas: `IDeadLetterAlertThrottle` claims the send with one atomic upsert on the `Settings` table. The claim is dropped when the depth falls to the threshold or when Notify accepts no email, so the next alert is not delayed.
 - Queue names: `"rules-engine"`, `"zendesk"` (`Application/Queue/QueueOptions.cs`). No pause/resume flag exists.
 - Because work rows are deleted on ack, throughput/latency history lives in the append-only `queue_metrics_events` table (`QueueMetricEvent`), which feeds the observability dashboard.
 - Admin surfaces: `/admin/queues` (depth/latency), per-queue listing, DLQ inspect/redrive/purge (payloads redacted by default via `PayloadRedactor`; full payload behind the `Dlq:FullPayloadEnabled` setting).
@@ -314,7 +314,7 @@ Producer/consumer split so requests never wait on Notify: `RequestNotificationSe
 | `DataCheckConfirmed` | Confirm-correct declared | Originator + org users |
 | `AmendmentWithdrawn` | Submitted amendment withdrawn | Originator only |
 | `DataCheckWithdrawn` | Declaration withdrawn | Originator + org users |
-| (ops) DLQ threshold alert | Dead-letter depth breach | Ops address |
+| (ops) DLQ threshold alert | Dead-letter depth above `Dlq:AlertThreshold`, at most once in `Dlq:AlertIntervalHours` | `Dlq:AlertRecipients` |
 
 Bulk consolidation: a submission of two or more requests (the `NotifySettings.BulkConsolidationThreshold` default) sends one `BulkSubmissionConfirmed` email. It lists one bullet per submitted request — `[reference number] – [pupil name] – [request type]` — and counts the submitted requests. Below the threshold, a bulk submission instead sends one `SubmissionConfirmed` email per request.
 
@@ -331,15 +331,15 @@ Personalisation keys: every email carries `email address` and `ref number`; the 
 
 ## 14. Configuration
 
-- Options pattern throughout. Key sections: `ConnectionStrings` (`Postgres`, `AzureStorage`, `IngressStorage`), `DfeSignIn`, `Notify`, `Zendesk` + `ZendeskTicketFieldSettings`, `DfeAnalytics`, `QueueOptions`, `RulesEngineOptions` (worker poll/retry/blob/refresh), `BlobRulesProviderOptions`, `AppLogSink` (batch 50 / flush 1 s / channel 10k), `PollySettings` / `NotifyPollySettings`, `GoogleTagManager`, `Clarity`, `Dev:ToolsEnabled`, `Serilog`.
+- Options pattern throughout. Key sections: `ConnectionStrings` (`Postgres`, `AzureStorage`, `IngressStorage`), `DfeSignIn`, `Notify`, `Zendesk` + `ZendeskTicketFieldSettings`, `DfeAnalytics`, `QueueOptions`, `RulesEngineOptions` (worker poll/retry/blob/refresh), `BlobRulesProviderOptions`, `AppLogSink` (minimum level Warning / batch 50 / flush 1 s / channel 10k), `AppLogRetention` (worker batch size and batches per run), `IngressValidation` (the most errors that the validation result page lists), `RequestLog` (quiet request paths and level), `PollySettings` / `NotifyPollySettings`, `GoogleTagManager`, `Clarity`, `Dev:ToolsEnabled`, `Serilog`.
 - `Zendesk:UseFake` **defaults to true** (fresh envs never hit real Zendesk); config-gated rather than environment-gated because the DfE test site also runs `ASPNETCORE_ENVIRONMENT=Development`.
 - `RequestSubmission:WriteToBlobInsteadOfQueue` is **dead config** — read by nothing.
 - Deployed secrets come from Azure Key Vaults (`*-app-kv`, `*-inf-kv`) surfaced as env vars by Terraform; local dev uses `.env` + docker-compose (double-underscore env-var naming, e.g. `DfEAnalytics__CredentialsJson`).
 
 ## 15. Logging, monitoring, health
 
-- **Serilog**: bootstrap logger, then `UseSerilog` (`ReadFrom.Configuration`, console: expression template in dev / compact JSON otherwise), `writeToProviders: true` so the DI `DatabaseLoggerProvider` receives events too. An additional `Serilog.Sinks.PostgreSQL.Alternative` sink writes to a `Logs` table from config.
-- **AppLogs pipeline** (separate from the Serilog sink): bounded channel → `DatabaseLogWriter` hosted service batches to the `AppLogs` table → admin viewer with CSV export. `SkipCategories` prevents self-logging loops.
+- **Serilog**: bootstrap logger, then `UseSerilog` (`ReadFrom.Configuration`, console: expression template in dev / compact JSON otherwise), `writeToProviders: true` so the DI `DatabaseLoggerProvider` receives events too. The console is the only Serilog sink, and Logit reads it. The only log entries stored in the database are the ones the AppLogs pipeline below keeps. The request log takes its level from `RequestLogLevel`. A request below a `RequestLog:QuietPathPrefixes` prefix (the health check and the static file folders) logs at `RequestLog:QuietLevel`, which is Verbose by default, so nothing writes it. On those paths a status of 400 or more logs at Information, and a status of 500 or more, or an exception, logs at Error. The configured prefixes add to the default list.
+- **AppLogs pipeline** (separate from the Serilog sink): bounded channel → `DatabaseLogWriter` hosted service batches to the `AppLogs` table → admin viewer with CSV export. `SkipCategories` prevents self-logging loops. The sink keeps entries at `AppLogSink:MinLevel` and above (default Warning). The worker's `AppLogRetentionJob` deletes the oldest rows older than `AppLogs:RetentionDays` (default 14, limited to 1 to 90), at most `AppLogRetention:BatchSize` rows (default 5,000) in each delete and `AppLogRetention:MaxBatchesPerRun` deletes (default 20) in each run. It runs every `AppLogs:RetentionIntervalMinutes` (default 60, limited to 1 to 1,440; a value of 0 or less gives 60). `PortalDbContext` does not audit `AppLog` rows.
 - **Access refusals**: a signed-in user refused an admin section by `RequireAdminSection`, and a school asking for a request reference that is not theirs (`SubmittedRequestService`, `EditAdviceService`), are logged at Warning under one named event, `AccessRefused` (id 4001), through `Application/Logging/AccessRefusalLog`. The message starts "Access refused" and carries the user id plus the section key and path, or the URN, window and reference — never a name, email or pupil. Search "Access refused" on the admin App logs page; filter `EventId.Name = AccessRefused` in Logit. There is no alert yet on repeated refusals from one user.
 - **Sign-in sessions ended**: when a sign-in ends the user's earlier session, or a renewal finds that its session is not the current one, the ticket store writes an Information line under the event `SignInSessionEnded` (id 4002, `SignInSessionLog`). The message starts "Sign-in session ended" and contains the user id only.
 - **No Application Insights.** Monitoring = Postgres logs + observability dashboard + StatusCake (Terraform) + AKS Log Analytics.

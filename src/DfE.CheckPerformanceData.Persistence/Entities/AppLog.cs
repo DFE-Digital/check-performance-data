@@ -2,8 +2,7 @@ namespace DfE.CheckPerformanceData.Persistence.Entities;
 
 // One row per emitted ILogger event. Written asynchronously by
 // DatabaseLoggerProvider's background writer; queried by the
-// system-administration logs page. Retention is left to the operator
-// (there is a "clear all" button on the admin view for now).
+// system-administration logs page. The worker's AppLogRetentionJob deletes old rows.
 public sealed class AppLog
 {
     public long Id { get; set; }

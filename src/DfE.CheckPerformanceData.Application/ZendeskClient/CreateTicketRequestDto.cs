@@ -14,6 +14,12 @@ namespace DfE.CheckPerformanceData.Application.ZendeskClient
         [JsonPropertyName("subject")]
         public string Subject { get; set; } = string.Empty;
 
+        /// <summary>The id of our record for this ticket. A later call finds the ticket by it.
+        /// Null is left out of the request.</summary>
+        [JsonPropertyName("external_id")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? ExternalId { get; set; }
+
         /// <summary>Null is left out of the request, so Zendesk uses its default.</summary>
         [JsonPropertyName("status")]
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

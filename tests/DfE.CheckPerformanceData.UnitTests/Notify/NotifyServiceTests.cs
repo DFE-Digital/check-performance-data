@@ -152,8 +152,9 @@ public sealed class NotifyServiceTests
     [Fact]
     public async Task SendDlqThresholdEmailAsync_SendsToSpecifiedEmail()
     {
-        await _sut.SendDlqThresholdEmailAsync("ops@school.edu", 10, 5);
+        var accepted = await _sut.SendDlqThresholdEmailAsync("ops@school.edu", 10, 5);
 
+        Assert.True(accepted);
         await _client.Received(1).SendEmailAsync(
             "ops@school.edu",
             _settings.DlqThresholdTemplateId,
@@ -311,15 +312,14 @@ public sealed class NotifyServiceTests
     }
 
     [Fact]
-    public async Task SendDlqThresholdEmailAsync_CatchesException_DoesNotRethrow()
+    public async Task SendDlqThresholdEmailAsync_WhenNotifyFails_ReturnsFalseAndDoesNotThrow()
     {
         _client.SendEmailAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<Dictionary<string, object>>())
             .Returns(x => throw new InvalidOperationException("Notify API failure"));
 
-        var exception = await Record.ExceptionAsync(() =>
-            _sut.SendDlqThresholdEmailAsync("ops@school.edu", 10, 5));
+        var accepted = await _sut.SendDlqThresholdEmailAsync("ops@school.edu", 10, 5);
 
-        Assert.Null(exception);
+        Assert.False(accepted);
     }
 
     [Fact]

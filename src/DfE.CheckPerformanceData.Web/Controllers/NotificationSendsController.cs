@@ -1,4 +1,5 @@
 using DfE.CheckPerformanceData.Application.Admin;
+using DfE.CheckPerformanceData.Application.CurrentUser;
 using DfE.CheckPerformanceData.Web.Extensions;
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Application.Settings;
@@ -17,15 +18,16 @@ public sealed class NotificationSendsController(
     INotificationSendHistory history,
     INotificationOutbox outbox,
     ISettingService settings,
-    IAdminAccessPolicy access) : Controller
+    IAdminAccessPolicy access,
+    ICurrentUserService currentUser) : Controller
 {
     private const string ResultBannerKey = "SendHistoryResult";
     private const string ResultBannerKindKey = "SendHistoryResultKind";
     private const int DefaultPageSize = 20;
 
-    // The audit actor is the sign-in subject (NameIdentifier), the same identifier
+    // The audit actor is the sign-in subject, the same identifier
     // ICurrentUserService.UserId gives every other notification admin action.
-    private string? AuditActor => User?.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+    private string? AuditActor => currentUser.UserId;
 
     [HttpGet("/admin/notifications/sends")]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]

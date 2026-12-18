@@ -3,6 +3,7 @@ using DfE.CheckPerformanceData.Application.CurrentUser;
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Application.Notify;
 using DfE.CheckPerformanceData.Web.Admin;
+using DfE.CheckPerformanceData.Web.Common;
 using DfE.CheckPerformanceData.Web.Admin.Nav;
 using DfE.CheckPerformanceData.Web.Extensions;
 using DfE.CheckPerformanceData.Web.Models.EmailTemplates;
@@ -24,6 +25,7 @@ public sealed class EmailTemplateTestSendController(
     private const string BannerHeadingKey = "TestSendBannerHeading";
     private const string BannerBodyKey = "TestSendBannerBody";
     private const string BannerIsSuccessKey = "TestSendBannerIsSuccess";
+    private const string AddressesResultKey = "TestSendAddressesResult";
 
     [HttpGet("/admin/notifications/templates/{id:guid}/versions/{version:int}/test")]
     [RequiresNoStore]
@@ -72,14 +74,11 @@ public sealed class EmailTemplateTestSendController(
                 context, cancellationToken, addresses, batch.AddressListError));
         }
 
-        // batch.Status == Sent: the batch ran — Results holds one row per address. Rendered inline
-        // rather than via TempData + redirect, because a results table is too much to carry across
-        // a redirect and the admin test-email form uses the same non-redirecting convention.
-        var sentContext = await testSends.GetContextAsync(id, version, cancellationToken);
-        if (sentContext is null) return NotFound();
-
-        return View("Index", await BuildViewModelAsync(
-            sentContext, cancellationToken, addressesResults: batch.Results));
+        // batch.Status == Sent: the batch ran, and Results holds one row per address. The result goes
+        // to TempData and the browser is redirected, so a refresh or a double submit cannot send
+        // again. The rows hold masked addresses only.
+        if (batch.Results.Count > 0) Summarise(batch.Results).SaveTo(TempData, AddressesResultKey);
+        return new SeeOtherRedirectResult($"/admin/notifications/templates/{id}/versions/{version}/test");
     }
 
     // ── Internals ───────────────────────────────────────────────────────────
@@ -128,45 +127,13 @@ public sealed class EmailTemplateTestSendController(
 
     private async Task<TemplateTestSendViewModel> BuildViewModelAsync(
         TemplateTestSendContext context, CancellationToken cancellationToken,
-        string? addresses = null, string? addressesError = null, string? selfError = null,
-        IReadOnlyList<TemplateTestRecipientResult>? addressesResults = null)
+        string? addresses = null, string? addressesError = null, string? selfError = null)
     {
         var canSendToAddress = await adminAccess.CanAccessAsync(User, AdminNavKeys.NotificationTemplateTestSend);
         var recent = await testSends.RecentAsync(context.TemplateId, cancellationToken: cancellationToken);
         var notifyState = await notifyRuntime.GetStateAsync(cancellationToken);
 
-        var rows = addressesResults?.Select(r => new NotifyTestEmailRow
-        {
-            MaskedAddress = r.MaskedRecipient,
-            Result = ResultText(r)
-        }).ToList() ?? [];
-
-        string? addressesBannerHeading = null;
-        string? addressesBannerBody = null;
-        var addressesBannerIsSuccess = false;
-        if (addressesResults is { Count: > 0 })
-        {
-            var total = addressesResults.Count;
-            var sentCount = addressesResults.Count(r => r.Status == TemplateTestSendStatus.Sent);
-            var loggedCount = addressesResults.Count(r => r.Status == TemplateTestSendStatus.Logged);
-
-            if (sentCount == total)
-            {
-                addressesBannerHeading = "Test email sent";
-                addressesBannerBody = $"Sent to {total} address{(total == 1 ? "" : "es")}.";
-                addressesBannerIsSuccess = true;
-            }
-            else if (loggedCount == total)
-            {
-                var reason = addressesResults[0].MockReason ?? NotifyMockReason.NoKey;
-                addressesBannerHeading = "Test email logged, not sent";
-                addressesBannerBody = $"{NotifyMockReasonSentence.For(reason)} The email was written to the application log instead.";
-            }
-            else
-            {
-                addressesBannerHeading = $"Test email sent to {sentCount} of {total} addresses";
-            }
-        }
+        var addressesResult = TestSendResultSummary.TakeFrom(TempData, AddressesResultKey);
 
         return new TemplateTestSendViewModel
         {
@@ -183,14 +150,44 @@ public sealed class EmailTemplateTestSendController(
             Addresses = addresses,
             AddressesError = addressesError,
             SelfError = selfError,
-            AddressesResults = rows,
-            AddressesBannerHeading = addressesBannerHeading,
-            AddressesBannerBody = addressesBannerBody,
-            AddressesBannerIsSuccess = addressesBannerIsSuccess,
+            AddressesResults = addressesResult?.Rows ?? [],
+            AddressesBannerHeading = addressesResult?.Heading,
+            AddressesBannerBody = addressesResult?.Body,
+            AddressesBannerIsSuccess = addressesResult?.IsSuccess ?? false,
             BannerHeading = TempData[BannerHeadingKey] as string,
             BannerBody = TempData[BannerBodyKey] as string,
             BannerIsSuccess = TempData[BannerIsSuccessKey] is true
         };
+    }
+
+    private static TestSendResultSummary Summarise(IReadOnlyList<TemplateTestRecipientResult> results)
+    {
+        var rows = results.Select(r => new NotifyTestEmailRow
+        {
+            MaskedAddress = r.MaskedRecipient,
+            Result = ResultText(r)
+        }).ToList();
+
+        var total = results.Count;
+        var sentCount = results.Count(r => r.Status == TemplateTestSendStatus.Sent);
+        var loggedCount = results.Count(r => r.Status == TemplateTestSendStatus.Logged);
+
+        if (sentCount == total)
+        {
+            return new TestSendResultSummary(
+                "Test email sent", $"Sent to {total} address{(total == 1 ? "" : "es")}.", true, rows);
+        }
+
+        if (loggedCount == total)
+        {
+            var reason = results[0].MockReason ?? NotifyMockReason.NoKey;
+            return new TestSendResultSummary(
+                "Test email logged, not sent",
+                $"{NotifyMockReasonSentence.For(reason)} The email was written to the application log instead.",
+                false, rows);
+        }
+
+        return new TestSendResultSummary($"Test email sent to {sentCount} of {total} addresses", null, false, rows);
     }
 
     private static string ResultText(TemplateTestRecipientResult result) =>

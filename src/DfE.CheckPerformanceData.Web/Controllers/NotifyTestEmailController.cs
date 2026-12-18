@@ -3,6 +3,7 @@ using DfE.CheckPerformanceData.Web.Extensions;
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Application.Notify;
 using DfE.CheckPerformanceData.Web.Admin;
+using DfE.CheckPerformanceData.Web.Common;
 using DfE.CheckPerformanceData.Web.Admin.Nav;
 using DfE.CheckPerformanceData.Web.Models.NotifyTestEmail;
 using Microsoft.AspNetCore.Mvc;
@@ -24,6 +25,8 @@ public sealed class NotifyTestEmailController(
     IOptions<NotificationAbuseSettings> abuseOptions,
     ILogger<NotifyTestEmailController> logger) : Controller
 {
+    private const string ResultKey = "TestEmailResult";
+
     [HttpGet("/admin/notifications/settings/test-email")]
     [RequireAdminSection(AdminNavKeys.NotificationTestEmail)]
     [RequiresNoStore]
@@ -32,7 +35,15 @@ public sealed class NotifyTestEmailController(
         // The page echoes the addresses typed in, so it must not stay in a shared cache.
         Response.NoStore();
 
-        return View(new NotifyTestEmailViewModel { MaxRecipients = abuseOptions.Value.TestSendMaxRecipients });
+        var result = TestSendResultSummary.TakeFrom(TempData, ResultKey);
+        return View(new NotifyTestEmailViewModel
+        {
+            MaxRecipients = abuseOptions.Value.TestSendMaxRecipients,
+            BannerHeading = result?.Heading,
+            BannerBody = result?.Body,
+            BannerIsSuccess = result?.IsSuccess ?? false,
+            Results = result?.Rows ?? []
+        });
     }
 
     [HttpPost("/admin/notifications/settings/test-email")]
@@ -91,14 +102,10 @@ public sealed class NotifyTestEmailController(
             "Admin test email: {Sent} sent, {Logged} logged, {Total} total, by {UserId}",
             sentCount, loggedCount, total, sender.UserId);
 
-        return View(new NotifyTestEmailViewModel
-        {
-            MaxRecipients = maxRecipients,
-            BannerHeading = bannerHeading,
-            BannerBody = bannerBody,
-            BannerIsSuccess = bannerIsSuccess,
-            Results = rows
-        });
+        // Post, redirect, get: a refresh or a double submit of the page must not send again. The
+        // rows hold masked addresses only.
+        new TestSendResultSummary(bannerHeading, bannerBody, bannerIsSuccess, rows).SaveTo(TempData, ResultKey);
+        return new SeeOtherRedirectResult("/admin/notifications/settings/test-email");
     }
 
     private static NotifyTestEmailRow BuildRow(TestSendBatchOutcome<TestEmailSendResult> outcome)

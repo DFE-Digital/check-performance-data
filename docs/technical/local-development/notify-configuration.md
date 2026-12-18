@@ -90,6 +90,8 @@ unwanted mail.
 Both forms report a result for each address. The result is sent, logged, or refused by a limit. A
 logged result gives the reason that sending was mocked. A refusal names the limit. It also says how
 many emails the address, the administrator or the environment has sent already.
+After a send, the service redirects to the form page, which shows the result once. A refresh of the
+page does not send the email again. A form with an input error shows the error and sends nothing.
 
 ### The impersonation email address (development only)
 

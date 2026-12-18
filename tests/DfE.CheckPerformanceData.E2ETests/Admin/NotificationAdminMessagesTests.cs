@@ -72,9 +72,10 @@ public sealed class NotificationAdminMessagesTests(PlaywrightFixture fixture) : 
             await page.Locator("#To").FillAsync(email);
             await page.Locator("#Subject").FillAsync("Blocked address check");
             await page.Locator("#Body").FillAsync("This should not be sent.");
+            // The POST answers with a redirect, so the result page is the GET that follows it.
             var response = await page.RunAndWaitForResponseAsync(
                 () => page.GetByRole(AriaRole.Button, new() { Name = "Send test email" }).ClickAsync(),
-                r => r.Url.EndsWith("/admin/notifications/settings/test-email") && r.Request.Method == "POST");
+                r => r.Url.EndsWith("/admin/notifications/settings/test-email") && r.Request.Method == "GET" && r.Request.RedirectedFrom is not null);
 
             ExpectNoStore(response);
             var row = page.Locator("table.govuk-table tbody tr");

@@ -6,6 +6,7 @@ using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Application.Notify;
 using DfE.CheckPerformanceData.Web.Admin;
 using DfE.CheckPerformanceData.Web.Admin.Nav;
+using DfE.CheckPerformanceData.Web.Common;
 using DfE.CheckPerformanceData.Web.Controllers;
 using DfE.CheckPerformanceData.Web.Models.EmailTemplates;
 using Microsoft.AspNetCore.Http;
@@ -62,6 +63,18 @@ public sealed class EmailTemplateTestSendControllerTests
         controller.ControllerContext = new ControllerContext { HttpContext = httpContext };
         controller.TempData = new TempDataDictionary(httpContext, Substitute.For<ITempDataProvider>());
         return controller;
+    }
+
+    // A send answers with a 303 redirect, so a refresh or a second submit cannot send again. The
+    // page that follows shows the result from TempData.
+    private async Task<TemplateTestSendViewModel> PostThenGetAsync(string addresses)
+    {
+        var sut = Sut();
+        var post = await sut.SendToAddresses(_templateId, 2, addresses, CancellationToken.None);
+        var redirect = Assert.IsType<SeeOtherRedirectResult>(post);
+        Assert.Equal($"/admin/notifications/templates/{_templateId}/versions/2/test", redirect.Url);
+        return Assert.IsType<TemplateTestSendViewModel>(
+            Assert.IsType<ViewResult>(await sut.Index(_templateId, 2, CancellationToken.None)).Model);
     }
 
     // ── Gating ──────────────────────────────────────────────────────────────
@@ -298,9 +311,7 @@ public sealed class EmailTemplateTestSendControllerTests
                 ]
             });
 
-        var result = await Sut().SendToAddresses(_templateId, 2, "a@example.com,b@example.com", CancellationToken.None);
-
-        var model = Assert.IsType<TemplateTestSendViewModel>(Assert.IsType<ViewResult>(result).Model);
+        var model = await PostThenGetAsync("a@example.com,b@example.com");
         Assert.Equal("Test email sent", model.AddressesBannerHeading);
         Assert.Equal("Sent to 2 addresses.", model.AddressesBannerBody);
         Assert.True(model.AddressesBannerIsSuccess);
@@ -318,9 +329,7 @@ public sealed class EmailTemplateTestSendControllerTests
                 Results = [new TemplateTestRecipientResult("a•••@e•••.com", TemplateTestSendStatus.RateLimited, TemplateTestLimit.Address, 5, null)]
             });
 
-        var result = await Sut().SendToAddresses(_templateId, 2, "a@example.com", CancellationToken.None);
-
-        var model = Assert.IsType<TemplateTestSendViewModel>(Assert.IsType<ViewResult>(result).Model);
+        var model = await PostThenGetAsync("a@example.com");
         Assert.Equal("Not sent: this address has had 5 test emails in 24 hours", model.AddressesResults[0].Result);
         Assert.Equal("Test email sent to 0 of 1 addresses", model.AddressesBannerHeading);
     }
@@ -335,9 +344,7 @@ public sealed class EmailTemplateTestSendControllerTests
                 Results = [new TemplateTestRecipientResult("t•••@e•••.com", TemplateTestSendStatus.NotOnGuestList, null, null, null)]
             });
 
-        var result = await Sut().SendToAddresses(_templateId, 2, "target@example.com", CancellationToken.None);
-
-        var model = Assert.IsType<TemplateTestSendViewModel>(Assert.IsType<ViewResult>(result).Model);
+        var model = await PostThenGetAsync("target@example.com");
         Assert.Equal("Not sent: this address is not on the team or guest list", model.AddressesResults[0].Result);
     }
 
@@ -351,9 +358,7 @@ public sealed class EmailTemplateTestSendControllerTests
                 Results = [new TemplateTestRecipientResult("t•••@e•••.com", TemplateTestSendStatus.Suppressed, null, null, null)]
             });
 
-        var result = await Sut().SendToAddresses(_templateId, 2, "target@example.com", CancellationToken.None);
-
-        var model = Assert.IsType<TemplateTestSendViewModel>(Assert.IsType<ViewResult>(result).Model);
+        var model = await PostThenGetAsync("target@example.com");
         Assert.Equal(
             "Not sent: this address is blocked because earlier emails to it bounced or an administrator blocked it",
             model.AddressesResults[0].Result);
@@ -369,9 +374,7 @@ public sealed class EmailTemplateTestSendControllerTests
                 Results = [new TemplateTestRecipientResult("t•••@e•••.com", TemplateTestSendStatus.Logged, null, null, NotifyMockReason.SendingOff)]
             });
 
-        var result = await Sut().SendToAddresses(_templateId, 2, "target@example.com", CancellationToken.None);
-
-        var model = Assert.IsType<TemplateTestSendViewModel>(Assert.IsType<ViewResult>(result).Model);
+        var model = await PostThenGetAsync("target@example.com");
         Assert.Equal("Test email logged, not sent", model.AddressesBannerHeading);
         Assert.Equal(
             "Email sending is turned off. The email was written to the application log instead.",
@@ -430,5 +433,29 @@ public sealed class EmailTemplateTestSendControllerTests
 
         Assert.IsType<ViewResult>(result);
         Assert.Contains("no-store", sut.Response.Headers.CacheControl.ToString());
+    }
+
+    [Fact]
+    public async Task SendToAddresses_ResultShowsOnce_ARefreshOfThePageShowsNoResults()
+    {
+        _testSends.SendToAddressesAsync(_templateId, 2, Arg.Any<TemplateTestSender>(), "a@example.com", Arg.Any<CancellationToken>())
+            .Returns(new TemplateTestSendBatchResult
+            {
+                Status = TemplateTestSendStatus.Sent,
+                Results = [new TemplateTestRecipientResult("a•••@e•••.com", TemplateTestSendStatus.Sent, null, null, null)]
+            });
+        var sut = Sut();
+        await sut.SendToAddresses(_templateId, 2, "a@example.com", CancellationToken.None);
+
+        var first = Assert.IsType<TemplateTestSendViewModel>(
+            Assert.IsType<ViewResult>(await sut.Index(_templateId, 2, CancellationToken.None)).Model);
+        var second = Assert.IsType<TemplateTestSendViewModel>(
+            Assert.IsType<ViewResult>(await sut.Index(_templateId, 2, CancellationToken.None)).Model);
+
+        Assert.Single(first.AddressesResults);
+        Assert.Empty(second.AddressesResults);
+        Assert.Contains("no-store", sut.Response.Headers.CacheControl.ToString());
+        await _testSends.Received(1).SendToAddressesAsync(
+            _templateId, 2, Arg.Any<TemplateTestSender>(), "a@example.com", Arg.Any<CancellationToken>());
     }
 }

@@ -56,7 +56,7 @@ public sealed class AuditPersonalDataRedactionTests(PostgresFixture fixture) : I
 
         await using (var ctx = fixture.CreateContext())
         {
-            await new SubscriptionService(ctx).JoinListAsync(identity, listKey);
+            await new SubscriptionService(ctx, new FakeSourceCheck()).JoinListAsync(identity, listKey);
         }
 
         await using var readCtx = fixture.CreateContext();
@@ -98,7 +98,7 @@ public sealed class AuditPersonalDataRedactionTests(PostgresFixture fixture) : I
 
         await using (var ctx = fixture.CreateContext())
         {
-            await new SubscriptionService(ctx).JoinListAsync(identity, listKey);
+            await new SubscriptionService(ctx, new FakeSourceCheck()).JoinListAsync(identity, listKey);
         }
 
         Guid id;
@@ -155,7 +155,7 @@ public sealed class AuditPersonalDataRedactionTests(PostgresFixture fixture) : I
 
         await using (var ctx = fixture.CreateContext())
         {
-            await new SubscriptionService(ctx).JoinListAsync(identity, listKey);
+            await new SubscriptionService(ctx, new FakeSourceCheck()).JoinListAsync(identity, listKey);
         }
 
         await using var readCtx = fixture.CreateContext();

@@ -85,13 +85,13 @@ public sealed class ListWelcomeSafeguardTests(PostgresFixture fixture) : IAsyncL
     private async Task JoinAsync(SubscriberIdentity identity)
     {
         await using var ctx = fixture.CreateContext();
-        await new SubscriptionService(ctx, Rules(ctx)).JoinListAsync(identity, _listKey);
+        await new SubscriptionService(ctx, new FakeSourceCheck(), Rules(ctx)).JoinListAsync(identity, _listKey);
     }
 
     private async Task LeaveAsync(SubscriberIdentity identity)
     {
         await using var ctx = fixture.CreateContext();
-        await new SubscriptionService(ctx, Rules(ctx)).LeaveListAsync(identity.UserSub, _listKey);
+        await new SubscriptionService(ctx, new FakeSourceCheck(), Rules(ctx)).LeaveListAsync(identity.UserSub, _listKey);
     }
 
     private async Task<List<NotificationSendRecipient>> WelcomeRowsAsync()
@@ -255,7 +255,7 @@ public sealed class ListWelcomeSafeguardTests(PostgresFixture fixture) : IAsyncL
 
         await using (var ctx = fixture.CreateContext())
         {
-            await new SubscriptionService(ctx, rules: null, logger).JoinListAsync(identity, _listKey);
+            await new SubscriptionService(ctx, new FakeSourceCheck(), rules: null, logger).JoinListAsync(identity, _listKey);
         }
 
         Assert.Empty(await WelcomeRowsAsync());
@@ -292,7 +292,7 @@ public sealed class ListWelcomeSafeguardTests(PostgresFixture fixture) : IAsyncL
         var now = new DateTimeOffset(2026, 12, 15, 9, 30, 0, TimeSpan.Zero);
         await using (var ctx = fixture.CreateContext())
         {
-            await new SubscriptionService(ctx, Rules(ctx), clock: new FixedClock(now)).JoinListAsync(NewIdentity(), _listKey);
+            await new SubscriptionService(ctx, new FakeSourceCheck(), Rules(ctx), clock: new FixedClock(now)).JoinListAsync(NewIdentity(), _listKey);
         }
 
         var row = Assert.Single(await WelcomeRowsAsync());
@@ -320,7 +320,7 @@ public sealed class ListWelcomeSafeguardTests(PostgresFixture fixture) : IAsyncL
         await using (var ctx = fixture.CreateContext())
         {
             var later = new FixedClock(DateTimeOffset.UtcNow + ListWelcomeSend.RepeatWindow + TimeSpan.FromHours(1));
-            await new SubscriptionService(ctx, Rules(ctx), clock: later).JoinListAsync(identity, _listKey);
+            await new SubscriptionService(ctx, new FakeSourceCheck(), Rules(ctx), clock: later).JoinListAsync(identity, _listKey);
         }
 
         var rows = await WelcomeRowsAsync();

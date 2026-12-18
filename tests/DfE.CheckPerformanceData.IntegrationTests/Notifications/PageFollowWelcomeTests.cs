@@ -62,7 +62,7 @@ public sealed class PageFollowWelcomeTests(PostgresFixture fixture) : IAsyncLife
     private async Task<bool> FollowAsync()
     {
         await using var ctx = fixture.CreateContext();
-        return await new SubscriptionService(ctx).FollowPageAsync(Identity(), _pageId);
+        return await new SubscriptionService(ctx, new FakeSourceCheck()).FollowPageAsync(Identity(), _pageId);
     }
 
     private async Task SendWelcomeAsync()
@@ -140,7 +140,7 @@ public sealed class PageFollowWelcomeTests(PostgresFixture fixture) : IAsyncLife
     private async Task UnfollowAsync()
     {
         await using var ctx = fixture.CreateContext();
-        await new SubscriptionService(ctx).UnfollowPageAsync(_userSub, _pageId);
+        await new SubscriptionService(ctx, new FakeSourceCheck()).UnfollowPageAsync(_userSub, _pageId);
     }
 
     private async Task<List<SubscriberToken>> WelcomeTokensAsync()

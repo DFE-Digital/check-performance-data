@@ -95,7 +95,7 @@ public sealed partial class ListWelcomeTests(PostgresFixture fixture) : IAsyncLi
     {
         await using var own = context is null ? fixture.CreateContext() : null;
         var ctx = context ?? own!;
-        await new SubscriptionService(ctx, Rules(ctx)).JoinListAsync(identity, _listKey);
+        await new SubscriptionService(ctx, new FakeSourceCheck(), Rules(ctx)).JoinListAsync(identity, _listKey);
     }
 
     private async Task<List<NotificationSend>> SendsAsync()
@@ -323,7 +323,7 @@ public sealed partial class ListWelcomeTests(PostgresFixture fixture) : IAsyncLi
         await JoinAsync(identity);
         await using (var ctx = fixture.CreateContext())
         {
-            await new SubscriptionService(ctx, Rules(ctx)).LeaveListAsync(identity.UserSub!, _listKey);
+            await new SubscriptionService(ctx, new FakeSourceCheck(), Rules(ctx)).LeaveListAsync(identity.UserSub!, _listKey);
             await ctx.NotificationSendRecipients
                 .Where(r => r.NotificationSend.MailingListId == _listId)
                 .ExecuteUpdateAsync(u => u.SetProperty(r => r.CreatedAtUtc, r => r.CreatedAtUtc.AddHours(-25)));

@@ -20,15 +20,20 @@ public sealed class SubscriptionService : ISubscriptionService
     private readonly INotificationRuleService? _rules;
     private readonly ILogger _logger;
     private readonly TimeProvider _clock;
+    private readonly IOpenSignupSourceCheck _sourceCheck;
 
+    // The source check is asked here as well as in the controller: a follow or a join is allowed only
+    // for a published page that offers it, so no caller can write a subscription for a page or list
+    // that nothing offers. OpenSignupService asks the same check for the same reason.
     // The rules service is optional so that code which only reads or removes subscriptions needs
     // no rules. Without it a join queues no welcome, and logs a warning that says so.
     public SubscriptionService(
-        IPortalDbContext dbContext, INotificationRuleService? rules = null,
+        IPortalDbContext dbContext, IOpenSignupSourceCheck sourceCheck, INotificationRuleService? rules = null,
         ILogger<SubscriptionService>? logger = null, TimeProvider? clock = null)
     {
         _clock = clock ?? TimeProvider.System;
         _dbContext = dbContext;
+        _sourceCheck = sourceCheck;
         _rules = rules;
         _logger = logger ?? NullLogger<SubscriptionService>.Instance;
     }
@@ -41,6 +46,9 @@ public sealed class SubscriptionService : ISubscriptionService
         // A page that does not exist (or is deleted: the query filter hides it) has nothing to follow,
         // and the insert would fail on the foreign key.
         if (!await _dbContext.PageNodes.AnyAsync(p => p.Id == pageNodeId, cancellationToken)) return false;
+
+        // Only a published page that offers following can be followed.
+        if (!await _sourceCheck.OffersPageFollowAsync(pageNodeId, cancellationToken)) return false;
 
         var subscriber = await EnsureSubscriberAsync(identity, cancellationToken);
 
@@ -82,6 +90,11 @@ public sealed class SubscriptionService : ISubscriptionService
         // posted here only renders for an open list — reaching this means the list closed between
         // render and click, and telling the visitor off for that would be perverse.
         if (list is not { IsActive: true } || !HasAddress(identity)) return JoinListResult.NotJoined;
+
+        // A list that no published page offers cannot be joined from this page. The result is the same
+        // as for a closed list: nothing is stored, and the caller says the list is not available.
+        if (!await _sourceCheck.OffersListAsync(sourcePageNodeId, list.Key, cancellationToken))
+            return JoinListResult.NotJoined;
 
         // A name typed on the names form wins over the sign-in claim. Both pass the same rules as a
         // name typed on the open sign-up form (SubscriberNameRules).

@@ -63,7 +63,7 @@ public sealed class SubscriptionServiceClockTests(PostgresFixture fixture) : IAs
     {
         await using (var ctx = fixture.CreateContext())
         {
-            Assert.True(await new SubscriptionService(ctx, clock: new FixedClock(Pinned)).FollowPageAsync(Identity(), _pageId));
+            Assert.True(await new SubscriptionService(ctx, new FakeSourceCheck(), clock: new FixedClock(Pinned)).FollowPageAsync(Identity(), _pageId));
         }
 
         await using var verify = fixture.CreateContext();
@@ -82,7 +82,7 @@ public sealed class SubscriptionServiceClockTests(PostgresFixture fixture) : IAs
 
         await using (var ctx = fixture.CreateContext())
         {
-            await new SubscriptionService(ctx, clock: new FixedClock(Pinned)).JoinListAsync(Identity(), key);
+            await new SubscriptionService(ctx, new FakeSourceCheck(), clock: new FixedClock(Pinned)).JoinListAsync(Identity(), key);
         }
 
         await using var verify = fixture.CreateContext();
@@ -95,7 +95,7 @@ public sealed class SubscriptionServiceClockTests(PostgresFixture fixture) : IAs
     {
         await using (var ctx = fixture.CreateContext())
         {
-            Assert.True(await new SubscriptionService(ctx, clock: new FixedClock(Pinned)).FollowPageAsync(Identity(), _pageId));
+            Assert.True(await new SubscriptionService(ctx, new FakeSourceCheck(), clock: new FixedClock(Pinned)).FollowPageAsync(Identity(), _pageId));
         }
 
         await using var verify = fixture.CreateContext();
@@ -110,13 +110,13 @@ public sealed class SubscriptionServiceClockTests(PostgresFixture fixture) : IAs
     {
         await using (var ctx = fixture.CreateContext())
         {
-            await new SubscriptionService(ctx).FollowPageAsync(Identity(), _pageId);
+            await new SubscriptionService(ctx, new FakeSourceCheck()).FollowPageAsync(Identity(), _pageId);
         }
 
         var later = Pinned.AddDays(1);
         await using (var ctx = fixture.CreateContext())
         {
-            await new SubscriptionService(ctx, clock: new FixedClock(later)).FollowPageAsync(Identity(), _pageId);
+            await new SubscriptionService(ctx, new FakeSourceCheck(), clock: new FixedClock(later)).FollowPageAsync(Identity(), _pageId);
         }
 
         await using var verify = fixture.CreateContext();

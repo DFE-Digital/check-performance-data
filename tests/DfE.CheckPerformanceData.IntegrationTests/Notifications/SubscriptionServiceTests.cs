@@ -76,7 +76,7 @@ public sealed class SubscriptionServiceTests(PostgresFixture fixture) : IAsyncLi
         return key;
     }
 
-    private SubscriptionService Sut(DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx) => new(ctx);
+    private SubscriptionService Sut(DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx) => new(ctx, new FakeSourceCheck());
 
     // A join that read the list just before an admin deleted or closed it must not commit a
     // membership after that change: the query filter would hide it on a deleted list, and a
@@ -197,6 +197,50 @@ public sealed class SubscriptionServiceTests(PostgresFixture fixture) : IAsyncLi
 
         await using var verify = fixture.CreateContext();
         Assert.False(await verify.Subscribers.AnyAsync(s => s.UserSub == _userSub));
+    }
+
+    // The controller asks the source check first. The service asks it too, so no caller can follow a
+    // page or join a list that no published page offers.
+    [Fact]
+    public async Task FollowPage_WhenNoPublishedPageOffersIt_IsRefused_AndWritesNothing()
+    {
+        var pageId = await SeedPageAsync();
+        await using var ctx = fixture.CreateContext();
+
+        var followed = await new SubscriptionService(ctx, new FakeSourceCheck { Open = false })
+            .FollowPageAsync(Identity(), pageId);
+
+        Assert.False(followed);
+        await using var verify = fixture.CreateContext();
+        Assert.False(await verify.Subscribers.AnyAsync(s => s.UserSub == _userSub));
+        Assert.False(await verify.PageSubscriptions.AnyAsync(s => s.PageNodeId == pageId));
+    }
+
+    [Fact]
+    public async Task JoinList_WhenNoPublishedPageOffersIt_IsRefused_AndWritesNothing()
+    {
+        var listKey = await SeedListAsync();
+        await using var ctx = fixture.CreateContext();
+
+        var joined = await new SubscriptionService(ctx, new FakeSourceCheck { Open = false })
+            .JoinListAsync(Identity(), listKey, sourcePageNodeId: Guid.NewGuid());
+
+        Assert.Equal(JoinListResult.NotJoined, joined);
+        await using var verify = fixture.CreateContext();
+        Assert.False(await verify.Subscribers.AnyAsync(s => s.UserSub == _userSub));
+        Assert.False(await verify.ListSubscriptions.AnyAsync(s => s.Subscriber.UserSub == _userSub));
+    }
+
+    [Fact]
+    public async Task FollowPageAndJoinList_WhenThePageOffersThem_Succeed()
+    {
+        var pageId = await SeedPageAsync();
+        var listKey = await SeedListAsync();
+        await using var ctx = fixture.CreateContext();
+        var sut = new SubscriptionService(ctx, new FakeSourceCheck());
+
+        Assert.True(await sut.FollowPageAsync(Identity(), pageId));
+        Assert.Equal(JoinListResult.Done, await sut.JoinListAsync(Identity(), listKey, sourcePageNodeId: pageId));
     }
 
     private async Task<Guid> SeedSubscriberAsync(string userSub, string cadence = "Immediate")

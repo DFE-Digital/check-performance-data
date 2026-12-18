@@ -271,7 +271,7 @@ public sealed class MailingListDeletionTests(PostgresFixture fixture) : IAsyncLi
         await DeleteAsync(id);
         await using var ctx = fixture.CreateContext();
 
-        await new SubscriptionService(ctx).JoinListAsync(Identity(), key);
+        await new SubscriptionService(ctx, new FakeSourceCheck()).JoinListAsync(Identity(), key);
 
         Assert.False(await ctx.ListSubscriptions.IgnoreQueryFilters().AnyAsync(s => s.MailingListId == id));
     }
@@ -294,7 +294,7 @@ public sealed class MailingListDeletionTests(PostgresFixture fixture) : IAsyncLi
         await DeleteAsync(id);
 
         await using var ctx = fixture.CreateContext();
-        var preferences = await new SubscriptionService(ctx).GetPreferencesAsync(_userSub);
+        var preferences = await new SubscriptionService(ctx, new FakeSourceCheck()).GetPreferencesAsync(_userSub);
         Assert.Equal("Kept list", Assert.Single(preferences.Lists).Name);
     }
 
@@ -402,7 +402,7 @@ public sealed class MailingListDeletionTests(PostgresFixture fixture) : IAsyncLi
         await HideListAsync(id);
         await using var ctx = fixture.CreateContext();
 
-        await new SubscriptionService(ctx).UnsubscribeFromEverythingAsync(_userSub);
+        await new SubscriptionService(ctx, new FakeSourceCheck()).UnsubscribeFromEverythingAsync(_userSub);
 
         await using var verify = fixture.CreateContext();
         Assert.False(await verify.ListSubscriptions.IgnoreQueryFilters().AnyAsync(s => s.SubscriberId == subscriberId));

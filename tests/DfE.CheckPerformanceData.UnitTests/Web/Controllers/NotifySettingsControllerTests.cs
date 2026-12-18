@@ -757,6 +757,47 @@ public sealed class NotifySettingsControllerTests
 
     // ── Unconfirmed sign-ups ────────────────────────────────────────────────
 
+    // What the form loaded with the stored values left at their defaults: off, and the minimum wait.
+    private const string LoadedVersion = "False:7";
+
+    [Fact]
+    public async Task UnconfirmedSignupsGet_CarriesTheVersionOfTheStoredValues()
+    {
+        _settings.GetBoolAsync(SettingKeys.NotificationsUnconfirmedSignupPurgeEnabled).Returns(true);
+        _settings.GetIntAsync(SettingKeys.NotificationsUnconfirmedSignupPurgeDays).Returns(14);
+
+        var result = await Sut().UnconfirmedSignups();
+
+        var model = Assert.IsType<NotifyUnconfirmedSignupsFormModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Equal("True:14", model.Version);
+    }
+
+    [Fact]
+    public async Task UnconfirmedSignupsPost_WhenTheValuesChangedSinceTheFormLoaded_ReportsItAndSavesNothing()
+    {
+        _settings.GetBoolAsync(SettingKeys.NotificationsUnconfirmedSignupPurgeEnabled).Returns(true);
+        _settings.GetIntAsync(SettingKeys.NotificationsUnconfirmedSignupPurgeDays).Returns(14);
+
+        var result = await Sut().UnconfirmedSignups(LoadedVersion, null, "30");
+
+        var model = Assert.IsType<NotifyUnconfirmedSignupsFormModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Contains("Somebody else changed these settings", model.Error);
+        Assert.Equal("True:14", model.Version);
+        Assert.Equal("30", model.Days);
+        Assert.False(model.DeleteEnabled);
+        await _settings.DidNotReceiveWithAnyArgs().SaveManyAsync(default!);
+    }
+
+    [Fact]
+    public async Task UnconfirmedSignupsPost_WithNoVersion_SavesNothing()
+    {
+        var result = await Sut().UnconfirmedSignups(null, "true", "30");
+
+        Assert.Contains("Somebody else changed", Assert.IsType<NotifyUnconfirmedSignupsFormModel>(
+            Assert.IsType<ViewResult>(result).Model).Error);
+        await _settings.DidNotReceiveWithAnyArgs().SaveManyAsync(default!);
+    }
+
     [Fact]
     public async Task UnconfirmedSignupsGet_ClampsASavedValueBelowTheMinimum()
     {
@@ -784,7 +825,7 @@ public sealed class NotifySettingsControllerTests
     [Fact]
     public async Task UnconfirmedSignupsPost_SavesBothValuesTogether_AndReturnsToTheSettingsPage()
     {
-        var result = await Sut().UnconfirmedSignups("true", " 30 ");
+        var result = await Sut().UnconfirmedSignups(LoadedVersion, "true", " 30 ");
 
         Assert.Equal("/admin/notifications/settings", Assert.IsType<RedirectResult>(result).Url);
         await _settings.Received(1).SaveManyAsync(Arg.Is<IReadOnlyDictionary<string, string?>>(d =>
@@ -796,7 +837,7 @@ public sealed class NotifySettingsControllerTests
     [Fact]
     public async Task UnconfirmedSignupsPost_UntickedBox_SavesOff()
     {
-        await Sut().UnconfirmedSignups(null, "7");
+        await Sut().UnconfirmedSignups(LoadedVersion, null, "7");
 
         await _settings.Received(1).SaveManyAsync(Arg.Is<IReadOnlyDictionary<string, string?>>(d =>
             d[SettingKeys.NotificationsUnconfirmedSignupPurgeEnabled] == "false"));
@@ -811,7 +852,7 @@ public sealed class NotifySettingsControllerTests
     [InlineData("")]
     public async Task UnconfirmedSignupsPost_InvalidDays_ShowsTheErrorAndSavesNothing(string days)
     {
-        var result = await Sut().UnconfirmedSignups("true", days);
+        var result = await Sut().UnconfirmedSignups(LoadedVersion, "true", days);
 
         var model = Assert.IsType<NotifyUnconfirmedSignupsFormModel>(Assert.IsType<ViewResult>(result).Model);
         Assert.NotNull(model.DaysError);
@@ -829,7 +870,7 @@ public sealed class NotifySettingsControllerTests
         var shown = Assert.IsType<NotifyUnconfirmedSignupsFormModel>(
             Assert.IsType<ViewResult>(await Sut().UnconfirmedSignups()).Model);
         var refused = Assert.IsType<NotifyUnconfirmedSignupsFormModel>(
-            Assert.IsType<ViewResult>(await Sut().UnconfirmedSignups("true", "10")).Model);
+            Assert.IsType<ViewResult>(await Sut().UnconfirmedSignups(shown.Version, "true", "10")).Model);
 
         Assert.Equal("14", shown.Days);
         Assert.Equal(14, shown.MinDays);

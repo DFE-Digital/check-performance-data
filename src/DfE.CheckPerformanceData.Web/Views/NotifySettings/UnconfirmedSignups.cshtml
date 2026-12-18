@@ -10,14 +10,14 @@
     <a href="/admin/notifications/settings" class="govuk-back-link">Back to email settings</a>
 }
 
-@if (Model.DaysError is not null)
+@if (Model.DaysError is not null || Model.Error is not null)
 {
     <div class="govuk-error-summary" data-module="govuk-error-summary">
         <div role="alert">
             <h2 class="govuk-error-summary__title">There is a problem</h2>
             <div class="govuk-error-summary__body">
                 <ul class="govuk-list govuk-error-summary__list">
-                    <li><a href="#days">@Model.DaysError</a></li>
+                    <li><a href="#@(Model.Error is not null ? "deleteEnabled" : "days")">@(Model.Error ?? Model.DaysError)</a></li>
                 </ul>
             </div>
         </div>
@@ -32,6 +32,7 @@
 
 <form method="post" action="/admin/notifications/settings/unconfirmed-signups" novalidate>
     @Html.AntiForgeryToken()
+    <input type="hidden" name="version" value="@Model.Version" />
 
     <div class="govuk-form-group">
         <div class="govuk-checkboxes govuk-checkboxes--small" data-module="govuk-checkboxes">

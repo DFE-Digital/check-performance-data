@@ -292,28 +292,49 @@ public sealed class NotifySettingsController(
     }
 
     [HttpGet("/admin/notifications/settings/unconfirmed-signups")]
-    public async Task<IActionResult> UnconfirmedSignups() =>
-        View(new NotifyUnconfirmedSignupsFormModel
+    public async Task<IActionResult> UnconfirmedSignups()
+    {
+        var (enabled, days) = await StoredPurgeSettingsAsync();
+        return View(new NotifyUnconfirmedSignupsFormModel
         {
-            DeleteEnabled = await settings.GetBoolAsync(SettingKeys.NotificationsUnconfirmedSignupPurgeEnabled),
-            Days = UnconfirmedSignupPurgeRules.ClampDays(
-                await settings.GetIntAsync(SettingKeys.NotificationsUnconfirmedSignupPurgeDays), ConfirmationLifetime).ToString(),
+            DeleteEnabled = enabled, Days = days.ToString(), Version = PurgeVersion(enabled, days),
             MinDays = UnconfirmedSignupPurgeRules.MinDays(ConfirmationLifetime)
         });
+    }
+
+    // These two values live in the settings table, which has no row version. The version is the
+    // stored values the form loaded with, so a save is refused when they changed meanwhile.
+    private async Task<(bool Enabled, int Days)> StoredPurgeSettingsAsync() =>
+        (await settings.GetBoolAsync(SettingKeys.NotificationsUnconfirmedSignupPurgeEnabled),
+         UnconfirmedSignupPurgeRules.ClampDays(
+             await settings.GetIntAsync(SettingKeys.NotificationsUnconfirmedSignupPurgeDays), ConfirmationLifetime));
+
+    private static string PurgeVersion(bool enabled, int days) => $"{enabled}:{days}";
 
     // The two values save together or not at all. SettingService writes them through the audited
     // settings table, so each change is recorded with who made it.
     [HttpPost("/admin/notifications/settings/unconfirmed-signups")]
     [ValidateAntiForgeryToken]
-    public async Task<IActionResult> UnconfirmedSignups(string? deleteEnabled, string? days)
+    public async Task<IActionResult> UnconfirmedSignups(string? version, string? deleteEnabled, string? days)
     {
         var enabled = string.Equals(deleteEnabled, "true", StringComparison.OrdinalIgnoreCase);
+        var (storedEnabled, storedDays) = await StoredPurgeSettingsAsync();
+        var current = PurgeVersion(storedEnabled, storedDays);
+        if (version != current)
+        {
+            return View(new NotifyUnconfirmedSignupsFormModel
+            {
+                DeleteEnabled = enabled, Days = days, Version = current, Error = ConcurrencyMessage,
+                MinDays = UnconfirmedSignupPurgeRules.MinDays(ConfirmationLifetime)
+            });
+        }
+
         var validation = UnconfirmedSignupPurgeRules.ValidateDays(days, ConfirmationLifetime);
         if (!validation.IsValid)
         {
             return View(new NotifyUnconfirmedSignupsFormModel
             {
-                DeleteEnabled = enabled, Days = days, DaysError = validation.Error,
+                DeleteEnabled = enabled, Days = days, DaysError = validation.Error, Version = current,
                 MinDays = UnconfirmedSignupPurgeRules.MinDays(ConfirmationLifetime)
             });
         }

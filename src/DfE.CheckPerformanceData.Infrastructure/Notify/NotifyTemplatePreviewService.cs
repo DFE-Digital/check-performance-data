@@ -138,7 +138,9 @@ public sealed class NotifyTemplatePreviewService : IEmailTemplatePreviewService
         catch (Exception ex)
         {
             // Never logs personalisation content — only that the call failed.
-            _logger.LogWarning(ex, "GOV.UK Notify template preview failed.");
+            _logger.LogWarning(
+                "GOV.UK Notify template preview failed. {ExceptionType}: {Error}",
+                ex.GetType().Name, SendErrorText.Redact(ex.Message));
             Recache(cacheKey, DegradedExpiry);
             return new PreviewOutcome(null, "error");
         }

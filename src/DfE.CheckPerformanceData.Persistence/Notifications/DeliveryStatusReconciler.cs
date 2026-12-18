@@ -100,9 +100,9 @@ public sealed class DeliveryStatusReconciler(
                     // sends from being examined too. The lease already set on the claim is the retry:
                     // this send simply stays due and is tried again next pass. Logged with the send id,
                     // never an address.
-                    logger.LogWarning(ex,
-                        "Could not reconcile delivery status for send {SendId}; it will be retried on the next pass.",
-                        send.SendId);
+                    logger.LogWarning(
+                        "Could not reconcile delivery status for send {SendId}; it will be retried on the next pass. {ExceptionType}: {Error}",
+                        send.SendId, ex.GetType().Name, SendErrorText.Redact(ex.Message));
                 }
 
                 // A long batch can outlast the lease it was claimed with. The sends still to come
@@ -320,8 +320,9 @@ public sealed class DeliveryStatusReconciler(
             {
                 // One failed look-up must not stop the others. Three in a row mean Notify is not
                 // answering, so the rest wait for the next run.
-                logger.LogWarning(ex,
-                    "Could not look up the delivery status of email log entry {EntryId}.", row.Id);
+                logger.LogWarning(
+                    "Could not look up the delivery status of email log entry {EntryId}. {ExceptionType}: {Error}",
+                    row.Id, ex.GetType().Name, SendErrorText.Redact(ex.Message));
                 if (++consecutiveFailures >= 3) break;
             }
         }

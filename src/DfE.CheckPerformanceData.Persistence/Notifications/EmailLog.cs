@@ -80,9 +80,9 @@ public sealed partial class EmailLog : IEmailLog
         catch (Exception ex)
         {
             // Never the address: this warning goes to the shared log sinks, the row would not have.
-            _logger.LogWarning(ex,
-                "Could not write the email log row for a {Source} {TemplateKey} email ({Outcome})",
-                record.Source, record.TemplateKey, record.Outcome);
+            _logger.LogWarning(
+                "Could not write the email log row for a {Source} {TemplateKey} email ({Outcome}). {ExceptionType}: {Error}",
+                record.Source, record.TemplateKey, record.Outcome, ex.GetType().Name, SendErrorText.Redact(ex.Message));
         }
     }
 

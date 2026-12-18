@@ -359,9 +359,8 @@ public static class DependencyManager
                     }
                     catch (Exception ex)
                     {
-                        ctx.HttpContext.RequestServices.GetRequiredService<ILoggerFactory>()
-                            .CreateLogger("DfeSignInEvents")
-                            .LogWarning(ex, "Failed to reconcile notification subscriber identities.");
+                        NotificationIdentityLog.ReconcileFailed(
+                            ctx.HttpContext.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("DfeSignInEvents"), ex);
                     }
 
                     // Clear any prior dev-impersonation marker on a fresh real sign-in so

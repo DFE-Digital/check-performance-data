@@ -23,7 +23,9 @@ internal static partial class EmailLogRecording
         }
         catch (Exception ex)
         {
-            logger.LogWarning(ex, "Could not record a {TemplateKey} email in the email log.", record.TemplateKey);
+            logger.LogWarning(
+                "Could not record a {TemplateKey} email in the email log. {ExceptionType}: {Error}",
+                record.TemplateKey, ex.GetType().Name, SendErrorText.Redact(ex.Message));
         }
     }
 

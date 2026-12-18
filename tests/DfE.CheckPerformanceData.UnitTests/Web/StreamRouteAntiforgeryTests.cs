@@ -2,6 +2,7 @@ using System.Reflection;
 using DfE.CheckPerformanceData.Web.Controllers;
 using DfE.CheckPerformanceData.Web.Controllers.Egress;
 using DfE.CheckPerformanceData.Web.Controllers.WindowAdmin;
+using DfE.CheckPerformanceData.Web.Impersonation;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Routing;
 
@@ -48,6 +49,18 @@ public sealed class StreamRouteAntiforgeryTests
 
         Assert.True(getStreams.Count == 0,
             "GET stream routes not listed as read-only: " + string.Join(", ", getStreams));
+    }
+
+    [Fact]
+    public void Each_read_only_get_stream_releases_the_session_lock()
+    {
+        var unmarked = ReadOnlyStreams
+            .Where(m => m.GetCustomAttribute<LongLivedReadResponseAttribute>() is null)
+            .Select(m => $"{m.DeclaringType!.Name}.{m.Name}")
+            .ToList();
+
+        Assert.True(unmarked.Count == 0,
+            "Read-only GET streams without [LongLivedReadResponse]: " + string.Join(", ", unmarked));
     }
 
     private static void AssertPostWithAntiforgery(MethodInfo action)

@@ -4,6 +4,7 @@ using DfE.CheckPerformanceData.Application.Queue;
 using DfE.CheckPerformanceData.Application.Settings;
 using DfE.CheckPerformanceData.Web.Admin;
 using DfE.CheckPerformanceData.Web.Admin.Nav;
+using DfE.CheckPerformanceData.Web.Impersonation;
 using DfE.CheckPerformanceData.Web.Models.Observability;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Hosting;
@@ -417,6 +418,7 @@ public sealed class ObservabilityController : Controller
     };
 
     [HttpGet("admin/observability/stream")]
+    [LongLivedReadResponse]
     public IResult Stream(CancellationToken cancellationToken = default)
     {
         var heartbeat = ResolveHeartbeat();

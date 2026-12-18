@@ -402,6 +402,7 @@ Notes: **xUnit, not NUnit**; mock with NSubstitute, not Moq. CI runs E2E against
 | New entity | `Persistence/Entities/` + configuration + migration in Persistence (never Domain); interface in Application; repository in Persistence |
 | New external service | Interface in Application, adapter in Infrastructure, register via the layer's `DependencyManager`/`*Extensions` |
 | New admin section | Controller with `[RequireAdminSection("your-key")]`, nav entry in `Web/Admin/Nav/`, key added to `DefaultAdminAccessSeeder.AllSections` |
+| New read-only GET stream | Mark the action `[LongLivedReadResponse]` (`Web/Impersonation/`) and add it to `ReadOnlyStreams` in `StreamRouteAntiforgeryTests`. `ImpersonationContextMiddleware` holds a session lock for each request whose sign-in is in the ticket store (`DistributedCacheTicketStore`). For a marked GET it releases the lock before the action runs, except while an admin views the service as an establishment. Without the marker, the open response holds the lock, and each other request of that session waits |
 | New analytics event | Record in `Application/Analytics/`, emit via `TrackSafeAsync` (web) / `TrackAsync` post-commit (worker); update `docs/technical/analytics/bigquery-analytics.md` |
 | New email | Add `NotificationType`, template id in `NotifySettings`, build in `RequestNotificationService` |
 

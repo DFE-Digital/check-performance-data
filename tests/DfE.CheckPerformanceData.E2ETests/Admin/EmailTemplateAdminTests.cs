@@ -233,14 +233,11 @@ public sealed class EmailTemplateAdminTests(PlaywrightFixture fixture) : PageTes
             var editPath = await FindMailingListConfirmationEditUrlAsync();
             var templateId = editPath.TrimEnd('/').Split('/').Last();
 
-            await Page.GotoAsync($"{_fixture.BaseUrl}/admin/notifications/templates/{templateId}/versions");
-            var deleteLinks = Page.Locator("a:has-text('Delete')");
-            var count = await deleteLinks.CountAsync();
-            for (var i = 0; i < count; i++)
-            {
-                var href = await deleteLinks.Nth(i).GetAttributeAsync("href");
-                Assert.False(href is not null && href.EndsWith("/versions/1/delete"), "The live version must not offer a Delete link.");
-            }
+            // The versions table is paged, newest first, so version 1 is not always on page one.
+            await AdminListPager.GotoPageWithAsync(
+                Page, $"{_fixture.BaseUrl}/admin/notifications/templates/{templateId}/versions",
+                Page.Locator("a[href$='/versions/1/preview']"), "version 1", pagerTestId: "versions-pager");
+            Assert.Equal(0, await Page.Locator("a[href$='/versions/1/delete']").CountAsync());
 
             // A direct GET still shows the reason, with no button, rather than 404 or a crash.
             await Page.GotoAsync($"{_fixture.BaseUrl}/admin/notifications/templates/{templateId}/versions/1/delete");

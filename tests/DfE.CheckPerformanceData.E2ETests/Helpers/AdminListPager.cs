@@ -10,16 +10,21 @@ namespace DfE.CheckPerformanceData.E2ETests.Helpers;
 /// row that a test made is not always on page one. These helpers start at the first page and follow
 /// the pager's Next link. Tests run in parallel, and another test can add a row that moves the row
 /// to the next page between two page loads. So the search starts again from page one once before it
-/// gives up. Use the page's own search instead when the list has one.
+/// gives up. Use the page's own search instead when the list has one. A page with two paged tables
+/// has a pager for each, in an element with a test id. Give that test id to follow one pager only.
 /// </summary>
 public static partial class AdminListPager
 {
     private const int MaxPages = 200;
 
     /// <summary>Goes to the page of the list that shows <paramref name="row"/>. False when no page shows
-    /// it; the browser is then on the last page.</summary>
-    public static async Task<bool> TryGotoPageWithAsync(IPage page, string firstPageUrl, ILocator row)
+    /// it; the browser is then on the last page. <paramref name="pagerTestId"/> names the pager to
+    /// follow when the page has more than one.</summary>
+    public static async Task<bool> TryGotoPageWithAsync(
+        IPage page, string firstPageUrl, ILocator row, string? pagerTestId = null)
     {
+        const string nextLink = ".govuk-pagination__next a[rel=next]";
+        var nextSelector = pagerTestId is null ? nextLink : $"[data-testid='{pagerTestId}'] {nextLink}";
         for (var attempt = 0; attempt < 2; attempt++)
         {
             await page.GotoAsync(firstPageUrl);
@@ -27,7 +32,7 @@ public static partial class AdminListPager
             {
                 if (await row.CountAsync() > 0) return true;
 
-                var next = page.Locator(".govuk-pagination__next a[rel=next]");
+                var next = page.Locator(nextSelector);
                 if (await next.CountAsync() == 0) break;
                 var href = await next.GetAttributeAsync("href");
                 await page.GotoAsync(new Uri(new Uri(page.Url), href).ToString());
@@ -39,9 +44,10 @@ public static partial class AdminListPager
 
     /// <summary>Goes to the page of the list that shows <paramref name="row"/>, or fails the test with a
     /// message that names <paramref name="what"/> and the list.</summary>
-    public static async Task GotoPageWithAsync(IPage page, string firstPageUrl, ILocator row, string what)
+    public static async Task GotoPageWithAsync(
+        IPage page, string firstPageUrl, ILocator row, string what, string? pagerTestId = null)
     {
-        if (!await TryGotoPageWithAsync(page, firstPageUrl, row))
+        if (!await TryGotoPageWithAsync(page, firstPageUrl, row, pagerTestId))
         {
             throw new XunitException($"Expected {what} on a page of {firstPageUrl}, but no page shows it.");
         }

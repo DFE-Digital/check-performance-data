@@ -35,6 +35,9 @@ public sealed class PageFollowWelcomeQueue : IPageFollowWelcomeQueue
 
     public bool TryEnqueue(PageFollowWelcome welcome) => _channel.Writer.TryWrite(welcome);
 
-    /// <summary>Stops new welcomes, so a draining reader finishes when the channel is empty.</summary>
+    /// <summary>
+    /// Stops new welcomes. The reader is cancelled at shutdown too, so welcomes still queued are
+    /// dropped. A welcome is optional.
+    /// </summary>
     public void Complete() => _channel.Writer.TryComplete();
 }

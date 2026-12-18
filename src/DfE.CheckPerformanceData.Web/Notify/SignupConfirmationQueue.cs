@@ -40,6 +40,9 @@ public sealed class SignupConfirmationQueue : ISignupConfirmationQueue
 
     public bool TryEnqueue(SignupConfirmationEmail email) => _channel.Writer.TryWrite(email);
 
-    /// <summary>Stops new emails, so a draining reader finishes when the channel is empty.</summary>
+    /// <summary>
+    /// Stops new emails. The reader is cancelled at shutdown too, so emails still queued are
+    /// dropped. The person can ask for the link again.
+    /// </summary>
     public void Complete() => _channel.Writer.TryComplete();
 }

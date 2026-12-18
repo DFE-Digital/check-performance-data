@@ -231,8 +231,8 @@ public sealed class EmailTemplateVersionsViewRenderTests
 
         var html = await RenderModelAsync(model);
 
-        Assert.Contains("aria-label=\"Versions pages\"", html);
-        Assert.Contains("aria-label=\"Template history pages\"", html);
+        Assert.Contains("aria-label=\"Versions pagination\"", html);
+        Assert.Contains("aria-label=\"Template history pagination\"", html);
         Assert.Contains($"/admin/notifications/templates/{id}/versions?versionsPage=3&amp;historyPage=3", html);
         Assert.Contains($"/admin/notifications/templates/{id}/versions?versionsPage=2&amp;historyPage=2", html);
     }

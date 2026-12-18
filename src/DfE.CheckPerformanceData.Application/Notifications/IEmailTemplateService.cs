@@ -140,6 +140,10 @@ public interface IEmailTemplateService
         Guid templateId, EmailTemplateVersionDto version, DateTime? proposedEndUtc,
         CancellationToken cancellationToken = default);
 
+    /// <summary>The errors in a template name and description, in form-field terms. Create and a
+    /// details change throw for the same input, so a form checks here first.</summary>
+    IReadOnlyList<TemplateValidationError> ValidateDetails(string? name, string? description);
+
     /// <summary>Renames or re-describes a template. Key and trigger are immutable.</summary>
     Task<bool> UpdateDetailsAsync(
         Guid templateId, string name, string? description, string? userId,

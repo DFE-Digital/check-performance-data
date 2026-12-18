@@ -44,6 +44,9 @@ public sealed class MailingListAdminService(
             : SummaryQuery(_clock.GetUtcNow().UtcDateTime).SingleOrDefaultAsync(l => l.Key == normalised, cancellationToken);
     }
 
+    public IReadOnlyList<TemplateValidationError> ValidateDetails(string? name, string? description) =>
+        MailingListDetailsRules.Validate(name, description);
+
     public async Task<Guid?> CreateAsync(
         string key, string name, string? description, string? userId,
         NameCollection nameCollection = NameCollection.None,
@@ -51,6 +54,7 @@ public sealed class MailingListAdminService(
     {
         var normalised = MailingListKey.Normalise(key);
         if (string.IsNullOrEmpty(normalised) || string.IsNullOrWhiteSpace(name)) return null;
+        if (ValidateDetails(name, description).Count > 0) return null;
         if (MailingListKey.IsReserved(normalised) || normalised.Length > MailingListKey.MaxLength) return null;
 
         var id = Guid.NewGuid();
@@ -117,7 +121,7 @@ public sealed class MailingListAdminService(
         NameCollection nameCollection = NameCollection.None,
         CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(name)) return MailingListUpdateResult.NotFound;
+        if (ValidateDetails(name, description).Count > 0) return MailingListUpdateResult.Invalid;
 
         var ownsTransaction = dbContext.Database.CurrentTransaction is null;
         return await dbContext.ExecuteInTransactionAsync(async () =>

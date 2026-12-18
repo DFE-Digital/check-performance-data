@@ -32,6 +32,9 @@ public sealed class MailingListAdminControllerTests
 
     private MailingListAdminController Build()
     {
+        // The rules are the service's; the substitute applies them as the service does.
+        _lists.ValidateDetails(Arg.Any<string?>(), Arg.Any<string?>())
+            .Returns(call => MailingListDetailsRules.Validate(call.ArgAt<string?>(0), call.ArgAt<string?>(1)));
         _currentUser.UserId.Returns("admin-sub");
         _settings.GetIntAsync(SettingKeys.CmsPageLength).Returns(20);
         _access.CanAccessAsync(Arg.Any<ClaimsPrincipal>(), AdminNavKeys.MailingListExport).Returns(true);

@@ -5,5 +5,6 @@ public enum MailingListUpdateResult
 {
     Saved = 0,
     NotFound,
-    NameTaken
+    NameTaken,
+    Invalid
 }

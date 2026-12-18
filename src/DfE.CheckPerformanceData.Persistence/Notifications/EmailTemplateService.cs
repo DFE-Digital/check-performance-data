@@ -577,6 +577,15 @@ public sealed class EmailTemplateService(
             return outcome;
         }, cancellationToken);
 
+    // The service does not trust the form: a bad name or description is a caller bug here.
+    private void RequireValidDetails(string? name, string? description)
+    {
+        if (ValidateDetails(name, description) is { Count: > 0 } errors)
+        {
+            throw new ArgumentException(errors[0].Message, errors[0].Field.ToLowerInvariant());
+        }
+    }
+
     public DateTime GetNowUtc() => _timeProvider.GetUtcNow().UtcDateTime;
 
     public async Task<TemplateScheduleContext> GetScheduleContextAsync(
@@ -605,10 +614,14 @@ public sealed class EmailTemplateService(
         return new TemplateScheduleContext(now, canCancel, warning);
     }
 
+    public IReadOnlyList<TemplateValidationError> ValidateDetails(string? name, string? description) =>
+        EmailTemplateDetailsRules.Validate(name, description);
+
     public async Task<Guid> CreateAsync(
         string name, string? description, string trigger, string? userId,
         CancellationToken cancellationToken = default)
     {
+        RequireValidDetails(name, description);
         var definition = EmailTemplateCatalogue.ForTrigger(trigger)
             ?? throw new ArgumentException($"'{trigger}' is not a known trigger.", nameof(trigger));
 
@@ -662,6 +675,7 @@ public sealed class EmailTemplateService(
         Guid templateId, string name, string? description, string? userId,
         CancellationToken cancellationToken = default)
     {
+        RequireValidDetails(name, description);
         var template = await dbContext.EmailTemplates
             .SingleOrDefaultAsync(t => t.Id == templateId && t.ArchivedAtUtc == null, cancellationToken);
         if (template is null) return false;

@@ -20,6 +20,10 @@ public interface IMailingListAdminService
     /// <summary>True when another list has this name, or a page's follower list has it. Mailing
     /// lists that are deleted do not count. <paramref name="excludeListId"/> is the list being
     /// renamed.</summary>
+    /// <summary>The errors in a list name and description, in form-field terms. Create and update
+    /// refuse the same input, so a form can show them before it saves.</summary>
+    IReadOnlyList<TemplateValidationError> ValidateDetails(string? name, string? description);
+
     Task<bool> IsNameTakenAsync(string name, Guid? excludeListId = null, CancellationToken cancellationToken = default);
 
     /// <summary>Creates a list. Returns null when the key or the name is already taken.</summary>

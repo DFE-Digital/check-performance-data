@@ -29,6 +29,8 @@ public sealed class EmailTemplatesAdminControllerTests
 
     public EmailTemplatesAdminControllerTests()
     {
+        _templates.ValidateDetails(Arg.Any<string?>(), Arg.Any<string?>())
+            .Returns(call => EmailTemplateDetailsRules.Validate(call.ArgAt<string?>(0), call.ArgAt<string?>(1)));
         _currentUser.UserId.Returns("admin-1");
         // The schedule extras come from the service (tested there). The default here is a context
         // worked out from the version, with no warning.

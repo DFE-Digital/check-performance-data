@@ -32,9 +32,6 @@ public sealed class MailingListAdminController(
     public const string KeyReservedMessage = "'new' cannot be used as a key. Choose a different key.";
     public const string KeyEmptyMessage = "Enter a key using letters and numbers, for example ks4-updates";
     public const string KeyTooLongMessage = "Key must be 100 characters or fewer";
-    public const string NameRequiredMessage = "Enter a name for the list";
-    public const string NameTooLongMessage = "Name must be 200 characters or fewer";
-    public const string DescriptionTooLongMessage = "Description must be 1,000 characters or fewer";
 
     public static string NameTakenMessage(string name) =>
         $"Another list is already called '{name}'. Enter a different name.";
@@ -201,6 +198,13 @@ public sealed class MailingListAdminController(
         var saved = await lists.UpdateAsync(
             summary.Id, form.Name!.Trim(), form.Description, currentUser.UserId,
             form.NameCollection, cancellationToken);
+        if (saved == MailingListUpdateResult.Invalid)
+        {
+            ValidateNameAndDescription(form);
+            form.Key = summary.Key;
+            return View("Edit", form);
+        }
+
         if (saved == MailingListUpdateResult.NameTaken)
         {
             ModelState.AddModelError(nameof(form.Name), NameTakenMessage(form.Name.Trim()));
@@ -318,20 +322,14 @@ public sealed class MailingListAdminController(
         }
     }
 
+    // The service owns the name and description rules; the form shows what it reports.
     private void ValidateNameAndDescription(MailingListFormViewModel form)
     {
-        if (string.IsNullOrWhiteSpace(form.Name))
+        foreach (var error in lists.ValidateDetails(form.Name, form.Description))
         {
-            ModelState.AddModelError(nameof(form.Name), NameRequiredMessage);
-        }
-        else if (form.Name.Trim().Length > 200)
-        {
-            ModelState.AddModelError(nameof(form.Name), NameTooLongMessage);
-        }
-
-        if (form.Description is { Length: > 1000 })
-        {
-            ModelState.AddModelError(nameof(form.Description), DescriptionTooLongMessage);
+            ModelState.AddModelError(
+                error.Field == MailingListDetailsRules.NameField ? nameof(form.Name) : nameof(form.Description),
+                error.Message);
         }
     }
 

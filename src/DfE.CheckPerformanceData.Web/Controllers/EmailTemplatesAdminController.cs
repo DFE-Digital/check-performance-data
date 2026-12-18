@@ -40,7 +40,7 @@ public sealed class EmailTemplatesAdminController(
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> Create(string? name, string? description, string? trigger, CancellationToken cancellationToken)
     {
-        var errors = ValidateNameAndDescription(name, description);
+        var errors = templates.ValidateDetails(name, description).ToList();
         if (string.IsNullOrWhiteSpace(trigger) || EmailTemplateCatalogue.ForTrigger(trigger) is null)
         {
             errors.Add(new TemplateValidationError("Trigger", "Select what this email is for"));
@@ -195,7 +195,7 @@ public sealed class EmailTemplatesAdminController(
     public async Task<IActionResult> SaveDetails(Guid id, string? name, string? description, CancellationToken cancellationToken)
     {
         if (await RefuseIfArchivedAsync(id, cancellationToken) is { } archived) return archived;
-        var errors = ValidateNameAndDescription(name, description);
+        var errors = templates.ValidateDetails(name, description).ToList();
         if (errors.Count > 0)
         {
             var detail = await templates.GetDetailAsync(id, cancellationToken);
@@ -643,20 +643,6 @@ public sealed class EmailTemplatesAdminController(
             Errors = errors ?? [],
             NoSuccessorWarning = context.NoSuccessorWarning
         };
-    }
-
-    private static List<TemplateValidationError> ValidateNameAndDescription(string? name, string? description)
-    {
-        var errors = new List<TemplateValidationError>();
-        if (string.IsNullOrWhiteSpace(name)) errors.Add(new TemplateValidationError("Name", "Enter a name"));
-        else if (name.Trim().Length > 200) errors.Add(new TemplateValidationError("Name", "Name must be 200 characters or fewer"));
-
-        if (description is { Length: > 1000 })
-        {
-            errors.Add(new TemplateValidationError("Description", "Description must be 1,000 characters or fewer"));
-        }
-
-        return errors;
     }
 
     private static string? NullIfBlank(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();

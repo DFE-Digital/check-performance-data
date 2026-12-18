@@ -10,13 +10,14 @@ namespace DfE.CheckPerformanceData.Infrastructure.Notify;
 // entered, or the sending switch, takes effect on the very next send with no restart. Nothing
 // here throws, because every caller is a public form or a background job for which a Notify
 // outage must not become an error page or a lost row.
-public sealed class NotificationMailer : INotificationMailer
+public sealed class NotificationMailer(
+    INotifyRuntime runtime,
+    IOptions<NotifySettings> settings,
+    IEmailTemplateService templates,
+    IEmailLog emailLog,
+    ILogger<NotificationMailer> logger) : INotificationMailer
 {
-    private readonly INotifyRuntime _runtime;
-    private readonly NotifySettings _settings;
-    private readonly IEmailTemplateService _templates;
-    private readonly IEmailLog _emailLog;
-    private readonly ILogger<NotificationMailer> _logger;
+    private readonly NotifySettings _settings = settings.Value;
 
     // The email log's labels for this mailer's two templates. The list confirmation fallback has no
     // subject of its own (the interim Notify template holds it), so its rows carry this label.
@@ -29,20 +30,6 @@ public sealed class NotificationMailer : INotificationMailer
     private const string PageFollowClientReference = EmailLogTemplateKeys.PageFollowConfirmationReference;
     private const string PageFollowWelcomeClientReference = EmailLogTemplateKeys.PageFollowWelcomeReference;
 
-    public NotificationMailer(
-        INotifyRuntime runtime,
-        IOptions<NotifySettings> settings,
-        IEmailTemplateService templates,
-        IEmailLog emailLog,
-        ILogger<NotificationMailer> logger)
-    {
-        _runtime = runtime;
-        _settings = settings.Value;
-        _templates = templates;
-        _emailLog = emailLog;
-        _logger = logger;
-    }
-
     public async Task<DirectSendResult> SendListConfirmationAsync(
         string email, string listName, string confirmUrl, SubscriberNames? names = null,
         CancellationToken cancellationToken = default)
@@ -51,7 +38,7 @@ public sealed class NotificationMailer : INotificationMailer
 
         // The CMS template, once an administrator has published it, is what actually gets sent —
         // the confirmation email is authored in the admin area rather than hard-coded here.
-        var rendered = await _templates.RenderPublishedAsync(
+        var rendered = await templates.RenderPublishedAsync(
             EmailTemplateCatalogue.ListSignupConfirmationKey,
             new Dictionary<string, string?>
             {
@@ -75,7 +62,7 @@ public sealed class NotificationMailer : INotificationMailer
             if (!rendered.IsSendable)
             {
                 var rejected = string.Join(", ", rendered.RejectedLinks);
-                _logger.LogWarning(
+                logger.LogWarning(
                     "The published mailing-list confirmation template rejected a link ({RejectedLinks}); " +
                     "no email was sent.", rejected);
                 await RecordListConfirmationAsync(
@@ -128,14 +115,14 @@ public sealed class NotificationMailer : INotificationMailer
         // email that never went. A resend from the email log mints a live one.
         var values = PageChangedEmailValues.ForWelcome(
             pageTitle, pagePath, EmailLinkRedaction.UnsubscribePath(EmailLinkRedaction.Marker), _settings.LinkBaseUrl);
-        return _emailLog.TryRecordAsync(
+        return emailLog.TryRecordAsync(
             new EmailLogRecord(
                 EmailLogSource.Module, PageFollowWelcomeTemplateKey, email, "Page follow welcome",
                 TemplateId: null,
                 EmailLogRecording.Snapshot(values.ToDictionary(kv => kv.Key, kv => (object)(kv.Value ?? string.Empty))),
                 PageFollowWelcomeClientReference, UnsubscribeUrl: values.GetValueOrDefault("UnsubscribeUrl"),
                 EmailLogOutcome.NotSent, NotifyMockReasonSentence.For(reason), NotifyMessageId: null),
-            _logger);
+            logger);
     }
 
     public async Task<EmailResendResult> ResendPageFollowWelcomeAsync(
@@ -152,7 +139,7 @@ public sealed class NotificationMailer : INotificationMailer
     private async Task<(DirectSendResult Direct, EmailResendResult Result)> SendPageFollowWelcomeCoreAsync(
         string email, Dictionary<string, string?> values, CancellationToken cancellationToken)
     {
-        var rendered = await _templates.RenderPublishedAsync(
+        var rendered = await templates.RenderPublishedAsync(
             EmailTemplateCatalogue.PageFollowWelcomeKey, values, cancellationToken);
 
         // The template is seeded at start-up, so this is reached only when an administrator has
@@ -168,15 +155,15 @@ public sealed class NotificationMailer : INotificationMailer
         var unsubscribeUrl = values.GetValueOrDefault("UnsubscribeUrl");
         if (notSent is not null)
         {
-            _logger.LogWarning("A page follow welcome was not sent: {Reason}", notSent);
-            await _emailLog.TryRecordAsync(
+            logger.LogWarning("A page follow welcome was not sent: {Reason}", notSent);
+            await emailLog.TryRecordAsync(
                 new EmailLogRecord(
                     EmailLogSource.Module, PageFollowWelcomeTemplateKey, email, "Page follow welcome",
                     TemplateId: null,
                     EmailLogRecording.Snapshot(values.ToDictionary(kv => kv.Key, kv => (object)(kv.Value ?? string.Empty))),
                     PageFollowWelcomeClientReference, UnsubscribeUrl: unsubscribeUrl,
                     EmailLogOutcome.NotSent, notSent, NotifyMessageId: null),
-                _logger);
+                logger);
             return (DirectSendResult.NotSent, new EmailResendResult(EmailLogOutcome.NotSent, notSent));
         }
 
@@ -201,7 +188,7 @@ public sealed class NotificationMailer : INotificationMailer
     private async Task<(DirectSendResult Direct, EmailResendResult Result)> SendPageFollowConfirmationCoreAsync(
         string email, Dictionary<string, string?> values, CancellationToken cancellationToken)
     {
-        var rendered = await _templates.RenderPublishedAsync(
+        var rendered = await templates.RenderPublishedAsync(
             EmailTemplateCatalogue.PageFollowConfirmationKey, values, cancellationToken);
 
         // The template is seeded at start-up, so this is reached only when an administrator has
@@ -216,14 +203,14 @@ public sealed class NotificationMailer : INotificationMailer
 
         if (notSent is not null)
         {
-            _logger.LogWarning("A page follow confirmation was not sent: {Reason}", notSent);
-            await _emailLog.TryRecordAsync(
+            logger.LogWarning("A page follow confirmation was not sent: {Reason}", notSent);
+            await emailLog.TryRecordAsync(
                 new EmailLogRecord(
                     EmailLogSource.Module, PageFollowConfirmationTemplateKey, email, "Page follow confirmation",
                     TemplateId: null,
                     EmailLogRecording.Snapshot(values.ToDictionary(kv => kv.Key, kv => (object)(kv.Value ?? string.Empty))),
                     PageFollowClientReference, UnsubscribeUrl: null, EmailLogOutcome.NotSent, notSent, NotifyMessageId: null),
-                _logger);
+                logger);
             return (DirectSendResult.NotSent, new EmailResendResult(EmailLogOutcome.NotSent, notSent));
         }
 
@@ -275,7 +262,7 @@ public sealed class NotificationMailer : INotificationMailer
         // A resend behaves as a first send would now: once a CMS template is published, it goes
         // through that template, even when the row was logged on the fallback path. The names were
         // not stored with the row, so they are left empty.
-        var rendered = await _templates.RenderPublishedAsync(
+        var rendered = await templates.RenderPublishedAsync(
             EmailTemplateCatalogue.ListSignupConfirmationKey,
             new Dictionary<string, string?>
             {
@@ -316,16 +303,16 @@ public sealed class NotificationMailer : INotificationMailer
         string email, Dictionary<string, object> personalisation, CancellationToken cancellationToken)
     {
         var templateId = _settings.ListSignupConfirmTemplateId;
-        var channel = await _runtime.GetChannelAsync(NotifyChannelPurpose.Delivery, cancellationToken);
+        var channel = await runtime.GetChannelAsync(NotifyChannelPurpose.Delivery, cancellationToken);
 
         if (!channel.IsMocked
-            && (await _runtime.GetStateAsync(cancellationToken)).KeySource == ValueSource.Admin)
+            && (await runtime.GetStateAsync(cancellationToken)).KeySource == ValueSource.Admin)
         {
             const string adminKeyDetail =
                 "This email uses the built-in template, which belongs to the service in the app settings. " +
                 "It cannot be sent while a different Notify key is in use. Publish the mailing list " +
                 "confirmation template, or remove the Notify key saved in the admin settings.";
-            _logger.LogWarning(
+            logger.LogWarning(
                 "A mailing-list confirmation was not sent: the built-in template belongs to the configured " +
                 "Notify service, but an admin-entered key is in use.");
             await RecordListConfirmationAsync(
@@ -335,14 +322,14 @@ public sealed class NotificationMailer : INotificationMailer
 
         if (channel.IsMocked)
         {
-            _logger.LogInformation(
+            logger.LogInformation(
                 "Mailing-list confirmation for {ListName} logged, not sent ({Reason}).",
                 personalisation.GetValueOrDefault("list name"), channel.MockReason);
         }
 
         if (string.IsNullOrWhiteSpace(templateId))
         {
-            _logger.LogWarning(
+            logger.LogWarning(
                 "No GOV.UK Notify template is configured for mailing-list confirmations; no email " +
                 "was sent. Set Notify:ListSignupConfirmTemplateId.");
             const string detail =
@@ -380,7 +367,7 @@ public sealed class NotificationMailer : INotificationMailer
         {
             // The exception is not passed to the logger: its message can hold the address. The type and a
             // masked message are enough to start an investigation.
-            _logger.LogError(
+            logger.LogError(
                 "Failed to send a mailing-list confirmation email. {ExceptionType}: {Error}",
                 ex.GetType().Name, SendErrorText.Redact(ex.Message));
             var detail = EmailLogRecording.FailureDetail(ex);
@@ -394,12 +381,12 @@ public sealed class NotificationMailer : INotificationMailer
     private Task RecordListConfirmationAsync(
         string email, string? templateId, Dictionary<string, object> personalisation,
         EmailLogOutcome outcome, string? detail, string? messageId) =>
-        _emailLog.TryRecordAsync(
+        emailLog.TryRecordAsync(
             new EmailLogRecord(
                 EmailLogSource.Module, ListSignupConfirmationTemplateKey, email, ListSignupConfirmationSubject,
                 templateId, EmailLogRecording.Snapshot(personalisation), ListSignupClientReference,
                 UnsubscribeUrl: null, outcome, detail, messageId),
-            _logger);
+            logger);
 
     public Task<NotifySendOutcome> SendRenderedAsync(
         string email,
@@ -417,7 +404,7 @@ public sealed class NotificationMailer : INotificationMailer
         string email, string subject, string body, string? unsubscribeUrl, string? clientReference,
         CancellationToken cancellationToken)
     {
-        var channel = await _runtime.GetChannelAsync(NotifyChannelPurpose.Delivery, cancellationToken);
+        var channel = await runtime.GetChannelAsync(NotifyChannelPurpose.Delivery, cancellationToken);
         var personalisation = new Dictionary<string, object>
         {
             // Notify shows a subject as plain text, so it is only flattened: one line, no control
@@ -428,12 +415,12 @@ public sealed class NotificationMailer : INotificationMailer
         var absoluteUnsubscribeUrl = string.IsNullOrWhiteSpace(unsubscribeUrl) ? null : Absolute(unsubscribeUrl);
 
         Task Record(EmailLogOutcome outcome, string? detail, string? messageId) =>
-            _emailLog.TryRecordAsync(
+            emailLog.TryRecordAsync(
                 new EmailLogRecord(
                     EmailLogSource.Module, GenericTemplateKey, email, subject, channel.TemplateId,
                     EmailLogRecording.Snapshot(personalisation), clientReference, absoluteUnsubscribeUrl,
                     outcome, detail, messageId),
-                _logger);
+                logger);
 
         try
         {
@@ -473,7 +460,7 @@ public sealed class NotificationMailer : INotificationMailer
 
             // The exception is not passed to the logger: its message can hold the address. The type and a
             // masked message are enough to start an investigation.
-            _logger.LogError(
+            logger.LogError(
                 "GOV.UK Notify rejected a notification send. {ExceptionType}: {Error}",
                 ex.GetType().Name, SendErrorText.Redact(ex.Message));
             await Record(EmailLogOutcome.Failed, EmailLogRecording.DescribeNotifyError(message), messageId: null);
@@ -490,7 +477,7 @@ public sealed class NotificationMailer : INotificationMailer
         {
             // The exception is not passed to the logger: its message can hold the address. The type and a
             // masked message are enough to start an investigation.
-            _logger.LogError(
+            logger.LogError(
                 "GOV.UK Notify rejected the API key. {ExceptionType}: {Error}",
                 ex.GetType().Name, SendErrorText.Redact(ex.Message));
             await Record(EmailLogOutcome.Failed, EmailLogRecording.RejectedKeyDetail, messageId: null);
@@ -504,7 +491,7 @@ public sealed class NotificationMailer : INotificationMailer
         {
             // The exception is not passed to the logger: its message can hold the address. The type and a
             // masked message are enough to start an investigation.
-            _logger.LogError(
+            logger.LogError(
                 "Failed to send a notification email. {ExceptionType}: {Error}",
                 ex.GetType().Name, SendErrorText.Redact(ex.Message));
             var detail = EmailLogRecording.FailureDetail(ex);
@@ -525,7 +512,7 @@ public sealed class NotificationMailer : INotificationMailer
 
         // Notify altered something we thought was safe. Naming the fields (not just a count) is
         // what makes this a working canary on the escaper: which field changed says what to look at.
-        _logger.LogWarning(
+        logger.LogWarning(
             "GOV.UK Notify sanitised {Fields} on an outgoing notification; the interpolation escaper " +
             "let something through.",
             string.Join(", ", response.SanitisedContent.Keys.OrderBy(k => k, StringComparer.Ordinal)));

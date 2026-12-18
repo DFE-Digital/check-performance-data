@@ -22,7 +22,9 @@ namespace DfE.CheckPerformanceData.Persistence.Notifications;
 // Suppressed-address counts go through AddressSuppression, the one definition of "may this address
 // be emailed" already used by the enqueue filter and the mailing-list admin screens — not a row's
 // own SuppressedAtUtc flag, which double-counts an address held across more than one subscriber row.
-public sealed class NotificationStatsService : INotificationStatsService
+public sealed class NotificationStatsService(
+    IPortalDbContext dbContext,
+    TimeProvider? timeProvider = null) : INotificationStatsService
 {
     // Internal, and read directly by NotificationStatsLatencyTests, so the EXPLAIN plan it
     // reviews is always the query this service actually runs rather than a hand-kept copy that
@@ -55,14 +57,7 @@ public sealed class NotificationStatsService : INotificationStatsService
         ORDER BY s.created_at_utc DESC
         """;
 
-    private readonly IPortalDbContext _dbContext;
-    private readonly TimeProvider _timeProvider;
-
-    public NotificationStatsService(IPortalDbContext dbContext, TimeProvider? timeProvider = null)
-    {
-        _dbContext = dbContext;
-        _timeProvider = timeProvider ?? TimeProvider.System;
-    }
+    private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
 
     public ResolvedStatsWindow ResolveWindow(string? range, DateTime? from, DateTime? to)
     {
@@ -121,7 +116,7 @@ public sealed class NotificationStatsService : INotificationStatsService
 
         // Address-level, matching the enqueue filter and the mailing-list admin screens: an address
         // held across more than one subscriber row must not be counted twice.
-        var suppressed = await AddressSuppression.SuppressedEmails(_dbContext).CountAsync(ct);
+        var suppressed = await AddressSuppression.SuppressedEmails(dbContext).CountAsync(ct);
 
         return new NotificationStatsTiles(
             subscribers, pageWatches, listMemberships, sendsLast30, cancelledSendsLast30,
@@ -351,7 +346,7 @@ public sealed class NotificationStatsService : INotificationStatsService
     public async Task<IReadOnlyList<WatchedPageRow>> GetMostWatchedPagesAsync(
         int limit, CancellationToken ct = default)
     {
-        var counts = await _dbContext.PageSubscriptions
+        var counts = await dbContext.PageSubscriptions
             .GroupBy(p => p.PageNodeId)
             .Select(g => new { PageNodeId = g.Key, Count = g.Count() })
             .OrderByDescending(x => x.Count)
@@ -362,7 +357,7 @@ public sealed class NotificationStatsService : INotificationStatsService
         if (counts.Count == 0) return [];
 
         var ids = counts.Select(c => c.PageNodeId).ToList();
-        var nodes = await _dbContext.PageNodes
+        var nodes = await dbContext.PageNodes
             .IgnoreQueryFilters()
             .Where(n => ids.Contains(n.Id))
             .Select(n => new { n.Id, n.Title, n.Path, n.DeletedDate })
@@ -378,7 +373,7 @@ public sealed class NotificationStatsService : INotificationStatsService
     {
         var d30 = _timeProvider.GetUtcNow().UtcDateTime.AddDays(-30);
 
-        return await _dbContext.MailingLists
+        return await dbContext.MailingLists
             .Select(l => new
             {
                 l.Id,
@@ -400,7 +395,7 @@ public sealed class NotificationStatsService : INotificationStatsService
     // that send's period, which is "no longer held", not "nothing happened".
     public async Task<DateTime?> GetRecipientDataPurgedBeforeAsync(
         NotificationStatsWindow window, CancellationToken ct = default) =>
-        await _dbContext.NotificationSends
+        await dbContext.NotificationSends
             .Where(s => s.RecipientsPurgedAtUtc != null
                 && s.CreatedAtUtc >= window.FromUtc && s.CreatedAtUtc < window.ToUtc)
             .MaxAsync(s => (DateTime?)s.CreatedAtUtc, ct);
@@ -439,7 +434,7 @@ public sealed class NotificationStatsService : INotificationStatsService
         if (sends.Count == 0) return [];
 
         var sendIds = sends.Select(s => s.Id).ToList();
-        var breakdownByStatus = await _dbContext.NotificationSendRecipients
+        var breakdownByStatus = await dbContext.NotificationSendRecipients
             .Where(r => sendIds.Contains(r.NotificationSendId))
             .GroupBy(r => new { r.NotificationSendId, r.Status, r.DeliveryStatus, r.SkipReason })
             .Select(g => new
@@ -447,10 +442,10 @@ public sealed class NotificationStatsService : INotificationStatsService
                 g.Key.NotificationSendId, g.Key.Status, g.Key.DeliveryStatus, g.Key.SkipReason, Count = g.Count()
             })
             .ToListAsync(ct);
-        var heldWaitingBySend = await HeldChangesWaiting.CountBySendAsync(_dbContext, sendIds, ct);
+        var heldWaitingBySend = await HeldChangesWaiting.CountBySendAsync(dbContext, sendIds, ct);
 
         var pageIds = sends.Where(s => s.PageNodeId is not null).Select(s => s.PageNodeId!.Value).ToList();
-        var pageTitles = await _dbContext.PageNodes
+        var pageTitles = await dbContext.PageNodes
             .IgnoreQueryFilters()
             .Where(n => pageIds.Contains(n.Id))
             .Select(n => new { n.Id, n.Title })
@@ -600,7 +595,7 @@ public sealed class NotificationStatsService : INotificationStatsService
         Action<NpgsqlCommand> bindParameters,
         Action<NpgsqlDataReader> readRow)
     {
-        var connection = (NpgsqlConnection)_dbContext.Database.GetDbConnection();
+        var connection = (NpgsqlConnection)dbContext.Database.GetDbConnection();
         var opened = false;
         if (connection.State != ConnectionState.Open)
         {

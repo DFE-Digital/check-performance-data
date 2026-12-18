@@ -17,19 +17,14 @@ namespace DfE.CheckPerformanceData.Infrastructure.Notify;
 /// Registered per scope. The outbox opens one scope for each pass, so a pass reads each reference
 /// once, however many of its rows need the answer. A failed read is not kept.
 /// </summary>
-public sealed class NotifyAcceptedLookup : INotifyAcceptedLookup
+public sealed class NotifyAcceptedLookup(
+    INotifyRuntime runtime) : INotifyAcceptedLookup
 {
     // Stops a reference that never ends from turning into an endless read. 200 pages is 50,000
     // emails, far more than one send holds.
     public const int MaxPages = 200;
 
-    private readonly INotifyRuntime _runtime;
     private readonly Dictionary<string, IReadOnlyList<NotifyMessageStatus>> _read = new(StringComparer.Ordinal);
-
-    public NotifyAcceptedLookup(INotifyRuntime runtime)
-    {
-        _runtime = runtime;
-    }
 
     public async Task<NotifyAcceptedMessage?> FindAcceptedAsync(
         string clientReference, string email, CancellationToken cancellationToken = default)
@@ -53,7 +48,7 @@ public sealed class NotifyAcceptedLookup : INotifyAcceptedLookup
     private async Task<IReadOnlyList<NotifyMessageStatus>> ReadAllAsync(
         string clientReference, CancellationToken cancellationToken)
     {
-        var channel = await _runtime.GetChannelAsync(NotifyChannelPurpose.Status, cancellationToken);
+        var channel = await runtime.GetChannelAsync(NotifyChannelPurpose.Status, cancellationToken);
         var client = channel.StatusClient ?? throw new NotifyStatusUnavailableException();
 
         var all = new List<NotifyMessageStatus>();

@@ -10,25 +10,16 @@ namespace DfE.CheckPerformanceData.RulesEngineWorker.Maintenance;
 /// half of that promise. Safe to run on every worker at once: each run deletes the same rows or
 /// none. Same loop and two-overload shape as <see cref="EmailLogRetentionJob"/>.
 /// </summary>
-public sealed class LapsedSubscriberPurgeJob : BackgroundService
+public sealed class LapsedSubscriberPurgeJob(
+    IServiceScopeFactory scopeFactory,
+    ILogger<LapsedSubscriberPurgeJob> logger,
+    TimeSpan? interval = null) : BackgroundService
 {
     /// <summary>How long a row with nothing to send is kept after its last activity. The privacy
     /// notice names this number: change both together.</summary>
     public const int RetentionDays = 30;
 
-    private readonly IServiceScopeFactory _scopeFactory;
-    private readonly ILogger<LapsedSubscriberPurgeJob> _logger;
-    private readonly TimeSpan _interval;
-
-    public LapsedSubscriberPurgeJob(
-        IServiceScopeFactory scopeFactory,
-        ILogger<LapsedSubscriberPurgeJob> logger,
-        TimeSpan? interval = null)
-    {
-        _scopeFactory = scopeFactory;
-        _logger = logger;
-        _interval = interval ?? TimeSpan.FromHours(24);
-    }
+    private readonly TimeSpan _interval = interval ?? TimeSpan.FromHours(24);
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -38,7 +29,7 @@ public sealed class LapsedSubscriberPurgeJob : BackgroundService
         {
             try
             {
-                await using var scope = _scopeFactory.CreateAsyncScope();
+                await using var scope = scopeFactory.CreateAsyncScope();
                 await RunOnceAsync(scope.ServiceProvider, stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
@@ -47,7 +38,7 @@ public sealed class LapsedSubscriberPurgeJob : BackgroundService
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Lapsed subscriber purge tick failed.");
+                logger.LogError(ex, "Lapsed subscriber purge tick failed.");
             }
 
             try
@@ -78,7 +69,7 @@ public sealed class LapsedSubscriberPurgeJob : BackgroundService
         var deleted = await purge.PurgeAsync(cutoff, cancellationToken);
         if (deleted > 0)
         {
-            _logger.LogInformation(
+            logger.LogInformation(
                 "Deleted {Subscribers} subscribers with no email updates and no activity for {RetentionDays} days.",
                 deleted, RetentionDays);
         }

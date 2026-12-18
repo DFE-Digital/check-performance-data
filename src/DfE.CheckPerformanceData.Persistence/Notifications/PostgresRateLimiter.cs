@@ -19,18 +19,12 @@ namespace DfE.CheckPerformanceData.Persistence.Notifications;
 // A key can name an email address or a client IP, so the table holds an HMAC of the key with the
 // service's recipient-hash secret, never the key or a plain hash of it. A plain hash of an IP or a
 // common address is reversed by guessing.
-public sealed class PostgresRateLimiter : IRateLimiter
+public sealed class PostgresRateLimiter(
+    IPortalDbContext dbContext,
+    IRecipientHasher hasher,
+    TimeProvider? clock = null) : IRateLimiter
 {
-    private readonly IPortalDbContext _dbContext;
-    private readonly IRecipientHasher _hasher;
-    private readonly TimeProvider _clock;
-
-    public PostgresRateLimiter(IPortalDbContext dbContext, IRecipientHasher hasher, TimeProvider? clock = null)
-    {
-        _dbContext = dbContext;
-        _hasher = hasher;
-        _clock = clock ?? TimeProvider.System;
-    }
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
 
     public async Task<RateLimitDecision> AcquireAsync(
         string key, int limit, TimeSpan window, CancellationToken cancellationToken = default)
@@ -43,13 +37,13 @@ public sealed class PostgresRateLimiter : IRateLimiter
         if (limit <= 0) return new RateLimitDecision(true, 0, now, now);
 
         var cutoff = now - window;
-        var hashed = await _hasher.HashAsync(key, cancellationToken);
+        var hashed = await hasher.HashAsync(key, cancellationToken);
 
         // Counting continues past the limit deliberately: someone who keeps hammering should not
         // slide back under it the moment their earliest attempt ages out.
         // ToListAsync rather than SingleAsync: an INSERT ... RETURNING is not composable, and
         // SingleAsync would wrap it in a subquery with a LIMIT, which Postgres rejects.
-        var rows = await _dbContext.Database
+        var rows = await dbContext.Database
             .SqlQuery<RateLimitRow>($"""
                 INSERT INTO notification_rate_limits (key, window_start_utc, count)
                 VALUES ({hashed}, {now}, 1)
@@ -77,8 +71,8 @@ public sealed class PostgresRateLimiter : IRateLimiter
 
     public async Task ForgetAsync(string key, CancellationToken cancellationToken = default)
     {
-        var hashed = await _hasher.HashAsync(key, cancellationToken);
-        await _dbContext.Database.ExecuteSqlInterpolatedAsync(
+        var hashed = await hasher.HashAsync(key, cancellationToken);
+        await dbContext.Database.ExecuteSqlInterpolatedAsync(
             $"DELETE FROM notification_rate_limits WHERE key = {hashed}", cancellationToken);
     }
 

@@ -14,23 +14,15 @@ namespace DfE.CheckPerformanceData.Persistence.Notifications;
 /// reaches the database — and every change is written as its own explicit AuditEntry with no key
 /// material in it, because the row itself is excluded from PortalDbContext's automatic audit.
 /// </summary>
-public sealed class NotifyServiceSettingsStore : INotifyServiceSettingsStore
+public sealed class NotifyServiceSettingsStore(
+    IPortalDbContext dbContext,
+    IDataProtectionProvider dataProtection,
+    TimeProvider clock) : INotifyServiceSettingsStore
 {
     private const string ProtectorName = "DfE.CheckPerformanceData.Notify.ApiKey.v1";
     private const short RowId = 1;
     private const string AuditEntityType = "NotifyServiceSettings";
 
-    private readonly IPortalDbContext _dbContext;
-    private readonly IDataProtectionProvider _dataProtection;
-    private readonly TimeProvider _clock;
-
-    public NotifyServiceSettingsStore(
-        IPortalDbContext dbContext, IDataProtectionProvider dataProtection, TimeProvider clock)
-    {
-        _dbContext = dbContext;
-        _dataProtection = dataProtection;
-        _clock = clock;
-    }
 
     public async Task<NotifyServiceSettingsSnapshot> GetAsync(CancellationToken cancellationToken = default)
     {
@@ -52,7 +44,7 @@ public sealed class NotifyServiceSettingsStore : INotifyServiceSettingsStore
     // A projection, not the tracked row: a row already loaded in this scope would give back the
     // value it had then, and the outbox asks this to see a switch made since.
     public Task<bool> IsSendingEnabledAsync(CancellationToken cancellationToken = default) =>
-        _dbContext.NotifyServiceSettings
+        dbContext.NotifyServiceSettings
             .Where(x => x.Id == RowId)
             .Select(x => x.SendingEnabled)
             .SingleAsync(cancellationToken);
@@ -69,9 +61,9 @@ public sealed class NotifyServiceSettingsStore : INotifyServiceSettingsStore
         if (row.Version != expectedVersion) return NotifySettingsSaveResult.Conflict(row.Version);
 
         var replacedLast4 = row.ApiKeyLast4;
-        var now = _clock.GetUtcNow().UtcDateTime;
+        var now = clock.GetUtcNow().UtcDateTime;
 
-        row.ApiKeyProtected = _dataProtection.CreateProtector(ProtectorName).Protect(rawApiKey.Trim());
+        row.ApiKeyProtected = dataProtection.CreateProtector(ProtectorName).Protect(rawApiKey.Trim());
         row.ApiKeyName = parts!.Name;
         row.ApiKeyLast4 = parts.Last4;
         row.ApiKeySetAtUtc = now;
@@ -90,7 +82,7 @@ public sealed class NotifyServiceSettingsStore : INotifyServiceSettingsStore
         if (row.Version != expectedVersion) return NotifySettingsSaveResult.Conflict(row.Version);
 
         var removedLast4 = row.ApiKeyLast4;
-        var now = _clock.GetUtcNow().UtcDateTime;
+        var now = clock.GetUtcNow().UtcDateTime;
 
         row.ApiKeyProtected = null;
         row.ApiKeyName = null;
@@ -112,7 +104,7 @@ public sealed class NotifyServiceSettingsStore : INotifyServiceSettingsStore
 
         var templateGuid = ParseOrNull(genericEmailTemplateId);
         var replyToGuid = ParseOrNull(replyToId);
-        var now = _clock.GetUtcNow().UtcDateTime;
+        var now = clock.GetUtcNow().UtcDateTime;
 
         var payload = JsonSerializer.Serialize(new
         {
@@ -132,7 +124,7 @@ public sealed class NotifyServiceSettingsStore : INotifyServiceSettingsStore
         var row = await RowAsync(cancellationToken);
         if (row.Version != expectedVersion) return NotifySettingsSaveResult.Conflict(row.Version);
 
-        var now = _clock.GetUtcNow().UtcDateTime;
+        var now = clock.GetUtcNow().UtcDateTime;
         row.SendingEnabled = enabled;
 
         return await SaveAsync(
@@ -148,7 +140,7 @@ public sealed class NotifyServiceSettingsStore : INotifyServiceSettingsStore
         row.UpdatedBy = userId;
         row.Version += 1;
 
-        _dbContext.AuditEntries.Add(new AuditEntry
+        dbContext.AuditEntries.Add(new AuditEntry
         {
             EntityType = AuditEntityType,
             EntityId = RowId.ToString(),
@@ -160,7 +152,7 @@ public sealed class NotifyServiceSettingsStore : INotifyServiceSettingsStore
 
         try
         {
-            await _dbContext.SaveChangesAsync(cancellationToken);
+            await dbContext.SaveChangesAsync(cancellationToken);
         }
         catch (DbUpdateConcurrencyException)
         {
@@ -168,8 +160,8 @@ public sealed class NotifyServiceSettingsStore : INotifyServiceSettingsStore
             // the version we loaded in its WHERE clause and matched zero rows, so nothing here
             // was written — re-read to report the version the caller should retry against. The
             // refused change and its audit entry must not stay tracked for the next save.
-            _dbContext.ChangeTracker.RejectPendingChanges();
-            var current = await _dbContext.NotifyServiceSettings.AsNoTracking()
+            dbContext.ChangeTracker.RejectPendingChanges();
+            var current = await dbContext.NotifyServiceSettings.AsNoTracking()
                 .Select(x => x.Version)
                 .SingleAsync(cancellationToken);
             return NotifySettingsSaveResult.Conflict(current);
@@ -179,7 +171,7 @@ public sealed class NotifyServiceSettingsStore : INotifyServiceSettingsStore
     }
 
     private async Task<NotifyServiceSettingsRow> RowAsync(CancellationToken cancellationToken) =>
-        await _dbContext.NotifyServiceSettings.SingleAsync(x => x.Id == RowId, cancellationToken);
+        await dbContext.NotifyServiceSettings.SingleAsync(x => x.Id == RowId, cancellationToken);
 
     private static Guid? ParseOrNull(string? value) =>
         string.IsNullOrWhiteSpace(value) ? null : Guid.Parse(value);

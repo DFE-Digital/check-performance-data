@@ -12,7 +12,8 @@ namespace DfE.CheckPerformanceData.Persistence.Notifications;
 //
 // The first two addresses deliberately match GOV.UK Notify's own test-key simulator exactly, so the
 // same local recipe works unchanged against a real test API key.
-public sealed class FakeNotifyDeliveryStatusClient : INotifyDeliveryStatusClient
+public sealed class FakeNotifyDeliveryStatusClient(
+    IPortalDbContext dbContext) : INotifyDeliveryStatusClient
 {
     private const int PageSize = 250;
 
@@ -23,12 +24,6 @@ public sealed class FakeNotifyDeliveryStatusClient : INotifyDeliveryStatusClient
     // exercising the re-queue path locally.
     private const string TechnicalFailureAddress = "technical-fail@simulator.notify";
 
-    private readonly IPortalDbContext _dbContext;
-
-    public FakeNotifyDeliveryStatusClient(IPortalDbContext dbContext)
-    {
-        _dbContext = dbContext;
-    }
 
     public async Task<NotifyStatusPage> GetEmailStatusesByReferenceAsync(
         string reference, string? olderThanId, CancellationToken cancellationToken = default)
@@ -41,7 +36,7 @@ public sealed class FakeNotifyDeliveryStatusClient : INotifyDeliveryStatusClient
         // and a mixed send (only possible if a key was added or removed on a UseFake host
         // partway through it) must not have its real rows reported as delivered by a fake that
         // never actually sent them — see RoutingNotifyDeliveryStatusClient.
-        var rows = await _dbContext.NotificationSendRecipients
+        var rows = await dbContext.NotificationSendRecipients
             .Where(r => r.NotificationSendId == sendId && r.NotifyMessageId != null && r.Mocked)
             .Select(r => new
             {
@@ -91,7 +86,7 @@ public sealed class FakeNotifyDeliveryStatusClient : INotifyDeliveryStatusClient
     public async Task<NotifyMessageStatus?> GetEmailStatusByIdAsync(
         string notifyId, CancellationToken cancellationToken = default)
     {
-        var row = await _dbContext.EmailLogEntries
+        var row = await dbContext.EmailLogEntries
             .Where(e => e.NotifyMessageId == notifyId)
             .Select(e => new { e.Recipient, e.CreatedAtUtc })
             .FirstOrDefaultAsync(cancellationToken);

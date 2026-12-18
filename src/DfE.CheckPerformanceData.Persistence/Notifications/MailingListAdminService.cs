@@ -17,16 +17,11 @@ namespace DfE.CheckPerformanceData.Persistence.Notifications;
 //
 // The screen and the export share one filtered, ordered query (Filtered/Ordered below) so they can
 // never disagree about which rows a filter selects or what order they come back in.
-public sealed class MailingListAdminService : IMailingListAdminService
+public sealed class MailingListAdminService(
+    IPortalDbContext dbContext,
+    TimeProvider? clock = null) : IMailingListAdminService
 {
-    private readonly IPortalDbContext _dbContext;
-    private readonly TimeProvider _clock;
-
-    public MailingListAdminService(IPortalDbContext dbContext, TimeProvider? clock = null)
-    {
-        _dbContext = dbContext;
-        _clock = clock ?? TimeProvider.System;
-    }
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
 
     public async Task<IReadOnlyList<MailingListSummary>> GetAllAsync(
         CancellationToken cancellationToken = default)
@@ -59,12 +54,12 @@ public sealed class MailingListAdminService : IMailingListAdminService
         if (MailingListKey.IsReserved(normalised) || normalised.Length > MailingListKey.MaxLength) return null;
 
         var id = Guid.NewGuid();
-        var ownsTransaction = _dbContext.Database.CurrentTransaction is null;
+        var ownsTransaction = dbContext.Database.CurrentTransaction is null;
         try
         {
-            var created = await _dbContext.ExecuteInTransactionAsync(async () =>
+            var created = await dbContext.ExecuteInTransactionAsync(async () =>
             {
-                if (ownsTransaction) _dbContext.ChangeTracker.Clear();
+                if (ownsTransaction) dbContext.ChangeTracker.Clear();
 
                 // No unique index holds the name, so two creates in two tabs could both see it
                 // free. The lock makes the name check and the insert one step for every writer.
@@ -73,13 +68,13 @@ public sealed class MailingListAdminService : IMailingListAdminService
                 // Taken keys are refused rather than silently reusing the existing list: two lists
                 // sharing a key would make which one a visitor joined depend on row order.
                 // A deleted list still owns its key, so the check looks past the delete filter.
-                if (await _dbContext.MailingLists.IgnoreQueryFilters().AnyAsync(l => l.Key == normalised, cancellationToken))
+                if (await dbContext.MailingLists.IgnoreQueryFilters().AnyAsync(l => l.Key == normalised, cancellationToken))
                     return false;
 
                 // No two lists share a name, page follower lists included.
                 if (await IsNameTakenAsync(name, null, cancellationToken)) return false;
 
-                _dbContext.MailingLists.Add(new MailingList
+                dbContext.MailingLists.Add(new MailingList
                 {
                     Id = id,
                     Key = normalised,
@@ -90,7 +85,7 @@ public sealed class MailingListAdminService : IMailingListAdminService
                     CreatedAtUtc = _clock.GetUtcNow().UtcDateTime,
                     CreatedBy = userId
                 });
-                await _dbContext.SaveChangesAsync(cancellationToken);
+                await dbContext.SaveChangesAsync(cancellationToken);
                 return true;
             }, cancellationToken);
 
@@ -111,11 +106,11 @@ public sealed class MailingListAdminService : IMailingListAdminService
     }
 
     private Task LockListNamesAsync(CancellationToken cancellationToken) =>
-        ListNameQueries.LockNamesAsync(_dbContext, cancellationToken);
+        ListNameQueries.LockNamesAsync(dbContext, cancellationToken);
 
     public Task<bool> IsNameTakenAsync(
         string name, Guid? excludeListId = null, CancellationToken cancellationToken = default) =>
-        ListNameQueries.IsTakenAsync(_dbContext, name, excludeListId, null, cancellationToken);
+        ListNameQueries.IsTakenAsync(dbContext, name, excludeListId, null, cancellationToken);
 
     public async Task<MailingListUpdateResult> UpdateAsync(
         Guid id, string name, string? description, string? userId,
@@ -124,10 +119,10 @@ public sealed class MailingListAdminService : IMailingListAdminService
     {
         if (string.IsNullOrWhiteSpace(name)) return MailingListUpdateResult.NotFound;
 
-        var ownsTransaction = _dbContext.Database.CurrentTransaction is null;
-        return await _dbContext.ExecuteInTransactionAsync(async () =>
+        var ownsTransaction = dbContext.Database.CurrentTransaction is null;
+        return await dbContext.ExecuteInTransactionAsync(async () =>
         {
-            if (ownsTransaction) _dbContext.ChangeTracker.Clear();
+            if (ownsTransaction) dbContext.ChangeTracker.Clear();
 
             // The same lock as CreateAsync, so a rename and a create cannot both take one name.
             await LockListNamesAsync(cancellationToken);
@@ -139,7 +134,7 @@ public sealed class MailingListAdminService : IMailingListAdminService
         Guid id, string name, string? description, NameCollection nameCollection,
         CancellationToken cancellationToken)
     {
-        var list = await _dbContext.MailingLists.SingleOrDefaultAsync(l => l.Id == id, cancellationToken);
+        var list = await dbContext.MailingLists.SingleOrDefaultAsync(l => l.Id == id, cancellationToken);
         if (list is null) return MailingListUpdateResult.NotFound;
 
         // An unchanged name is always kept, so a list that already shares a name can still be saved.
@@ -155,7 +150,7 @@ public sealed class MailingListAdminService : IMailingListAdminService
         // memberships are untouched, because this call never writes to ListSubscription.
         list.NameCollection = nameCollection;
 
-        await _dbContext.SaveChangesAsync(cancellationToken);
+        await dbContext.SaveChangesAsync(cancellationToken);
         return MailingListUpdateResult.Saved;
     }
 
@@ -164,47 +159,47 @@ public sealed class MailingListAdminService : IMailingListAdminService
     {
         // Loaded and tracked rather than an ExecuteUpdateAsync, so closing or reopening a list goes
         // through the context's own change audit instead of bypassing it.
-        var list = await _dbContext.MailingLists.SingleOrDefaultAsync(l => l.Id == id, cancellationToken);
+        var list = await dbContext.MailingLists.SingleOrDefaultAsync(l => l.Id == id, cancellationToken);
         if (list is null) return;
 
         list.IsActive = isActive;
-        await _dbContext.SaveChangesAsync(cancellationToken);
+        await dbContext.SaveChangesAsync(cancellationToken);
     }
 
     public async Task DeleteAsync(Guid id, string? userId, CancellationToken cancellationToken = default)
     {
-        await _dbContext.ExecuteInTransactionAsync(async () =>
+        await dbContext.ExecuteInTransactionAsync(async () =>
         {
             // Cleared and read inside the delegate, so a retried transaction starts clean.
-            _dbContext.ChangeTracker.Clear();
+            dbContext.ChangeTracker.Clear();
 
             // The row lock comes first. A join or a confirm inserting a membership holds a key-share
             // lock on this row through the foreign key, so the delete waits for it to commit and
             // then removes that membership too, and the count below includes it.
-            var locked = await _dbContext.Database.SqlQuery<int>($"""
+            var locked = await dbContext.Database.SqlQuery<int>($"""
                 SELECT 1 AS "Value" FROM mailing_lists
                 WHERE id = {id} AND deleted_at_utc IS NULL
                 FOR UPDATE
                 """).ToListAsync(cancellationToken);
             if (locked.Count == 0) return;
 
-            var list = await _dbContext.MailingLists.SingleOrDefaultAsync(l => l.Id == id, cancellationToken);
+            var list = await dbContext.MailingLists.SingleOrDefaultAsync(l => l.Id == id, cancellationToken);
             if (list is null) return;
 
             // The memberships hold names, and nothing sends to a deleted list, so they go with it.
             // The ledger records each one as a list deletion, which the statistics do not count
             // as somebody leaving.
-            await _dbContext.Database.ExecuteSqlInterpolatedAsync(
+            await dbContext.Database.ExecuteSqlInterpolatedAsync(
                 $"SELECT set_config('cpd.subscription_change_source', {SubscriptionEventSources.ListDeleted}, true)",
                 cancellationToken);
-            var memberCount = await SubscriptionRemoval.RemoveAsync(_dbContext, _ => true, null, id, cancellationToken, clock: _clock);
+            var memberCount = await SubscriptionRemoval.RemoveAsync(dbContext, _ => true, null, id, cancellationToken, clock: _clock);
 
             list.DeletedAtUtc = _clock.GetUtcNow().UtcDateTime;
             list.DeletedBy = userId;
 
             // Name, key and how many people were on it. Never an address: the audit row is append-only,
             // and the point is a record of what was hidden, not a second copy of who was on it.
-            _dbContext.AuditEntries.Add(new AuditEntry
+            dbContext.AuditEntries.Add(new AuditEntry
             {
                 EntityType = "MailingList",
                 EntityId = id.ToString(),
@@ -220,7 +215,7 @@ public sealed class MailingListAdminService : IMailingListAdminService
                 UserId = userId
             });
 
-            await _dbContext.SaveChangesAsync(cancellationToken);
+            await dbContext.SaveChangesAsync(cancellationToken);
         }, cancellationToken);
     }
 
@@ -259,7 +254,7 @@ public sealed class MailingListAdminService : IMailingListAdminService
     public async Task<MailingListFilterOptions> GetFilterOptionsAsync(
         Guid id, CancellationToken cancellationToken = default)
     {
-        var subscribers = _dbContext.ListSubscriptions
+        var subscribers = dbContext.ListSubscriptions
             .Where(s => s.MailingListId == id)
             .Select(s => s.Subscriber);
 
@@ -311,7 +306,7 @@ public sealed class MailingListAdminService : IMailingListAdminService
         // trade-off: this is the row count at this moment, and a join or leave in the milliseconds
         // before the stream actually runs could make the file differ from it by one row.
         var count = await Filtered(id, filter).CountAsync(cancellationToken);
-        var key = await _dbContext.MailingLists
+        var key = await dbContext.MailingLists
             .Where(l => l.Id == id)
             .Select(l => l.Key)
             .SingleOrDefaultAsync(cancellationToken);
@@ -339,7 +334,7 @@ public sealed class MailingListAdminService : IMailingListAdminService
 
         // No member data in the payload — the point is a record of who looked, not a second copy of
         // what they saw.
-        _dbContext.AuditEntries.Add(new AuditEntry
+        dbContext.AuditEntries.Add(new AuditEntry
         {
             EntityType = "MailingList",
             EntityId = id.ToString(),
@@ -349,7 +344,7 @@ public sealed class MailingListAdminService : IMailingListAdminService
             UserId = userId
         });
 
-        await _dbContext.SaveChangesAsync(cancellationToken);
+        await dbContext.SaveChangesAsync(cancellationToken);
         return count;
     }
 
@@ -360,7 +355,7 @@ public sealed class MailingListAdminService : IMailingListAdminService
         var since7 = now.AddDays(-7);
         var since30 = now.AddDays(-30);
 
-        return _dbContext.MailingLists.Select(l => new MailingListSummary
+        return dbContext.MailingLists.Select(l => new MailingListSummary
         {
             Id = l.Id,
             Key = l.Key,
@@ -371,7 +366,7 @@ public sealed class MailingListAdminService : IMailingListAdminService
             CreatedAtUtc = l.CreatedAtUtc,
             ActiveMembers = l.Subscriptions.Count(s =>
                 s.Subscriber.ConfirmedAtUtc != null
-                && !AddressSuppression.SuppressedEmails(_dbContext).Contains(s.Subscriber.EmailNormalised)),
+                && !AddressSuppression.SuppressedEmails(dbContext).Contains(s.Subscriber.EmailNormalised)),
             UnconfirmedMembers = l.Subscriptions.Count(s => s.Subscriber.ConfirmedAtUtc == null),
             TotalMembers = l.Subscriptions.Count(),
             JoinedLast7Days = l.Subscriptions.Count(s => s.CreatedAtUtc >= since7),
@@ -381,16 +376,16 @@ public sealed class MailingListAdminService : IMailingListAdminService
 
     private IQueryable<ListSubscription> Filtered(Guid id, MailingListMemberFilter filter)
     {
-        var query = _dbContext.ListSubscriptions.Where(s => s.MailingListId == id);
+        var query = dbContext.ListSubscriptions.Where(s => s.MailingListId == id);
 
         query = filter.Status switch
         {
             MailingListMemberStatus.Mailable => query.Where(s =>
                 s.Subscriber.ConfirmedAtUtc != null
-                && !AddressSuppression.SuppressedEmails(_dbContext).Contains(s.Subscriber.EmailNormalised)),
+                && !AddressSuppression.SuppressedEmails(dbContext).Contains(s.Subscriber.EmailNormalised)),
             MailingListMemberStatus.Unconfirmed => query.Where(s => s.Subscriber.ConfirmedAtUtc == null),
             MailingListMemberStatus.Suppressed => query.Where(s =>
-                AddressSuppression.SuppressedEmails(_dbContext).Contains(s.Subscriber.EmailNormalised)),
+                AddressSuppression.SuppressedEmails(dbContext).Contains(s.Subscriber.EmailNormalised)),
             MailingListMemberStatus.All => query,
             _ => query
         };
@@ -464,10 +459,10 @@ public sealed class MailingListAdminService : IMailingListAdminService
             JoinedAtUtc = s.CreatedAtUtc,
             LastSeenAtUtc = s.Subscriber.LastSeenAtUtc,
             Confirmed = s.Subscriber.ConfirmedAtUtc != null,
-            Suppressed = AddressSuppression.SuppressedEmails(_dbContext).Contains(s.Subscriber.EmailNormalised),
+            Suppressed = AddressSuppression.SuppressedEmails(dbContext).Contains(s.Subscriber.EmailNormalised),
             // A deleted page keeps its path, so the filter is off: the row still says where the
             // person joined from.
-            SourcePagePath = _dbContext.PageNodes.IgnoreQueryFilters()
+            SourcePagePath = dbContext.PageNodes.IgnoreQueryFilters()
                 .Where(n => n.Id == s.SourcePageNodeId)
                 .Select(n => "/" + n.Path)
                 .FirstOrDefault()

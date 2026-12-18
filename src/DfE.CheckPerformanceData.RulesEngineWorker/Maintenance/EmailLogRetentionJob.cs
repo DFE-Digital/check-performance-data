@@ -11,21 +11,12 @@ namespace DfE.CheckPerformanceData.RulesEngineWorker.Maintenance;
 /// resending emails that did not go. Mirrors <see cref="DlqRetentionJob"/>'s loop and two-overload
 /// shape so the purge can be driven directly in a test.
 /// </summary>
-public sealed class EmailLogRetentionJob : BackgroundService
+public sealed class EmailLogRetentionJob(
+    IServiceScopeFactory scopeFactory,
+    ILogger<EmailLogRetentionJob> logger,
+    TimeSpan? interval = null) : BackgroundService
 {
-    private readonly IServiceScopeFactory _scopeFactory;
-    private readonly ILogger<EmailLogRetentionJob> _logger;
-    private readonly TimeSpan _interval;
-
-    public EmailLogRetentionJob(
-        IServiceScopeFactory scopeFactory,
-        ILogger<EmailLogRetentionJob> logger,
-        TimeSpan? interval = null)
-    {
-        _scopeFactory = scopeFactory;
-        _logger = logger;
-        _interval = interval ?? TimeSpan.FromHours(1);
-    }
+    private readonly TimeSpan _interval = interval ?? TimeSpan.FromHours(1);
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -35,7 +26,7 @@ public sealed class EmailLogRetentionJob : BackgroundService
         {
             try
             {
-                await using var scope = _scopeFactory.CreateAsyncScope();
+                await using var scope = scopeFactory.CreateAsyncScope();
                 await RunOnceAsync(scope.ServiceProvider, stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
@@ -44,7 +35,7 @@ public sealed class EmailLogRetentionJob : BackgroundService
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Email log retention tick failed.");
+                logger.LogError(ex, "Email log retention tick failed.");
             }
 
             try
@@ -80,7 +71,7 @@ public sealed class EmailLogRetentionJob : BackgroundService
         {
             // A zero or negative window puts the cutoff at now or later and would empty the whole
             // log, including emails that have only just failed and still need resending.
-            _logger.LogWarning(
+            logger.LogWarning(
                 "Email log retention is configured to {RetentionDays} days; skipping the purge. Set Notifications:EmailLogRetentionDays to a positive value.",
                 retentionDays);
             return;
@@ -90,7 +81,7 @@ public sealed class EmailLogRetentionJob : BackgroundService
         var purged = await emailLog.PurgeOlderThanAsync(cutoff, cancellationToken);
         if (purged > 0)
         {
-            _logger.LogInformation(
+            logger.LogInformation(
                 "Purged {PurgedCount} email log rows older than {RetentionDays} days.",
                 purged, retentionDays);
         }

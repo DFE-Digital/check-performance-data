@@ -10,18 +10,10 @@ namespace DfE.CheckPerformanceData.Infrastructure.Notify;
 /// a confirmation or unsubscribe link locally, while withholding the recipient's local part: this
 /// fake is also the deployed default in development and review, where recipients are real staff.
 /// </summary>
-public sealed class DevConsoleNotifyEmailClient : INotifyEmailClient
+public sealed class DevConsoleNotifyEmailClient(
+    ILogger<DevConsoleNotifyEmailClient> logger,
+    IDevNotifyCapture? capture = null) : INotifyEmailClient
 {
-    private readonly ILogger<DevConsoleNotifyEmailClient> _logger;
-    private readonly IDevNotifyCapture? _capture;
-
-    /// <param name="capture">The development capture, or null. NotifyRuntime gives it only while
-    /// no real key is in use, on a host where <see cref="DevNotifyCapture.IsAllowed"/> is true.</param>
-    public DevConsoleNotifyEmailClient(ILogger<DevConsoleNotifyEmailClient> logger, IDevNotifyCapture? capture = null)
-    {
-        _logger = logger;
-        _capture = capture;
-    }
 
     public async Task<NotifySendResult> SendEmailAsync(
         string email,
@@ -38,7 +30,7 @@ public sealed class DevConsoleNotifyEmailClient : INotifyEmailClient
         // and reference ids, and whether a reply-to/unsubscribe link is present — safe for a
         // deployed environment's default log level. The personalisation values themselves
         // (confirmation tokens, unsubscribe URLs, rendered subject/body) go to Debug, below.
-        _logger.LogInformation(
+        logger.LogInformation(
             "[Notify:Fake] Sending email\n  To: ***@{Domain}\n  Template: {TemplateId}\n  " +
             "Reference: {ClientReference}\n  ReplyTo: {ReplyToId}\n  " +
             "OneClickUnsubscribe: {HasUnsubscribeUrl}",
@@ -56,7 +48,7 @@ public sealed class DevConsoleNotifyEmailClient : INotifyEmailClient
             ? string.Join(", ", personalisation.Select(kv =>
                 NotifyService.KeysNoConsoleLogShows.Contains(kv.Key) ? $"{kv.Key}=(withheld)" : $"{kv.Key}={kv.Value}"))
             : "(none)";
-        _logger.LogDebug(
+        logger.LogDebug(
             "[Notify:Fake] Personalisation for ***@{Domain}: {Personalisation}",
             domain,
             personalisationText);
@@ -65,17 +57,17 @@ public sealed class DevConsoleNotifyEmailClient : INotifyEmailClient
         personalisation.TryGetValue("subject", out var subjectValue);
         personalisation.TryGetValue("body", out var bodyValue);
 
-        if (_capture is not null)
+        if (capture is not null)
         {
             // A test aid only: a fault here must never fail the send.
             try
             {
-                await _capture.RecordAsync(
+                await capture.RecordAsync(
                     email, templateId, personalisation, clientReference, oneClickUnsubscribeUrl, CancellationToken.None);
             }
             catch (Exception ex)
             {
-                _logger.LogWarning(ex, "[Notify:Fake] The development capture did not keep an email for {Domain}.", domain);
+                logger.LogWarning(ex, "[Notify:Fake] The development capture did not keep an email for {Domain}.", domain);
             }
         }
 
@@ -96,7 +88,7 @@ public sealed class DevConsoleNotifyEmailClient : INotifyEmailClient
         personalisation.TryGetValue("subject", out var subject);
         personalisation.TryGetValue("body", out var body);
 
-        _logger.LogDebug(
+        logger.LogDebug(
             "[Notify:Fake] Preview requested for template {TemplateId}; echoing subject/body with no HTML.",
             string.IsNullOrWhiteSpace(templateId) ? "(none)" : templateId);
 
@@ -113,7 +105,7 @@ public sealed class DevConsoleNotifyEmailClient : INotifyEmailClient
         // Never reached in practice — INotifyKeyVerifier checks the channel's IsMocked flag and
         // reports NoKey before ever calling this. Implemented harmlessly rather than throwing, so
         // nothing breaks if that check is ever skipped.
-        _logger.LogDebug("[Notify:Fake] Verify requested with no real key configured.");
+        logger.LogDebug("[Notify:Fake] Verify requested with no real key configured.");
         return Task.FromResult(string.IsNullOrWhiteSpace(templateId)
             ? NotifyVerifyOutcome.WorksNoTemplate
             : NotifyVerifyOutcome.Works);

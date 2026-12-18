@@ -20,42 +20,35 @@ namespace DfE.CheckPerformanceData.Persistence.Notifications;
 /// writes carries counts and row ids, never the address or a name — the automatic audit already redacts those on the Delete it also sees, but
 /// this explicit entry is what actually says an erasure happened and who did it.
 /// </summary>
-public sealed class SubscriberErasureService : ISubscriberErasureService
+public sealed class SubscriberErasureService(
+    IPortalDbContext dbContext,
+    IRateLimiter rateLimiter,
+    TimeProvider? clock = null) : ISubscriberErasureService
 {
     private const int MaxAttempts = 3;
 
-    private readonly IPortalDbContext _dbContext;
-    private readonly IRateLimiter _rateLimiter;
-    private readonly TimeProvider _clock;
-
-    public SubscriberErasureService(
-        IPortalDbContext dbContext, IRateLimiter rateLimiter, TimeProvider? clock = null)
-    {
-        _dbContext = dbContext;
-        _rateLimiter = rateLimiter;
-        _clock = clock ?? TimeProvider.System;
-    }
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
 
     public async Task<ErasurePreview?> PreviewAsync(Guid id, CancellationToken cancellationToken = default)
     {
-        var email = await _dbContext.Subscribers
+        var email = await dbContext.Subscribers
             .Where(s => s.Id == id)
             .Select(s => s.EmailNormalised)
             .SingleOrDefaultAsync(cancellationToken);
 
         if (email is null) return null;
 
-        var ids = await _dbContext.Subscribers
+        var ids = await dbContext.Subscribers
             .Where(s => s.EmailNormalised == email)
             .Select(s => s.Id)
             .ToListAsync(cancellationToken);
 
         // IgnoreQueryFilters: memberships of a deleted list are still held data, so they count.
-        var listCount = await _dbContext.ListSubscriptions.IgnoreQueryFilters()
+        var listCount = await dbContext.ListSubscriptions.IgnoreQueryFilters()
             .CountAsync(m => ids.Contains(m.SubscriberId), cancellationToken);
-        var pageCount = await _dbContext.PageSubscriptions
+        var pageCount = await dbContext.PageSubscriptions
             .CountAsync(p => ids.Contains(p.SubscriberId), cancellationToken);
-        var sentCount = await _dbContext.NotificationSendRecipients
+        var sentCount = await dbContext.NotificationSendRecipients
             .CountAsync(r => r.SubscriberId != null && ids.Contains(r.SubscriberId.Value), cancellationToken);
 
         return new ErasurePreview(email, ids.Count, listCount, pageCount, sentCount);
@@ -81,11 +74,11 @@ public sealed class SubscriberErasureService : ISubscriberErasureService
 
     private async Task<ErasureResult?> TryEraseAsync(
         Guid id, bool keepBlocked, string? userId, string? expectedEmail, CancellationToken cancellationToken) =>
-        await _dbContext.ExecuteInTransactionAsync<ErasureResult?>(async () =>
+        await dbContext.ExecuteInTransactionAsync<ErasureResult?>(async () =>
         {
-            _dbContext.ChangeTracker.Clear();
+            dbContext.ChangeTracker.Clear();
 
-            var email = await _dbContext.Subscribers
+            var email = await dbContext.Subscribers
                 .Where(s => s.Id == id)
                 .Select(s => s.EmailNormalised)
                 .SingleOrDefaultAsync(cancellationToken);
@@ -102,17 +95,17 @@ public sealed class SubscriberErasureService : ISubscriberErasureService
             // Ledger triggers (record_page_subscription_event / record_list_subscription_event)
             // read this to tag the Removed rows the cascade delete below fires as an erasure, not
             // an ordinary leave — see SubscriptionEventSources.
-            await _dbContext.Database.ExecuteSqlInterpolatedAsync(
+            await dbContext.Database.ExecuteSqlInterpolatedAsync(
                 $"SELECT set_config('cpd.subscription_change_source', 'erasure', true)", cancellationToken);
 
-            var snapshotIds = await _dbContext.Subscribers
+            var snapshotIds = await dbContext.Subscribers
                 .Where(s => s.EmailNormalised == email)
                 .Select(s => s.Id)
                 .OrderBy(x => x)
                 .ToListAsync(cancellationToken);
 
             // Global lock order: recipient rows first, then subscriber rows, both ORDER BY id.
-            await _dbContext.Database
+            await dbContext.Database
                 .SqlQuery<Guid>($"""
                     SELECT id FROM notification_send_recipients
                     WHERE subscriber_id = ANY({snapshotIds.ToArray()})
@@ -121,7 +114,7 @@ public sealed class SubscriberErasureService : ISubscriberErasureService
                     """)
                 .ToListAsync(cancellationToken);
 
-            var lockedIds = await _dbContext.Database
+            var lockedIds = await dbContext.Database
                 .SqlQuery<Guid>($"""
                     SELECT id FROM subscribers
                     WHERE email_normalised = {email}
@@ -141,7 +134,7 @@ public sealed class SubscriberErasureService : ISubscriberErasureService
 
             var ids = lockedIds.ToArray();
 
-            var skippedSendIds = await _dbContext.Database.SqlQuery<Guid>($"""
+            var skippedSendIds = await dbContext.Database.SqlQuery<Guid>($"""
                 UPDATE notification_send_recipients SET status = 'Skipped', skip_reason = 'Erased'
                 WHERE subscriber_id = ANY({ids}) AND status = 'Pending'
                 RETURNING notification_send_id AS "Value"
@@ -153,9 +146,9 @@ public sealed class SubscriberErasureService : ISubscriberErasureService
             // belongs to a live worker and is left to finish. When that worker records the outcome,
             // the outbox removes the log row the mailer wrote for the erased address; if the worker
             // dies, the outbox's settle pass ends the row once its lease has passed.
-            var leaseExpiry = (await NotificationOutbox.DatabaseNowAsync(_dbContext, cancellationToken))
+            var leaseExpiry = (await NotificationOutbox.DatabaseNowAsync(dbContext, cancellationToken))
                 .Subtract(NotificationOutbox.SendingLease);
-            skippedSendIds.AddRange(await _dbContext.Database.SqlQuery<Guid>($"""
+            skippedSendIds.AddRange(await dbContext.Database.SqlQuery<Guid>($"""
                 UPDATE notification_send_recipients SET status = 'Skipped', skip_reason = 'Erased'
                 WHERE subscriber_id = ANY({ids}) AND status = 'Sending' AND claimed_at_utc <= {leaseExpiry}
                 RETURNING notification_send_id AS "Value"
@@ -166,25 +159,25 @@ public sealed class SubscriberErasureService : ISubscriberErasureService
             // is such a settling, so a send left with no waiting row is stamped now.
             var affectedSends = skippedSendIds.Distinct().ToArray();
             await SendCompletion.CompleteDrainedAsync(
-                _dbContext, _dbContext.NotificationSends.Where(s => affectedSends.Contains(s.Id)),
+                dbContext, dbContext.NotificationSends.Where(s => affectedSends.Contains(s.Id)),
                 _clock.GetUtcNow().UtcDateTime, cancellationToken);
 
-            var recipientsAnonymised = await _dbContext.Database.ExecuteSqlInterpolatedAsync($"""
+            var recipientsAnonymised = await dbContext.Database.ExecuteSqlInterpolatedAsync($"""
                 UPDATE notification_send_recipients SET subscriber_id = NULL, last_error = NULL,
                     sent_to_email = CASE WHEN status = 'Sending' THEN sent_to_email END
                 WHERE subscriber_id = ANY({ids})
                 """, cancellationToken);
 
-            var listCount = await _dbContext.ListSubscriptions.IgnoreQueryFilters()
+            var listCount = await dbContext.ListSubscriptions.IgnoreQueryFilters()
                 .CountAsync(m => ids.Contains(m.SubscriberId), cancellationToken);
-            var pageCount = await _dbContext.PageSubscriptions
+            var pageCount = await dbContext.PageSubscriptions
                 .CountAsync(p => ids.Contains(p.SubscriberId), cancellationToken);
-            var tokenCount = await _dbContext.SubscriberTokens
+            var tokenCount = await dbContext.SubscriberTokens
                 .CountAsync(t => ids.Contains(t.SubscriberId) || t.EmailNormalised == email, cancellationToken);
 
             // A token keeps the address it was sent to. A row that has since moved to another
             // address still holds tokens with this one, and the cascade below does not reach them.
-            await _dbContext.SubscriberTokens
+            await dbContext.SubscriberTokens
                 .Where(t => t.EmailNormalised == email)
                 .ExecuteDeleteAsync(cancellationToken);
 
@@ -192,9 +185,9 @@ public sealed class SubscriberErasureService : ISubscriberErasureService
             // page_subscriptions, subscriber_tokens) and the ledger triggers fire either way, and
             // ExecuteDelete never risks the automatic audit's own Delete handling racing this
             // transaction's explicit Erase entry below.
-            await _dbContext.Subscribers.Where(s => ids.Contains(s.Id)).ExecuteDeleteAsync(cancellationToken);
+            await dbContext.Subscribers.Where(s => ids.Contains(s.Id)).ExecuteDeleteAsync(cancellationToken);
 
-            await _dbContext.Database.ExecuteSqlInterpolatedAsync($"""
+            await dbContext.Database.ExecuteSqlInterpolatedAsync($"""
                 UPDATE subscription_events SET subscriber_id = NULL WHERE subscriber_id = ANY({ids})
                 """, cancellationToken);
 
@@ -204,14 +197,14 @@ public sealed class SubscriberErasureService : ISubscriberErasureService
             // never leave the log half-cleared while the subscriber rows survive, or the reverse.
             // The log stores each recipient lower-cased, as the subscriber address is, so a plain
             // comparison matches and can use the recipient index.
-            var emailLogRows = await _dbContext.EmailLogEntries
+            var emailLogRows = await dbContext.EmailLogEntries
                 .Where(e => e.Recipient == email)
                 .ExecuteDeleteAsync(cancellationToken);
 
             // The keys come from the same builder sign-up uses, so they name the mailbox it counted.
             foreach (var key in SignupRateLimitKeys.ForAddress(email))
             {
-                await _rateLimiter.ForgetAsync(key, cancellationToken);
+                await rateLimiter.ForgetAsync(key, cancellationToken);
             }
 
             var now = _clock.GetUtcNow().UtcDateTime;
@@ -219,7 +212,7 @@ public sealed class SubscriberErasureService : ISubscriberErasureService
             if (keepBlocked)
             {
                 var blockedId = Guid.NewGuid();
-                await _dbContext.Database.ExecuteSqlInterpolatedAsync($"""
+                await dbContext.Database.ExecuteSqlInterpolatedAsync($"""
                     INSERT INTO subscribers
                         (id, user_sub, email_normalised, display_name, origin, confirmed_at_utc,
                          digest_cadence, suppressed_at_utc, suppression_reason, created_at_utc)
@@ -228,7 +221,7 @@ public sealed class SubscriberErasureService : ISubscriberErasureService
                          'Immediate', {now}, 'manual', {now})
                     """, cancellationToken);
 
-                _dbContext.AuditEntries.Add(new AuditEntry
+                dbContext.AuditEntries.Add(new AuditEntry
                 {
                     EntityType = "Subscriber",
                     EntityId = blockedId.ToString(),
@@ -239,7 +232,7 @@ public sealed class SubscriberErasureService : ISubscriberErasureService
                 });
             }
 
-            _dbContext.AuditEntries.Add(new AuditEntry
+            dbContext.AuditEntries.Add(new AuditEntry
             {
                 EntityType = "Subscriber",
                 EntityId = ids[0].ToString(),
@@ -260,7 +253,7 @@ public sealed class SubscriberErasureService : ISubscriberErasureService
                 UserId = userId
             });
 
-            await _dbContext.SaveChangesAsync(cancellationToken);
+            await dbContext.SaveChangesAsync(cancellationToken);
             return ErasureResult.Erased;
         }, cancellationToken);
 }

@@ -35,7 +35,12 @@ namespace DfE.CheckPerformanceData.Persistence.Notifications;
 // per-send loop above; every other sent email is looked up by message id, a bounded number per run.
 // That part is display only: it never suppresses an address and never re-queues a message, and its
 // writes are conditional on delivery_status IS NULL, so overlapping passes are safe.
-public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
+public sealed class DeliveryStatusReconciler(
+    IPortalDbContext dbContext,
+    INotifyDeliveryStatusClient statusClient,
+    ICurrentUserService currentUser,
+    ILogger<DeliveryStatusReconciler> logger,
+    TimeProvider? clock = null) : IDeliveryStatusReconciler
 {
     private static readonly TimeSpan RetentionWindow = TimeSpan.FromDays(7);
     private static readonly TimeSpan Lease = TimeSpan.FromMinutes(10);
@@ -52,25 +57,7 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
     // this query is idempotent and order-independent by construction.
     private const int ConsecutiveTemporaryFailuresToSuppress = 3;
 
-    private readonly IPortalDbContext _dbContext;
-    private readonly INotifyDeliveryStatusClient _statusClient;
-    private readonly ICurrentUserService _currentUser;
-    private readonly ILogger<DeliveryStatusReconciler> _logger;
-    private readonly TimeProvider _clock;
-
-    public DeliveryStatusReconciler(
-        IPortalDbContext dbContext,
-        INotifyDeliveryStatusClient statusClient,
-        ICurrentUserService currentUser,
-        ILogger<DeliveryStatusReconciler> logger,
-        TimeProvider? clock = null)
-    {
-        _clock = clock ?? TimeProvider.System;
-        _dbContext = dbContext;
-        _statusClient = statusClient;
-        _currentUser = currentUser;
-        _logger = logger;
-    }
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
 
     public async Task<ReconcileSummary> ReconcileDueAsync(
         DateTime nowUtc, CancellationToken cancellationToken = default)
@@ -113,7 +100,7 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
                     // sends from being examined too. The lease already set on the claim is the retry:
                     // this send simply stays due and is tried again next pass. Logged with the send id,
                     // never an address.
-                    _logger.LogWarning(ex,
+                    logger.LogWarning(ex,
                         "Could not reconcile delivery status for send {SendId}; it will be retried on the next pass.",
                         send.SendId);
                 }
@@ -131,7 +118,7 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
         {
             // Every batch came back full, so more sends are due than a pass examines. Statuses,
             // and the suppressions they cause, arrive late until the backlog clears.
-            _logger.LogWarning(
+            logger.LogWarning(
                 "Delivery status reconciliation is behind: {Batches} full batches of {BatchSize} sends were " +
                 "examined and more sends are still due.",
                 MaxBatchesPerPass, MaxSendsPerPass);
@@ -144,14 +131,14 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
 
         if (logChecked > 0)
         {
-            _logger.LogInformation(
+            logger.LogInformation(
                 "Email log delivery status: {Checked} email(s) looked up by id, {Recorded} status(es) recorded.",
                 logChecked, logRecorded);
         }
 
         if (sendsExamined > 0)
         {
-            _logger.LogInformation(
+            logger.LogInformation(
                 "Delivery status reconciliation: {SendsExamined} send(s) examined, {ApiCalls} Notify " +
                 "call(s), {StatusesRecorded} status(es) recorded, {Suppressed} address(es) suppressed, " +
                 "{Requeued} re-queued, {ExpiredUnknown} expired unknown.",
@@ -172,7 +159,7 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
         var ids = rest.Select(r => r.SendId).ToArray();
         if (ids.Length == 0) return;
         var lease = now.Add(Lease);
-        await _dbContext.NotificationSends
+        await dbContext.NotificationSends
             .Where(s => ids.Contains(s.Id) && s.DeliveryReconciledAtUtc == null)
             .ExecuteUpdateAsync(set => set.SetProperty(s => s.DeliveryNextCheckAtUtc, lease), cancellationToken);
     }
@@ -182,9 +169,9 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
     // such send takes a claim slot for a pass that asks Notify nothing. The same rule as the
     // per-send pass: a queued or sending row keeps the send due.
     private Task<int> FinaliseSendsWithNothingOutstandingAsync(DateTime nowUtc, CancellationToken cancellationToken) =>
-        _dbContext.NotificationSends
+        dbContext.NotificationSends
             .Where(s => s.DeliveryReconciledAtUtc == null
-                && !_dbContext.NotificationSendRecipients.Any(r => r.NotificationSendId == s.Id
+                && !dbContext.NotificationSendRecipients.Any(r => r.NotificationSendId == s.Id
                     && (r.Status == "Pending" || r.Status == "Sending"
                         || (r.Status == "Sent" && r.DeliveryStatus == null))))
             .ExecuteUpdateAsync(set => set.SetProperty(s => s.DeliveryReconciledAtUtc, nowUtc), cancellationToken);
@@ -204,7 +191,7 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
     {
         var lease = nowUtc.Add(Lease);
 
-        return await _dbContext.Database
+        return await dbContext.Database
             .SqlQuery<ClaimedSendRow>($"""
                 WITH due AS (
                     SELECT id FROM notification_sends
@@ -251,7 +238,7 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
             .Select(m => DateTime.SpecifyKind(m.CompletedAtUtc ?? nowUtc, DateTimeKind.Utc))
             .ToArray();
 
-        await _dbContext.Database.ExecuteSqlAsync($"""
+        await dbContext.Database.ExecuteSqlAsync($"""
             UPDATE email_log_entries e
             SET delivery_status = v.status, delivery_status_at_utc = v.at_utc
             FROM unnest({ids}::text[], {statuses}::text[], {times}::timestamptz[]) AS v(id, status, at_utc)
@@ -267,7 +254,7 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
     {
         var cutoff = nowUtc - RetentionWindow;
 
-        await _dbContext.Database.ExecuteSqlAsync($"""
+        await dbContext.Database.ExecuteSqlAsync($"""
             UPDATE email_log_entries
             SET delivery_status = {NotifyDeliveryStatus.UnknownAfterRetention}, delivery_status_at_utc = {nowUtc}
             WHERE outcome = 'Sent' AND notify_message_id IS NOT NULL AND delivery_status IS NULL
@@ -283,7 +270,7 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
         // holds it while delivery_status is still null. Nothing reads that column for a row with no
         // status, and the status write sets it to the real time.
         var lease = nowUtc.Add(Lease);
-        var due = await _dbContext.Database.SqlQuery<EmailLogLookupRow>($"""
+        var due = await dbContext.Database.SqlQuery<EmailLogLookupRow>($"""
             WITH due AS (
                 SELECT id FROM email_log_entries
                 WHERE outcome = 'Sent' AND notify_message_id IS NOT NULL AND delivery_status IS NULL
@@ -309,7 +296,7 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
             try
             {
                 looked++;
-                var status = await _statusClient.GetEmailStatusByIdAsync(row.NotifyMessageId, cancellationToken);
+                var status = await statusClient.GetEmailStatusByIdAsync(row.NotifyMessageId, cancellationToken);
                 consecutiveFailures = 0;
 
                 // Notify has no record: it answers this way for an id it never held as well as one
@@ -318,7 +305,7 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
 
                 var newStatus = status?.Status ?? NotifyDeliveryStatus.UnknownAfterRetention;
                 var at = status?.CompletedAtUtc ?? nowUtc;
-                var written = await _dbContext.EmailLogEntries
+                var written = await dbContext.EmailLogEntries
                     .Where(e => e.Id == row.Id && e.DeliveryStatus == null)
                     .ExecuteUpdateAsync(set => set
                         .SetProperty(e => e.DeliveryStatus, newStatus)
@@ -333,7 +320,7 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
             {
                 // One failed look-up must not stop the others. Three in a row mean Notify is not
                 // answering, so the rest wait for the next run.
-                _logger.LogWarning(ex,
+                logger.LogWarning(ex,
                     "Could not look up the delivery status of email log entry {EntryId}.", row.Id);
                 if (++consecutiveFailures >= 3) break;
             }
@@ -353,7 +340,7 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
     private async Task<SendOutcome> ReconcileSendAsync(
         Guid sendId, DateTime nowUtc, CancellationToken cancellationToken)
     {
-        var outstanding = await _dbContext.NotificationSendRecipients
+        var outstanding = await dbContext.NotificationSendRecipients
             .Where(r => r.NotificationSendId == sendId && r.Status == "Sent"
                      && r.NotifyMessageId != null && r.DeliveryStatus == null)
             .Select(r => new OutstandingRow
@@ -385,14 +372,14 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
             // still outstanding: on a large send where most of it has already resolved, the live
             // remainder can sit far down Notify's own newest-first list, past where a ceiling sized
             // on live.Count alone would ever reach.
-            var totalAttempts = await _dbContext.NotificationSendRecipients
+            var totalAttempts = await dbContext.NotificationSendRecipients
                 .Where(r => r.NotificationSendId == sendId)
                 .SumAsync(r => r.Attempts, cancellationToken);
             var maxPages = (int)Math.Ceiling(Math.Max(totalAttempts, live.Count) / 250.0) + 2;
 
             while (calls < maxPages)
             {
-                var page = await _statusClient.GetEmailStatusesByReferenceAsync(
+                var page = await statusClient.GetEmailStatusesByReferenceAsync(
                     sendId.ToString(), olderThanId, cancellationToken);
                 calls++;
 
@@ -436,7 +423,7 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
             }
         }
 
-        var expired = await _dbContext.NotificationSendRecipients
+        var expired = await dbContext.NotificationSendRecipients
             .Where(r => r.NotificationSendId == sendId && r.Status == "Sent" && r.DeliveryStatus == null
                      && r.SentAtUtc != null && r.SentAtUtc < nowUtc - RetentionWindow)
             .ExecuteUpdateAsync(set => set
@@ -444,18 +431,18 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
                 .SetProperty(r => r.DeliveryStatusAtUtc, nowUtc), cancellationToken);
 
         var sendReference = sendId.ToString();
-        await _dbContext.EmailLogEntries
+        await dbContext.EmailLogEntries
             .Where(e => e.ClientReference == sendReference && e.Outcome == "Sent" && e.NotifyMessageId != null
                      && e.DeliveryStatus == null && e.CreatedAtUtc < nowUtc - RetentionWindow)
             .ExecuteUpdateAsync(set => set
                 .SetProperty(e => e.DeliveryStatus, NotifyDeliveryStatus.UnknownAfterRetention)
                 .SetProperty(e => e.DeliveryStatusAtUtc, nowUtc), cancellationToken);
 
-        var isHeld = await _dbContext.NotificationSendRecipients.AnyAsync(
+        var isHeld = await dbContext.NotificationSendRecipients.AnyAsync(
             r => r.NotificationSendId == sendId && (r.Status == "Pending" || r.Status == "Sending"),
             cancellationToken);
 
-        var stillDraining = isHeld || await _dbContext.NotificationSendRecipients.AnyAsync(
+        var stillDraining = isHeld || await dbContext.NotificationSendRecipients.AnyAsync(
             r => r.NotificationSendId == sendId && r.Status == "Sent" && r.DeliveryStatus == null,
             cancellationToken);
 
@@ -467,7 +454,7 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
         DateTime? pastFinaliseWindowSince = null;
         if (!isHeld)
         {
-            var latestSentAtUtc = await _dbContext.NotificationSendRecipients
+            var latestSentAtUtc = await dbContext.NotificationSendRecipients
                 .Where(r => r.NotificationSendId == sendId && r.SentAtUtc != null)
                 .MaxAsync(r => (DateTime?)r.SentAtUtc, cancellationToken);
             if (latestSentAtUtc is { } latest && latest < nowUtc - FinaliseAfter)
@@ -480,8 +467,8 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
         {
             // Conditional, not only on the reads above: "Retry failed" can put rows back in the
             // queue after they were made. A send that holds queued rows again stays due.
-            await _dbContext.NotificationSends
-                .Where(s => s.Id == sendId && !_dbContext.NotificationSendRecipients.Any(
+            await dbContext.NotificationSends
+                .Where(s => s.Id == sendId && !dbContext.NotificationSendRecipients.Any(
                     r => r.NotificationSendId == sendId && (r.Status == "Pending" || r.Status == "Sending")))
                 .ExecuteUpdateAsync(set => set.SetProperty(s => s.DeliveryReconciledAtUtc, nowUtc), cancellationToken);
         }
@@ -492,7 +479,7 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
             // at all, for as long as it stays held. Pushed out well past the claim lease so a held
             // send stops competing with genuinely due ones every pass. The cost is that once its
             // held rows do go out, their delivery status may not be polled for up to an hour.
-            await _dbContext.NotificationSends.Where(s => s.Id == sendId)
+            await dbContext.NotificationSends.Where(s => s.Id == sendId)
                 .ExecuteUpdateAsync(
                     set => set.SetProperty(s => s.DeliveryNextCheckAtUtc, nowUtc.AddHours(1)), cancellationToken);
         }
@@ -514,13 +501,13 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
     private async Task<ApplyOutcome> ApplyAsync(
         Guid recipientId, string notifyMessageId, string? email, int attempts, Guid sendId,
         string status, DateTime completedAtUtc, DateTime nowUtc, CancellationToken cancellationToken) =>
-        await _dbContext.ExecuteInTransactionAsync(async () =>
+        await dbContext.ExecuteInTransactionAsync(async () =>
         {
             // Cleared first: EnableRetryOnFailure re-runs this whole delegate on a transient fault.
             // Without clearing, a prior attempt's AuditEntry object (added inside SuppressAddressAsync
             // below) would still be tracked as Added, and the retry's own Add would save a second copy
             // alongside it — the same hazard EgressRunRepository's retried delegates guard against.
-            _dbContext.ChangeTracker.Clear();
+            dbContext.ChangeTracker.Clear();
 
             if (status == NotifyDeliveryStatus.TechnicalFailure && attempts < NotificationOutbox.MaxAttempts)
             {
@@ -530,7 +517,7 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
                 // ever pick it back up. FOR UPDATE makes a concurrent CancelAsync's own update to
                 // this row wait for this transaction, so the read this decision is based on cannot
                 // go stale before the write that follows it.
-                var cancelledAtUtc = await _dbContext.Database
+                var cancelledAtUtc = await dbContext.Database
                     .SqlQuery<DateTime?>($"""SELECT cancelled_at_utc AS "Value" FROM notification_sends WHERE id = {sendId} FOR UPDATE""")
                     .SingleOrDefaultAsync(cancellationToken);
 
@@ -539,7 +526,7 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
                 {
                     var delay = TimeSpan.FromMinutes(Math.Pow(2, Math.Max(0, attempts - 1)));
 
-                    var requeuedRows = await _dbContext.NotificationSendRecipients
+                    var requeuedRows = await dbContext.NotificationSendRecipients
                         .Where(r => r.Id == recipientId && r.NotifyMessageId == notifyMessageId
                                  && r.DeliveryStatus == null)
                         .ExecuteUpdateAsync(set => set
@@ -552,7 +539,7 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
 
                     if (requeuedRows == 0) return ApplyOutcome.NoOp;
 
-                    await _dbContext.NotificationSends.Where(s => s.Id == sendId)
+                    await dbContext.NotificationSends.Where(s => s.Id == sendId)
                         .ExecuteUpdateAsync(
                             set => set.SetProperty(s => s.CompletedAtUtc, (DateTime?)null), cancellationToken);
 
@@ -560,7 +547,7 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
                 }
             }
 
-            var written = await _dbContext.NotificationSendRecipients
+            var written = await dbContext.NotificationSendRecipients
                 .Where(r => r.Id == recipientId && r.NotifyMessageId == notifyMessageId && r.DeliveryStatus == null)
                 .ExecuteUpdateAsync(set => set
                     .SetProperty(r => r.DeliveryStatus, status)
@@ -591,7 +578,7 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
                 // seeing the other's still-uncommitted write, and both undercount. Transaction-scoped
                 // and released automatically at commit, so — unlike a session-scoped advisory lock —
                 // it is safe to take on this pooled, retried connection.
-                await _dbContext.Database.ExecuteSqlInterpolatedAsync(
+                await dbContext.Database.ExecuteSqlInterpolatedAsync(
                     $"SELECT pg_advisory_xact_lock(hashtext({email}))", cancellationToken);
 
                 if (await EvaluateConsecutiveTemporaryFailuresAsync(email, cancellationToken))
@@ -614,8 +601,8 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
         // Locks every row on the address in id order — see AddressSuppressionWriter — the same
         // order the suppressions admin lift and the identity merge take theirs.
         var suppressed = await AddressSuppressionWriter.SuppressAsync(
-            _dbContext, email, reason, AddressSuppressionWriter.Payload(new { reason, notificationSendId = sendId }),
-            _currentUser.UserId, now, cancellationToken);
+            dbContext, email, reason, AddressSuppressionWriter.Payload(new { reason, notificationSendId = sendId }),
+            currentUser.UserId, now, cancellationToken);
         return suppressed.Count > 0;
     }
 
@@ -632,12 +619,12 @@ public sealed class DeliveryStatusReconciler : IDeliveryStatusReconciler
     // can always lift it once they have looked.
     private async Task<bool> EvaluateConsecutiveTemporaryFailuresAsync(string email, CancellationToken cancellationToken)
     {
-        var clearedAtUtc = await _dbContext.Subscribers
+        var clearedAtUtc = await dbContext.Subscribers
             .Where(s => s.EmailNormalised == email)
             .Select(s => s.SuppressionClearedAtUtc)
             .MaxAsync(cancellationToken);
 
-        var rows = await _dbContext.NotificationSendRecipients
+        var rows = await dbContext.NotificationSendRecipients
             .Where(r => r.Subscriber != null && r.Subscriber.EmailNormalised == email
                      && (r.DeliveryStatus == NotifyDeliveryStatus.Delivered
                          || r.DeliveryStatus == NotifyDeliveryStatus.TemporaryFailure

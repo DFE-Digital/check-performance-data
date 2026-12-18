@@ -21,7 +21,17 @@ namespace DfE.CheckPerformanceData.Persistence.Notifications;
 // Which words go out, if any, is decided by the email rules rather than a hard-coded template key:
 // a page offers "publish and notify" only when an enabled rule covers it and that rule's template
 // is published.
-public sealed class PagePublishNotifier : IPagePublishNotifier
+public sealed class PagePublishNotifier(
+    IPortalDbContext dbContext,
+    IPageNodeService pageNodes,
+    IEmailTemplateService templates,
+    INotificationOutbox outbox,
+    INotificationMailer mailer,
+    IOptions<NotifySettings> notifySettings,
+    INotificationRuleService rules,
+    TestSendRateLimits testSendRateLimits,
+    ISettingService? settings = null,
+    ILogger<PagePublishNotifier>? logger = null) : IPagePublishNotifier
 {
     // How far the live count may drift from the one the editor approved before the send is
     // refused. Proportional for a large audience, absolute for a small one — ten per cent of forty
@@ -29,65 +39,33 @@ public sealed class PagePublishNotifier : IPagePublishNotifier
     private const double DriftFraction = 0.10;
     private const int DriftFloor = 50;
 
-    private readonly IPortalDbContext _dbContext;
-    private readonly IPageNodeService _pageNodes;
-    private readonly IEmailTemplateService _templates;
-    private readonly INotificationOutbox _outbox;
-    private readonly INotificationMailer _mailer;
-    private readonly INotificationRuleService _rules;
-    private readonly TestSendRateLimits _testSendRateLimits;
-    private readonly string? _linkBaseUrl;
-    private readonly ISettingService? _settings;
-    private readonly ILogger<PagePublishNotifier> _logger;
-
-    public PagePublishNotifier(
-        IPortalDbContext dbContext,
-        IPageNodeService pageNodes,
-        IEmailTemplateService templates,
-        INotificationOutbox outbox,
-        INotificationMailer mailer,
-        IOptions<NotifySettings> notifySettings,
-        INotificationRuleService rules,
-        TestSendRateLimits testSendRateLimits,
-        ISettingService? settings = null,
-        ILogger<PagePublishNotifier>? logger = null)
-    {
-        _dbContext = dbContext;
-        _pageNodes = pageNodes;
-        _templates = templates;
-        _outbox = outbox;
-        _mailer = mailer;
-        _rules = rules;
-        _testSendRateLimits = testSendRateLimits;
-        _linkBaseUrl = notifySettings.Value.LinkBaseUrl;
-        _settings = settings;
-        _logger = logger ?? NullLogger<PagePublishNotifier>.Instance;
-    }
+    private readonly string? _linkBaseUrl = notifySettings.Value.LinkBaseUrl;
+    private readonly ILogger<PagePublishNotifier> _logger = logger ?? NullLogger<PagePublishNotifier>.Instance;
 
     public Task<int> CountRecipientsAsync(Guid pageNodeId, CancellationToken cancellationToken = default) =>
         CountWatchersAsync(pageNodeId, cancellationToken);
 
     public async Task<bool> CanNotifyAsync(Guid pageNodeId, CancellationToken cancellationToken = default)
     {
-        var node = await _pageNodes.GetNodeByIdAsync(pageNodeId);
+        var node = await pageNodes.GetNodeByIdAsync(pageNodeId);
         if (node is null) return false;
 
-        return await _rules.ResolveForPagePublishAsync(node.Path, cancellationToken) is not null;
+        return await rules.ResolveForPagePublishAsync(node.Path, cancellationToken) is not null;
     }
 
     public async Task<PublishAndNotifyPreview?> PreviewAsync(
         Guid pageNodeId, CancellationToken cancellationToken = default)
     {
-        var node = await _pageNodes.GetNodeByIdAsync(pageNodeId);
+        var node = await pageNodes.GetNodeByIdAsync(pageNodeId);
         if (node is null) return null;
 
         var count = await CountWatchersAsync(pageNodeId, cancellationToken);
-        var rule = await _rules.ResolveForPagePublishAsync(node.Path, cancellationToken);
-        var target = await _pageNodes.GetPublishTargetAsync(pageNodeId);
+        var rule = await rules.ResolveForPagePublishAsync(node.Path, cancellationToken);
+        var target = await pageNodes.GetPublishTargetAsync(pageNodeId);
 
         var rendered = rule is null
             ? null
-            : await _templates.RenderVersionByIdAsync(
+            : await templates.RenderVersionByIdAsync(
                 rule.TemplateVersionId,
                 PageChangedEmailValues.For(node.Title, node.Path, null, _linkBaseUrl),
                 cancellationToken);
@@ -177,7 +155,7 @@ public sealed class PagePublishNotifier : IPagePublishNotifier
         // median-relative anomaly check that only warns (it never blocks) so an unusually large but
         // legitimate send still goes out. The median reads page announcements only: a welcome or a
         // summary goes to one person, and would pull the median down.
-        var trailing = await _dbContext.NotificationSends
+        var trailing = await dbContext.NotificationSends
             .Where(s => s.Kind == NotificationSendKinds.PageChanged)
             .OrderByDescending(s => s.CreatedAtUtc)
             .Take(SendVolumeGuard.TrailingSends)
@@ -220,7 +198,7 @@ public sealed class PagePublishNotifier : IPagePublishNotifier
         var queuedCount = 0;
         try
         {
-            await _dbContext.ExecuteInTransactionAsync(async () =>
+            await dbContext.ExecuteInTransactionAsync(async () =>
             {
                 // Cleared first: EnableRetryOnFailure re-runs this whole delegate on a transient fault,
                 // including a deadlock (40P01) from the enqueue's own subscriber-row locking racing a
@@ -228,9 +206,9 @@ public sealed class PagePublishNotifier : IPagePublishNotifier
                 // and recipient rows would still be tracked, and the retry's own Add calls would save a
                 // second set alongside them — or fail with a 23503 if the earlier attempt's subscriber
                 // has since been deleted from under it.
-                _dbContext.ChangeTracker.Clear();
+                dbContext.ChangeTracker.Clear();
 
-                var found = await _dbContext.Database
+                var found = await dbContext.Database
                     .SqlQuery<int>($"""
                         SELECT 1 AS "Value" FROM email_template_versions v
                         JOIN email_templates t ON t.id = v.email_template_id
@@ -252,7 +230,7 @@ public sealed class PagePublishNotifier : IPagePublishNotifier
                 Guid? approvedVersionRowId = null;
                 if (preview.TargetVersion is { } targetVersion)
                 {
-                    var locked = await _dbContext.Database
+                    var locked = await dbContext.Database
                         .SqlQuery<LockedPageVersion>($"""
                             SELECT "Id", "MinorVersion" FROM "PageNodeVersions"
                             WHERE "PageNodeId" = {pageNodeId} AND "VersionId" = {targetVersion}
@@ -264,11 +242,11 @@ public sealed class PagePublishNotifier : IPagePublishNotifier
                     approvedVersionRowId = locked.Id;
                 }
 
-                var publishedVersionId = await _pageNodes.PublishDraftAsync(pageNodeId, userId);
+                var publishedVersionId = await pageNodes.PublishDraftAsync(pageNodeId, userId);
                 if (approvedVersionRowId is not null && publishedVersionId != approvedVersionRowId)
                     throw new ApprovalNoLongerHolds(PublishAndNotifyResult.PageVersionChanged);
 
-                sendId = await _outbox.EnqueuePageChangeAsync(
+                sendId = await outbox.EnqueuePageChangeAsync(
                     pageNodeId, preview.Subject, preview.TemplateVersionId, approvedBy ?? userId, preview.RuleKey,
                     recipientCeilingConfirmed: verdict.ExceedsCeiling && overrideCeiling,
                     pageNodeVersionId: publishedVersionId,
@@ -277,7 +255,7 @@ public sealed class PagePublishNotifier : IPagePublishNotifier
                 // The audience is read again inside the transaction. The number the outbox wrote is
                 // the number of inboxes, and it must still agree with what the editor approved.
                 var queued = sendId is { } id
-                    ? await _dbContext.NotificationSends.Where(s => s.Id == id)
+                    ? await dbContext.NotificationSends.Where(s => s.Id == id)
                         .Select(s => s.RecipientCount).SingleAsync(cancellationToken)
                     : 0;
                 queuedCount = queued;
@@ -291,7 +269,7 @@ public sealed class PagePublishNotifier : IPagePublishNotifier
         catch (ApprovalNoLongerHolds refused)
         {
             // The transaction rolled back: nothing published, nothing queued.
-            _dbContext.ChangeTracker.Clear();
+            dbContext.ChangeTracker.Clear();
             _logger.LogWarning(
                 "Refused to publish and notify page {PageNodeId}: {Result} inside the transaction",
                 pageNodeId, refused.Result);
@@ -306,7 +284,7 @@ public sealed class PagePublishNotifier : IPagePublishNotifier
             // this version. The transaction rolled back, so this request published nothing again and
             // queued nothing. The unique index decides, so two requests at the same moment cannot
             // both pass a check.
-            _dbContext.ChangeTracker.Clear();
+            dbContext.ChangeTracker.Clear();
             _logger.LogWarning(
                 "Refused a second announcement of the same version of page {PageNodeId}", pageNodeId);
             return PublishAndNotifyResult.AlreadyAnnounced;
@@ -329,7 +307,7 @@ public sealed class PagePublishNotifier : IPagePublishNotifier
         // A bounced or blocked address stays blocked for test sends too: mailing it again harms the
         // service's sender reputation. Checked before the preview and the limits, so it costs nothing.
         if (EmailAddressNormaliser.TryNormalise(email, out var normalised) &&
-            await AddressSuppression.IsSuppressedAsync(_dbContext, normalised, cancellationToken))
+            await AddressSuppression.IsSuppressedAsync(dbContext, normalised, cancellationToken))
         {
             _logger.LogInformation("Preview email for page {PageNodeId} not sent: the address is suppressed", pageNodeId);
             return PreviewCopyResult.Suppressed;
@@ -342,7 +320,7 @@ public sealed class PagePublishNotifier : IPagePublishNotifier
         // the per-address limit does not apply). Checked after the preview, so a page with nothing
         // to send does not spend any of it.
         var limitKey = string.IsNullOrWhiteSpace(userId) ? email : userId;
-        if (await _testSendRateLimits.CheckAsync(limitKey, isSelf: true, addressHash: null, cancellationToken) is { } refusal)
+        if (await testSendRateLimits.CheckAsync(limitKey, isSelf: true, addressHash: null, cancellationToken) is { } refusal)
         {
             _logger.LogWarning(
                 "Preview email for page {PageNodeId} refused by the {Limit} limit", pageNodeId, refusal.Limit);
@@ -355,7 +333,7 @@ public sealed class PagePublishNotifier : IPagePublishNotifier
         NotifySendOutcome outcome;
         using (EmailLogSentByScope.Begin(sentBy))
         {
-            outcome = await _mailer.SendRenderedAsync(
+            outcome = await mailer.SendRenderedAsync(
                 email,
                 $"[Preview] {preview.Subject}",
                 preview.Body,
@@ -392,7 +370,7 @@ public sealed class PagePublishNotifier : IPagePublishNotifier
     // EnqueuePageChangeAsync actually writes rows for once two accounts sharing a mailbox collapse
     // to one.
     private Task<int> CountWatchersAsync(Guid pageNodeId, CancellationToken cancellationToken) =>
-        PageChangeAudience.CountAsync(_dbContext, pageNodeId, cancellationToken);
+        PageChangeAudience.CountAsync(dbContext, pageNodeId, cancellationToken);
 
     private static bool HasDrifted(int approved, int live)
     {
@@ -404,9 +382,9 @@ public sealed class PagePublishNotifier : IPagePublishNotifier
     // paged-rows setting in this codebase already follows.
     private async Task<int> ReadRecipientCeilingAsync()
     {
-        if (_settings is null) return int.Parse(
+        if (settings is null) return int.Parse(
             SettingDefinitions.Find(SettingKeys.NotificationsMaxRecipientsPerSend)!.DefaultValue);
 
-        return Math.Max(1, await _settings.GetIntAsync(SettingKeys.NotificationsMaxRecipientsPerSend));
+        return Math.Max(1, await settings.GetIntAsync(SettingKeys.NotificationsMaxRecipientsPerSend));
     }
 }

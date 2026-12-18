@@ -13,29 +13,23 @@ namespace DfE.CheckPerformanceData.Persistence.Notifications;
 // Reading (GetAll/Get/Resolve) and writing (Create/Update/SetEnabled/Delete) live on the one
 // interface rather than a separate resolver: this is one small table, and the publish path needs
 // exactly the same "is this rule usable right now" logic the admin list already computes.
-public sealed class NotificationRuleService : INotificationRuleService
+public sealed class NotificationRuleService(
+    IPortalDbContext dbContext,
+    IEmailTemplateService templates,
+    TimeProvider? clock = null) : INotificationRuleService
 {
-    private readonly IPortalDbContext _dbContext;
-    private readonly IEmailTemplateService _templates;
-    private readonly TimeProvider _clock;
-
-    public NotificationRuleService(
-        IPortalDbContext dbContext, IEmailTemplateService templates, TimeProvider? clock = null)
-    {
-        _dbContext = dbContext;
-        _templates = templates;
-        _clock = clock ?? TimeProvider.System;
-    }
+    private readonly IEmailTemplateService _templates = templates;
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
 
     public async Task<IReadOnlyList<NotificationRuleView>> GetAllAsync(CancellationToken ct = default)
     {
-        var rules = await _dbContext.NotificationRules.ToListAsync(ct);
+        var rules = await dbContext.NotificationRules.ToListAsync(ct);
         return await BuildViewsAsync(rules, ct);
     }
 
     public async Task<NotificationRuleView?> GetAsync(Guid id, CancellationToken ct = default)
     {
-        var rule = await _dbContext.NotificationRules.SingleOrDefaultAsync(r => r.Id == id, ct);
+        var rule = await dbContext.NotificationRules.SingleOrDefaultAsync(r => r.Id == id, ct);
         if (rule is null) return null;
         return (await BuildViewsAsync([rule], ct)).Single();
     }
@@ -86,7 +80,7 @@ public sealed class NotificationRuleService : INotificationRuleService
             UpdatedBy = userId
         };
 
-        _dbContext.NotificationRules.Add(rule);
+        dbContext.NotificationRules.Add(rule);
         var saveErrors = await TrySaveAsync(rule, baseSlug, ct);
         return saveErrors.Count > 0
             ? new NotificationRuleSaveResult { Errors = saveErrors }
@@ -100,7 +94,7 @@ public sealed class NotificationRuleService : INotificationRuleService
     private async Task<NotificationRuleSaveResult> UpdateUnderLockAsync(
         Guid id, NotificationRuleInput input, string? userId, CancellationToken ct)
     {
-        var rule = await _dbContext.NotificationRules.SingleOrDefaultAsync(r => r.Id == id, ct);
+        var rule = await dbContext.NotificationRules.SingleOrDefaultAsync(r => r.Id == id, ct);
         if (rule is null) return new NotificationRuleSaveResult();
 
         var (errors, normalisedScope, listKey, template) =
@@ -130,11 +124,11 @@ public sealed class NotificationRuleService : INotificationRuleService
     private async Task<NotificationRuleSaveResult> InTemplateTransactionAsync(
         Func<Task<NotificationRuleSaveResult>> save, CancellationToken ct)
     {
-        var ownsTransaction = _dbContext.Database.CurrentTransaction is null;
-        return await _dbContext.ExecuteInTransactionAsync(async () =>
+        var ownsTransaction = dbContext.Database.CurrentTransaction is null;
+        return await dbContext.ExecuteInTransactionAsync(async () =>
         {
             // Cleared inside the delegate, so a retried transaction starts clean.
-            if (ownsTransaction) _dbContext.ChangeTracker.Clear();
+            if (ownsTransaction) dbContext.ChangeTracker.Clear();
             return await save();
         }, ct);
     }
@@ -145,7 +139,7 @@ public sealed class NotificationRuleService : INotificationRuleService
     // template is still live.
     private async Task<NotificationRuleSaveResult?> TemplateArchivedErrorAsync(string templateKey, CancellationToken ct)
     {
-        var live = await _dbContext.Database.SqlQuery<int>($"""
+        var live = await dbContext.Database.SqlQuery<int>($"""
             SELECT 1 AS "Value" FROM email_templates
             WHERE key = {templateKey} AND archived_at_utc IS NULL
             FOR SHARE
@@ -162,7 +156,7 @@ public sealed class NotificationRuleService : INotificationRuleService
     public async Task<NotificationRuleSaveResult> SetEnabledAsync(
         Guid id, bool enabled, string? userId, CancellationToken ct = default)
     {
-        var rule = await _dbContext.NotificationRules.SingleOrDefaultAsync(r => r.Id == id, ct);
+        var rule = await dbContext.NotificationRules.SingleOrDefaultAsync(r => r.Id == id, ct);
         if (rule is null) return new NotificationRuleSaveResult();
 
         // Already in the requested state: no save, no audit row, no error.
@@ -196,20 +190,20 @@ public sealed class NotificationRuleService : INotificationRuleService
 
     public async Task<bool> DeleteAsync(Guid id, CancellationToken ct = default)
     {
-        var rule = await _dbContext.NotificationRules.SingleOrDefaultAsync(r => r.Id == id, ct);
+        var rule = await dbContext.NotificationRules.SingleOrDefaultAsync(r => r.Id == id, ct);
         if (rule is null) return false;
 
         // Load-and-Remove rather than ExecuteDelete: the automatic SaveChanges audit only sees
         // tracked entities, and a rule deletion is exactly the kind of action that must be audited.
-        _dbContext.NotificationRules.Remove(rule);
-        await _dbContext.SaveChangesAsync(ct);
+        dbContext.NotificationRules.Remove(rule);
+        await dbContext.SaveChangesAsync(ct);
         return true;
     }
 
     public async Task<ResolvedNotificationRule?> ResolveForPagePublishAsync(
         string pagePath, CancellationToken ct = default)
     {
-        var rules = await _dbContext.NotificationRules
+        var rules = await dbContext.NotificationRules
             .Where(r => r.Trigger == EmailTemplateTriggers.PagePublished && r.IsEnabled)
             .ToListAsync(ct);
         if (rules.Count == 0) return null;
@@ -241,7 +235,7 @@ public sealed class NotificationRuleService : INotificationRuleService
         string listKey, CancellationToken ct = default)
     {
         var key = (listKey ?? string.Empty).Trim().ToLowerInvariant();
-        var rules = await _dbContext.NotificationRules
+        var rules = await dbContext.NotificationRules
             .Where(r => r.Trigger == EmailTemplateTriggers.ListJoined && r.IsEnabled
                      && (r.ScopeListKey == string.Empty || r.ScopeListKey == key))
             .ToListAsync(ct);
@@ -265,7 +259,7 @@ public sealed class NotificationRuleService : INotificationRuleService
     private async Task<ResolvedNotificationRule?> ToResolvedAsync(
         NotificationRule rule, EmailTemplateSummary template, CancellationToken ct)
     {
-        var version = await _dbContext.EmailTemplateVersions
+        var version = await dbContext.EmailTemplateVersions
             .Where(v => v.EmailTemplateId == template.Id && v.VersionId == template.PublishedVersion)
             .Select(v => new { v.Id, v.VersionId })
             .SingleOrDefaultAsync(ct);
@@ -320,7 +314,7 @@ public sealed class NotificationRuleService : INotificationRuleService
         {
             listKey = (input.ScopeListKey ?? string.Empty).Trim().ToLowerInvariant();
             if (listKey.Length > 0
-                && !await _dbContext.MailingLists.AnyAsync(l => l.Key == listKey, ct))
+                && !await dbContext.MailingLists.AnyAsync(l => l.Key == listKey, ct))
             {
                 errors.Add(new(nameof(NotificationRuleInput.ScopeListKey),
                     "Select a mailing list that exists, or leave it blank to cover every list"));
@@ -369,7 +363,7 @@ public sealed class NotificationRuleService : INotificationRuleService
     private async Task<string?> FindScopeConflictAsync(
         string trigger, string normalisedScope, string listKey, Guid? excludingId, CancellationToken ct)
     {
-        var other = await _dbContext.NotificationRules
+        var other = await dbContext.NotificationRules
             .Where(r => r.Trigger == trigger && r.IsEnabled && r.ScopePathPrefix == normalisedScope
                      && r.ScopeListKey == listKey
                      && (excludingId == null || r.Id != excludingId))
@@ -401,7 +395,7 @@ public sealed class NotificationRuleService : INotificationRuleService
     {
         try
         {
-            await _dbContext.SaveChangesAsync(ct);
+            await dbContext.SaveChangesAsync(ct);
             return [];
         }
         catch (DbUpdateException ex) when (ex.InnerException is PostgresException
@@ -440,7 +434,7 @@ public sealed class NotificationRuleService : INotificationRuleService
 
             try
             {
-                await _dbContext.SaveChangesAsync(ct);
+                await dbContext.SaveChangesAsync(ct);
                 return [];
             }
             catch (DbUpdateException retryEx) when (retryEx.InnerException is PostgresException
@@ -484,7 +478,7 @@ public sealed class NotificationRuleService : INotificationRuleService
     // alongside the fresh one the retry's own successful save produces.
     private void DetachTrackedAuditEntries()
     {
-        foreach (var entry in _dbContext.ChangeTracker.Entries<AuditEntry>().Where(e => e.State == EntityState.Added).ToList())
+        foreach (var entry in dbContext.ChangeTracker.Entries<AuditEntry>().Where(e => e.State == EntityState.Added).ToList())
         {
             entry.State = EntityState.Detached;
         }
@@ -496,7 +490,7 @@ public sealed class NotificationRuleService : INotificationRuleService
     // holds, so this context's in-memory values match what is really there.
     private void DetachOrReloadFailedEntry(NotificationRule rule)
     {
-        var entry = _dbContext.ChangeTracker.Entries<NotificationRule>().Single(e => e.Entity == rule);
+        var entry = dbContext.ChangeTracker.Entries<NotificationRule>().Single(e => e.Entity == rule);
         if (entry.State == EntityState.Added)
         {
             entry.State = EntityState.Detached;
@@ -522,13 +516,13 @@ public sealed class NotificationRuleService : INotificationRuleService
         var prefixes = rules.Select(r => r.ScopePathPrefix).Where(p => p.Length > 0).Distinct().ToList();
         var existingPaths = prefixes.Count == 0
             ? []
-            : await _dbContext.PageNodes.Where(p => prefixes.Contains(p.Path)).Select(p => p.Path).ToListAsync(ct);
+            : await dbContext.PageNodes.Where(p => prefixes.Contains(p.Path)).Select(p => p.Path).ToListAsync(ct);
         var existingPathSet = existingPaths.ToHashSet(StringComparer.Ordinal);
 
         var listKeys = rules.Select(r => r.ScopeListKey).Where(k => k.Length > 0).Distinct().ToList();
         var listNames = listKeys.Count == 0
             ? new Dictionary<string, string>()
-            : await _dbContext.MailingLists.Where(l => listKeys.Contains(l.Key))
+            : await dbContext.MailingLists.Where(l => listKeys.Contains(l.Key))
                 .ToDictionaryAsync(l => l.Key, l => l.Name, ct);
 
         return rules
@@ -580,7 +574,7 @@ public sealed class NotificationRuleService : INotificationRuleService
     {
         var candidate = baseSlug;
         var suffix = 1;
-        while (await _dbContext.NotificationRules.AnyAsync(r => r.Key == candidate, ct))
+        while (await dbContext.NotificationRules.AnyAsync(r => r.Key == candidate, ct))
         {
             suffix++;
             candidate = $"{baseSlug}-{suffix}";

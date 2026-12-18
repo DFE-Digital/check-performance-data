@@ -12,16 +12,11 @@ namespace DfE.CheckPerformanceData.Persistence.Notifications;
 // SubscriptionReader.CountPageFollowersAsync, so the Pages screen and the editor tab agree.
 // PageSubscription has no navigation to PageNode (the soft-delete filter would hide a deleted
 // page and its followers with it), so titles come from a join on the id that ignores the filter.
-public sealed class PageFollowerAdminService : IPageFollowerAdminService
+public sealed class PageFollowerAdminService(
+    IPortalDbContext dbContext,
+    TimeProvider? clock = null) : IPageFollowerAdminService
 {
-    private readonly IPortalDbContext _dbContext;
-    private readonly TimeProvider _clock;
-
-    public PageFollowerAdminService(IPortalDbContext dbContext, TimeProvider? clock = null)
-    {
-        _dbContext = dbContext;
-        _clock = clock ?? TimeProvider.System;
-    }
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
 
     public async Task<AdminPagedResult<PageFollowerPageRow>> ListPagesAsync(
         string? filter, int page, int pageSize, CancellationToken cancellationToken = default)
@@ -29,9 +24,9 @@ public sealed class PageFollowerAdminService : IPageFollowerAdminService
         (page, pageSize) = Clamp(page, pageSize);
 
         var pages =
-            from s in _dbContext.PageSubscriptions.GroupBy(s => s.PageNodeId)
+            from s in dbContext.PageSubscriptions.GroupBy(s => s.PageNodeId)
                 .Select(g => new { PageId = g.Key, Count = g.Count() })
-            join p in _dbContext.PageNodes.IgnoreQueryFilters() on s.PageId equals p.Id
+            join p in dbContext.PageNodes.IgnoreQueryFilters() on s.PageId equals p.Id
             select new { s.PageId, p.Title, p.Path, s.Count, Deleted = p.DeletedDate != null };
 
         var term = filter?.Trim();
@@ -55,13 +50,13 @@ public sealed class PageFollowerAdminService : IPageFollowerAdminService
     public async Task<PageFollowerPageInfo?> GetPageAsync(
         Guid pageId, CancellationToken cancellationToken = default)
     {
-        var info = await _dbContext.PageNodes.IgnoreQueryFilters()
+        var info = await dbContext.PageNodes.IgnoreQueryFilters()
             .Where(p => p.Id == pageId)
             .Select(p => new { p.Title, p.Path, Deleted = p.DeletedDate != null })
             .SingleOrDefaultAsync(cancellationToken);
         if (info is null) return null;
 
-        var count = await _dbContext.PageSubscriptions.CountAsync(s => s.PageNodeId == pageId, cancellationToken);
+        var count = await dbContext.PageSubscriptions.CountAsync(s => s.PageNodeId == pageId, cancellationToken);
         return new PageFollowerPageInfo(pageId, info.Title, info.Path, info.Deleted, count);
     }
 
@@ -70,7 +65,7 @@ public sealed class PageFollowerAdminService : IPageFollowerAdminService
     {
         (page, pageSize) = Clamp(page, pageSize);
 
-        var query = _dbContext.PageSubscriptions.Where(s => s.PageNodeId == pageId);
+        var query = dbContext.PageSubscriptions.Where(s => s.PageNodeId == pageId);
 
         var term = filter?.Trim();
         if (!string.IsNullOrEmpty(term))
@@ -112,21 +107,21 @@ public sealed class PageFollowerAdminService : IPageFollowerAdminService
         var ids = subscriberIds.Distinct().ToList();
         if (ids.Count == 0) return 0;
 
-        return await _dbContext.ExecuteInTransactionAsync(async () =>
+        return await dbContext.ExecuteInTransactionAsync(async () =>
         {
             // The ledger triggers read this setting to tag the Removed events the delete below
             // fires. Transaction-local, so it cannot leak onto another request's connection.
-            await _dbContext.Database.ExecuteSqlInterpolatedAsync(
+            await dbContext.Database.ExecuteSqlInterpolatedAsync(
                 $"SELECT set_config('cpd.subscription_change_source', {SubscriptionEventSources.Admin}, true)",
                 cancellationToken);
 
             var removed = await SubscriptionRemoval.RemoveAsync(
-                _dbContext, s => ids.Contains(s.Id), pageId, null, cancellationToken, clock: _clock);
+                dbContext, s => ids.Contains(s.Id), pageId, null, cancellationToken, clock: _clock);
 
             if (removed > 0)
             {
                 // Counts and ids only — never an address or a name.
-                _dbContext.AuditEntries.Add(new AuditEntry
+                dbContext.AuditEntries.Add(new AuditEntry
                 {
                     EntityType = "Page",
                     EntityId = pageId.ToString(),
@@ -135,7 +130,7 @@ public sealed class PageFollowerAdminService : IPageFollowerAdminService
                     Timestamp = _clock.GetUtcNow().UtcDateTime,
                     UserId = actor
                 });
-                await _dbContext.SaveChangesAsync(cancellationToken);
+                await dbContext.SaveChangesAsync(cancellationToken);
             }
 
             return removed;
@@ -146,13 +141,13 @@ public sealed class PageFollowerAdminService : IPageFollowerAdminService
         Guid pageId, CancellationToken cancellationToken = default)
     {
         // A deleted page keeps its name, because the Pages screen still lists its followers.
-        var page = await _dbContext.PageNodes.IgnoreQueryFilters()
+        var page = await dbContext.PageNodes.IgnoreQueryFilters()
             .Where(p => p.Id == pageId)
             .Select(p => new { p.Title, p.Path })
             .SingleOrDefaultAsync(cancellationToken);
         if (page is null) return null;
 
-        var stored = await _dbContext.PageFollowerLists
+        var stored = await dbContext.PageFollowerLists
             .Where(l => l.PageNodeId == pageId)
             .Select(l => l.Name)
             .SingleOrDefaultAsync(cancellationToken);
@@ -160,22 +155,22 @@ public sealed class PageFollowerAdminService : IPageFollowerAdminService
 
         // The default is not stored. When another list has it, the page path makes it unique.
         var plain = ListNames.DefaultFor(page.Title);
-        var taken = await ListNameQueries.IsTakenAsync(_dbContext, plain, null, pageId, cancellationToken);
+        var taken = await ListNameQueries.IsTakenAsync(dbContext, plain, null, pageId, cancellationToken);
         return new PageListName(taken ? ListNames.DefaultWithPathFor(page.Title, page.Path) : plain, IsCustom: false);
     }
 
     public async Task<PageListNameResult> SetPageListNameAsync(
         Guid pageId, string? name, string actor, CancellationToken cancellationToken = default)
     {
-        var ownsTransaction = _dbContext.Database.CurrentTransaction is null;
-        return await _dbContext.ExecuteInTransactionAsync(async () =>
+        var ownsTransaction = dbContext.Database.CurrentTransaction is null;
+        return await dbContext.ExecuteInTransactionAsync(async () =>
         {
             // Cleared inside the delegate, so a retried transaction starts clean.
-            if (ownsTransaction) _dbContext.ChangeTracker.Clear();
+            if (ownsTransaction) dbContext.ChangeTracker.Clear();
 
             // The same lock as the mailing list create and rename, so a page list and a mailing
             // list cannot both take one name.
-            await ListNameQueries.LockNamesAsync(_dbContext, cancellationToken);
+            await ListNameQueries.LockNamesAsync(dbContext, cancellationToken);
             return await SetPageListNameUnderLockAsync(pageId, name, actor, cancellationToken);
         }, cancellationToken);
     }
@@ -184,33 +179,33 @@ public sealed class PageFollowerAdminService : IPageFollowerAdminService
         Guid pageId, string? name, string actor, CancellationToken cancellationToken)
     {
         // Only a live page can be named. The query filter leaves out deleted pages.
-        if (!await _dbContext.PageNodes.AnyAsync(p => p.Id == pageId, cancellationToken))
+        if (!await dbContext.PageNodes.AnyAsync(p => p.Id == pageId, cancellationToken))
             return PageListNameResult.PageNotFound;
 
         var wanted = name?.Trim() ?? "";
         if (wanted.Length > ListNames.MaxLength) return PageListNameResult.TooLong;
 
         var before = (await GetPageListNameAsync(pageId, cancellationToken))!;
-        var row = await _dbContext.PageFollowerLists.SingleOrDefaultAsync(l => l.PageNodeId == pageId, cancellationToken);
+        var row = await dbContext.PageFollowerLists.SingleOrDefaultAsync(l => l.PageNodeId == pageId, cancellationToken);
 
         if (wanted.Length == 0)
         {
             if (row is null) return PageListNameResult.Cleared;
-            _dbContext.PageFollowerLists.Remove(row);
+            dbContext.PageFollowerLists.Remove(row);
             AddRenameAudit(pageId, before.Name, null, actor);
-            await _dbContext.SaveChangesAsync(cancellationToken);
+            await dbContext.SaveChangesAsync(cancellationToken);
             return PageListNameResult.Cleared;
         }
 
         if (row is not null && row.Name == wanted) return PageListNameResult.Saved;
 
-        if (await ListNameQueries.IsTakenAsync(_dbContext, wanted, null, pageId, cancellationToken))
+        if (await ListNameQueries.IsTakenAsync(dbContext, wanted, null, pageId, cancellationToken))
             return PageListNameResult.Duplicate;
 
         if (row is null)
         {
             row = new PageFollowerList { PageNodeId = pageId };
-            _dbContext.PageFollowerLists.Add(row);
+            dbContext.PageFollowerLists.Add(row);
         }
         row.Name = wanted;
         row.NameNormalised = ListNames.Normalise(wanted);
@@ -220,7 +215,7 @@ public sealed class PageFollowerAdminService : IPageFollowerAdminService
 
         try
         {
-            await _dbContext.SaveChangesAsync(cancellationToken);
+            await dbContext.SaveChangesAsync(cancellationToken);
         }
         catch (DbUpdateException ex) when (ex.InnerException is Npgsql.PostgresException
         {
@@ -229,7 +224,7 @@ public sealed class PageFollowerAdminService : IPageFollowerAdminService
         {
             // Two pages took the same name at the same time. The unique index refuses the second.
             // The refused row and its audit entry must not stay tracked for the next save.
-            _dbContext.ChangeTracker.RejectPendingChanges();
+            dbContext.ChangeTracker.RejectPendingChanges();
             return PageListNameResult.Duplicate;
         }
 
@@ -239,7 +234,7 @@ public sealed class PageFollowerAdminService : IPageFollowerAdminService
     // List names are not personal data, so the audit entry holds both. A null new name means the
     // list went back to its default name.
     private void AddRenameAudit(Guid pageId, string oldName, string? newName, string actor) =>
-        _dbContext.AuditEntries.Add(new AuditEntry
+        dbContext.AuditEntries.Add(new AuditEntry
         {
             EntityType = "Page",
             EntityId = pageId.ToString(),

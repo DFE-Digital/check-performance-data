@@ -19,40 +19,32 @@ namespace DfE.CheckPerformanceData.Infrastructure.Notify;
 /// on a UseFake host, mid-send) routes to the real client; its mocked rows end
 /// unknown-after-retention once Notify has no record of them, which is an accepted edge case.
 /// </summary>
-public sealed class RoutingNotifyDeliveryStatusClient : INotifyDeliveryStatusClient
+public sealed class RoutingNotifyDeliveryStatusClient(
+    INotifyRuntime runtime,
+    FakeNotifyDeliveryStatusClient fake,
+    IPortalDbContext dbContext) : INotifyDeliveryStatusClient
 {
-    private readonly INotifyRuntime _runtime;
-    private readonly FakeNotifyDeliveryStatusClient _fake;
-    private readonly IPortalDbContext _dbContext;
-
-    public RoutingNotifyDeliveryStatusClient(
-        INotifyRuntime runtime, FakeNotifyDeliveryStatusClient fake, IPortalDbContext dbContext)
-    {
-        _runtime = runtime;
-        _fake = fake;
-        _dbContext = dbContext;
-    }
 
     public async Task<NotifyStatusPage> GetEmailStatusesByReferenceAsync(
         string reference, string? olderThanId, CancellationToken cancellationToken = default)
     {
         if (!Guid.TryParse(reference, out var sendId))
         {
-            return await _fake.GetEmailStatusesByReferenceAsync(reference, olderThanId, cancellationToken);
+            return await fake.GetEmailStatusesByReferenceAsync(reference, olderThanId, cancellationToken);
         }
 
         // Vacuously true (AllAsync on an empty sequence) when nothing has sent yet — the fake
         // returns an empty page for that too, so routing there is harmless either way.
-        var allMocked = await _dbContext.NotificationSendRecipients
+        var allMocked = await dbContext.NotificationSendRecipients
             .Where(r => r.NotificationSendId == sendId && r.NotifyMessageId != null)
             .AllAsync(r => r.Mocked, cancellationToken);
 
         if (allMocked)
         {
-            return await _fake.GetEmailStatusesByReferenceAsync(reference, olderThanId, cancellationToken);
+            return await fake.GetEmailStatusesByReferenceAsync(reference, olderThanId, cancellationToken);
         }
 
-        var channel = await _runtime.GetChannelAsync(NotifyChannelPurpose.Status, cancellationToken);
+        var channel = await runtime.GetChannelAsync(NotifyChannelPurpose.Status, cancellationToken);
 
         return channel.StatusClient is { } real
             ? await real.GetEmailStatusesByReferenceAsync(reference, olderThanId, cancellationToken)
@@ -66,7 +58,7 @@ public sealed class RoutingNotifyDeliveryStatusClient : INotifyDeliveryStatusCli
     public async Task<NotifyMessageStatus?> GetEmailStatusByIdAsync(
         string notifyId, CancellationToken cancellationToken = default)
     {
-        var channel = await _runtime.GetChannelAsync(NotifyChannelPurpose.Status, cancellationToken);
+        var channel = await runtime.GetChannelAsync(NotifyChannelPurpose.Status, cancellationToken);
 
         return channel.StatusClient is { } real
             ? await real.GetEmailStatusByIdAsync(notifyId, cancellationToken)

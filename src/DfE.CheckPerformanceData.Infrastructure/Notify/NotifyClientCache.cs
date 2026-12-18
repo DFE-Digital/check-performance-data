@@ -12,7 +12,8 @@ namespace DfE.CheckPerformanceData.Infrastructure.Notify;
 /// SHA-256, kept only in memory and used only to compare "is this the same key as last time" —
 /// never logged, never persisted.
 /// </summary>
-public sealed class NotifyClientCache
+public sealed class NotifyClientCache(
+    INotifyClientFactory factory)
 {
     // The hash and the client it belongs to, held as one immutable pair so a reader can never see
     // one key's hash next to another key's client — which two separately-written fields could,
@@ -20,14 +21,8 @@ public sealed class NotifyClientCache
     // are not disposed: an in-flight caller may still be holding one when it's swapped out.
     private sealed record Entry(string KeyHash, NotifyEmailClient Client);
 
-    private readonly INotifyClientFactory _factory;
     private readonly Lock _gate = new();
     private volatile Entry? _current;
-
-    public NotifyClientCache(INotifyClientFactory factory)
-    {
-        _factory = factory;
-    }
 
     public NotifyEmailClient GetOrCreate(string apiKey)
     {
@@ -43,7 +38,7 @@ public sealed class NotifyClientCache
         {
             if (_current is { } cachedAfterLock && cachedAfterLock.KeyHash == hash) return cachedAfterLock.Client;
 
-            var client = new NotifyEmailClient(_factory.Create(apiKey));
+            var client = new NotifyEmailClient(factory.Create(apiKey));
             _current = new Entry(hash, client);
             return client;
         }

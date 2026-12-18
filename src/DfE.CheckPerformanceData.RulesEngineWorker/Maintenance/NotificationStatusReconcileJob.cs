@@ -17,24 +17,15 @@ namespace DfE.CheckPerformanceData.RulesEngineWorker.Maintenance;
 /// its batch with a lease (FOR UPDATE SKIP LOCKED) and every write it makes is conditional, so an
 /// overlapping or repeated pass records each outcome exactly once even if a lease expires mid-pass.
 /// </summary>
-public sealed class NotificationStatusReconcileJob : BackgroundService
+public sealed class NotificationStatusReconcileJob(
+    IServiceScopeFactory scopeFactory,
+    ILogger<NotificationStatusReconcileJob> logger,
+    TimeSpan? interval = null) : BackgroundService
 {
     /// <summary>The wait between passes when no interval is given.</summary>
     public static readonly TimeSpan DefaultInterval = TimeSpan.FromMinutes(15);
 
-    private readonly IServiceScopeFactory _scopeFactory;
-    private readonly ILogger<NotificationStatusReconcileJob> _logger;
-    private readonly TimeSpan? _intervalOverride;
-
-    public NotificationStatusReconcileJob(
-        IServiceScopeFactory scopeFactory,
-        ILogger<NotificationStatusReconcileJob> logger,
-        TimeSpan? interval = null)
-    {
-        _scopeFactory = scopeFactory;
-        _logger = logger;
-        _intervalOverride = interval;
-    }
+    private readonly TimeSpan? _intervalOverride = interval;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -42,7 +33,7 @@ public sealed class NotificationStatusReconcileJob : BackgroundService
         {
             try
             {
-                await using var scope = _scopeFactory.CreateAsyncScope();
+                await using var scope = scopeFactory.CreateAsyncScope();
                 await RunOnceAsync(scope.ServiceProvider, stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
@@ -53,7 +44,7 @@ public sealed class NotificationStatusReconcileJob : BackgroundService
             {
                 // A bad pass must not stop the loop: the sends it would have examined are still due
                 // and the next tick tries again.
-                _logger.LogError(ex, "Delivery status reconciliation failed; will retry on the next tick.");
+                logger.LogError(ex, "Delivery status reconciliation failed; will retry on the next tick.");
             }
 
             try

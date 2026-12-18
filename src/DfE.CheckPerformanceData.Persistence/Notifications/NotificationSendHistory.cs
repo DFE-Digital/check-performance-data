@@ -11,21 +11,16 @@ namespace DfE.CheckPerformanceData.Persistence.Notifications;
 /// <see cref="BuildSummariesAsync"/> — so the two screens read exactly the same counts and the same
 /// delivery classification.
 /// </summary>
-public sealed class NotificationSendHistory : INotificationSendHistory
+public sealed class NotificationSendHistory(
+    IPortalDbContext dbContext) : INotificationSendHistory
 {
-    private readonly IPortalDbContext _dbContext;
-
-    public NotificationSendHistory(IPortalDbContext dbContext)
-    {
-        _dbContext = dbContext;
-    }
 
     public async Task<NotificationSendPage> ListAsync(
         int page, int pageSize, Guid? pageNodeId = null, CancellationToken ct = default)
     {
         var sends = pageNodeId is { } filterId
-            ? _dbContext.NotificationSends.Where(s => s.PageNodeId == filterId)
-            : _dbContext.NotificationSends;
+            ? dbContext.NotificationSends.Where(s => s.PageNodeId == filterId)
+            : dbContext.NotificationSends;
 
         var total = await sends.CountAsync(ct);
 
@@ -42,8 +37,8 @@ public sealed class NotificationSendHistory : INotificationSendHistory
     public async Task<IReadOnlyList<NotificationSendPageOption>> ListPagesWithSendsAsync(
         CancellationToken ct = default)
     {
-        var rows = await _dbContext.PageNodes.IgnoreQueryFilters()
-            .Where(p => _dbContext.NotificationSends.Any(s => s.PageNodeId == p.Id))
+        var rows = await dbContext.PageNodes.IgnoreQueryFilters()
+            .Where(p => dbContext.NotificationSends.Any(s => s.PageNodeId == p.Id))
             .Select(p => new { p.Id, p.Title, Deleted = p.DeletedDate != null })
             .ToListAsync(ct);
 
@@ -55,7 +50,7 @@ public sealed class NotificationSendHistory : INotificationSendHistory
 
     public async Task<NotificationSendSummary?> GetAsync(Guid sendId, CancellationToken ct = default)
     {
-        var header = await _dbContext.NotificationSends
+        var header = await dbContext.NotificationSends
             .Where(s => s.Id == sendId)
             .Select(HeaderProjection)
             .SingleOrDefaultAsync(ct);
@@ -69,7 +64,7 @@ public sealed class NotificationSendHistory : INotificationSendHistory
     public async Task<NotificationRecipientPage> GetRecipientsAsync(
         Guid sendId, RecipientStateFilter filter, int page, int pageSize, CancellationToken ct = default)
     {
-        var query = _dbContext.NotificationSendRecipients.Where(r => r.NotificationSendId == sendId);
+        var query = dbContext.NotificationSendRecipients.Where(r => r.NotificationSendId == sendId);
 
         query = filter switch
         {
@@ -153,7 +148,7 @@ public sealed class NotificationSendHistory : INotificationSendHistory
 
         var sendIds = headers.Select(h => h.Id).ToList();
 
-        var countRows = await _dbContext.NotificationSendRecipients
+        var countRows = await dbContext.NotificationSendRecipients
             .Where(r => sendIds.Contains(r.NotificationSendId))
             .GroupBy(r => new { r.NotificationSendId, r.Status, r.DeliveryStatus, r.SkipReason })
             .Select(g => new
@@ -162,13 +157,13 @@ public sealed class NotificationSendHistory : INotificationSendHistory
                 Count = g.Count()
             })
             .ToListAsync(ct);
-        var heldWaiting = await HeldChangesWaiting.CountBySendAsync(_dbContext, sendIds, ct);
+        var heldWaiting = await HeldChangesWaiting.CountBySendAsync(dbContext, sendIds, ct);
 
         var versionIds = headers.Where(h => h.EmailTemplateVersionId is not null)
             .Select(h => h.EmailTemplateVersionId!.Value).Distinct().ToList();
         var versions = versionIds.Count == 0
             ? []
-            : await _dbContext.EmailTemplateVersions
+            : await dbContext.EmailTemplateVersions
                 .Where(v => versionIds.Contains(v.Id))
                 .Select(v => new { v.Id, v.EmailTemplateId, v.VersionId, v.EmailTemplate.Name })
                 .ToListAsync(ct);
@@ -177,7 +172,7 @@ public sealed class NotificationSendHistory : INotificationSendHistory
             .Select(h => h.PageNodeId!.Value).Distinct().ToList();
         var pages = pageIds.Count == 0
             ? []
-            : await _dbContext.PageNodes.IgnoreQueryFilters()
+            : await dbContext.PageNodes.IgnoreQueryFilters()
                 .Where(p => pageIds.Contains(p.Id))
                 .Select(p => new { p.Id, p.Title, p.Path, Deleted = p.DeletedDate != null })
                 .ToListAsync(ct);
@@ -187,7 +182,7 @@ public sealed class NotificationSendHistory : INotificationSendHistory
         // A deleted list is hidden by a query filter, but its welcome sends still name it.
         var lists = listIds.Count == 0
             ? []
-            : await _dbContext.MailingLists.IgnoreQueryFilters()
+            : await dbContext.MailingLists.IgnoreQueryFilters()
                 .Where(l => listIds.Contains(l.Id))
                 .Select(l => new { l.Id, l.Name })
                 .ToListAsync(ct);
@@ -195,7 +190,7 @@ public sealed class NotificationSendHistory : INotificationSendHistory
         var ruleKeys = headers.Where(h => h.RuleKey is not null).Select(h => h.RuleKey!).Distinct().ToList();
         var rules = ruleKeys.Count == 0
             ? []
-            : await _dbContext.NotificationRules
+            : await dbContext.NotificationRules
                 .Where(r => ruleKeys.Contains(r.Key))
                 .Select(r => new { r.Key, r.Name })
                 .ToListAsync(ct);

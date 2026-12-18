@@ -9,21 +9,12 @@ namespace DfE.CheckPerformanceData.RulesEngineWorker.Maintenance;
 /// run on every worker at once: each run deletes the same rows or none. Same loop and two-overload
 /// shape as <see cref="RateLimitPurgeJob"/>.
 /// </summary>
-public sealed class SubscriberTokenPurgeJob : BackgroundService
+public sealed class SubscriberTokenPurgeJob(
+    IServiceScopeFactory scopeFactory,
+    ILogger<SubscriberTokenPurgeJob> logger,
+    TimeSpan? interval = null) : BackgroundService
 {
-    private readonly IServiceScopeFactory _scopeFactory;
-    private readonly ILogger<SubscriberTokenPurgeJob> _logger;
-    private readonly TimeSpan _interval;
-
-    public SubscriberTokenPurgeJob(
-        IServiceScopeFactory scopeFactory,
-        ILogger<SubscriberTokenPurgeJob> logger,
-        TimeSpan? interval = null)
-    {
-        _scopeFactory = scopeFactory;
-        _logger = logger;
-        _interval = interval ?? TimeSpan.FromHours(24);
-    }
+    private readonly TimeSpan _interval = interval ?? TimeSpan.FromHours(24);
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -33,7 +24,7 @@ public sealed class SubscriberTokenPurgeJob : BackgroundService
         {
             try
             {
-                await using var scope = _scopeFactory.CreateAsyncScope();
+                await using var scope = scopeFactory.CreateAsyncScope();
                 await RunOnceAsync(scope.ServiceProvider, stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
@@ -42,7 +33,7 @@ public sealed class SubscriberTokenPurgeJob : BackgroundService
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Subscriber token purge tick failed.");
+                logger.LogError(ex, "Subscriber token purge tick failed.");
             }
 
             try
@@ -73,7 +64,7 @@ public sealed class SubscriberTokenPurgeJob : BackgroundService
         var deleted = await purge.PurgeExpiredAsync(clock.GetUtcNow().UtcDateTime, cancellationToken);
         if (deleted > 0)
         {
-            _logger.LogInformation("Deleted {Rows} expired subscriber tokens.", deleted);
+            logger.LogInformation("Deleted {Rows} expired subscriber tokens.", deleted);
         }
     }
 }

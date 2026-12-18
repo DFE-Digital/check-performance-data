@@ -10,33 +10,28 @@ namespace DfE.CheckPerformanceData.Persistence.Notifications;
 // The admin-facing half of suppression: reviewing what DeliveryStatusReconciler suppressed
 // automatically, and lifting it. Lifting is a human decision, address-wide and audited exactly the
 // same way the automatic suppression is — one AuditEntry per affected row, no address in it.
-public sealed class SuppressionService : ISuppressionService
+public sealed class SuppressionService(
+    IPortalDbContext dbContext,
+    TimeProvider? clock = null) : ISuppressionService
 {
-    private readonly IPortalDbContext _dbContext;
-    private readonly TimeProvider _clock;
-
-    public SuppressionService(IPortalDbContext dbContext, TimeProvider? clock = null)
-    {
-        _dbContext = dbContext;
-        _clock = clock ?? TimeProvider.System;
-    }
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
 
     // Address-level, matching the statistics dashboard tile and the mailing-list admin screens —
     // an address held across more than one subscriber row must not be counted twice.
     public Task<int> CountAsync(CancellationToken cancellationToken = default) =>
-        AddressSuppression.SuppressedEmails(_dbContext).CountAsync(cancellationToken);
+        AddressSuppression.SuppressedEmails(dbContext).CountAsync(cancellationToken);
 
     // Row-level: used only to page the admin list below, which lists rows and must stay reachable
     // to the last one even when several addresses are shared across more than one row.
     public Task<int> CountRowsAsync(CancellationToken cancellationToken = default) =>
-        _dbContext.Subscribers.CountAsync(s => s.SuppressedAtUtc != null, cancellationToken);
+        dbContext.Subscribers.CountAsync(s => s.SuppressedAtUtc != null, cancellationToken);
 
     public async Task<IReadOnlyList<SuppressedSubscriber>> ListAsync(
         int page, int pageSize, CancellationToken cancellationToken = default)
     {
         var skip = PageOffset.Skip(page, pageSize);
 
-        return await _dbContext.Subscribers
+        return await dbContext.Subscribers
             .Where(s => s.SuppressedAtUtc != null)
             .OrderByDescending(s => s.SuppressedAtUtc)
             .Skip(skip)
@@ -48,7 +43,7 @@ public sealed class SuppressionService : ISuppressionService
     }
 
     public Task<SuppressedSubscriber?> GetAsync(Guid subscriberId, CancellationToken cancellationToken = default) =>
-        _dbContext.Subscribers
+        dbContext.Subscribers
             .Where(s => s.Id == subscriberId && s.SuppressedAtUtc != null)
             .Select(s => new SuppressedSubscriber(
                 s.Id, s.EmailNormalised, s.SuppressionReason ?? string.Empty, s.SuppressedAtUtc!.Value,
@@ -58,18 +53,18 @@ public sealed class SuppressionService : ISuppressionService
     public async Task<UnsuppressResult> UnsuppressAsync(
         Guid subscriberId, string? userId, string? expectedEmail = null,
         CancellationToken cancellationToken = default) =>
-        await _dbContext.ExecuteInTransactionAsync(async () =>
+        await dbContext.ExecuteInTransactionAsync(async () =>
         {
             // Cleared first: EnableRetryOnFailure re-runs this whole delegate on a transient fault.
             // Without clearing, a prior attempt's AuditEntry objects would still be tracked as
             // Added, and the retry's own Add calls would save a second set alongside them.
-            _dbContext.ChangeTracker.Clear();
+            dbContext.ChangeTracker.Clear();
 
             // By id alone, not requiring this row itself to be suppressed: the person page is
             // routed by the address's lowest id, which need not be the row a bounce landed on, so
             // requiring it here would leave "turn emails back on" silently doing nothing whenever
             // they differ.
-            var email = await _dbContext.Subscribers
+            var email = await dbContext.Subscribers
                 .Where(s => s.Id == subscriberId)
                 .Select(s => s.EmailNormalised)
                 .SingleOrDefaultAsync(cancellationToken);
@@ -91,7 +86,7 @@ public sealed class SuppressionService : ISuppressionService
             // WHERE clause with no lock and no audit of its own. Whichever call gets here first
             // holds every row for the address until it commits; the other blocks here, and once
             // unblocked sees the rows this call already cleared and finds nothing left to lift.
-            var rows = await _dbContext.Database
+            var rows = await dbContext.Database
                 .SqlQuery<SuppressedRow>($"""
                     SELECT id AS "Id", origin AS "Origin", suppression_reason AS "SuppressionReason",
                            suppressed_at_utc AS "SuppressedAtUtc"
@@ -128,7 +123,7 @@ public sealed class SuppressionService : ISuppressionService
             // re-evaluating the address predicate against whatever is committed by the time this
             // statement runs — re-evaluating could match a row that was locked above but only
             // became suppressed after the snapshot was taken, and neither update it nor audit it.
-            await _dbContext.Subscribers
+            await dbContext.Subscribers
                 .Where(s => ids.Contains(s.Id) && s.SuppressedAtUtc != null)
                 .ExecuteUpdateAsync(set => set
                     .SetProperty(s => s.SuppressedAtUtc, (DateTime?)null)
@@ -137,7 +132,7 @@ public sealed class SuppressionService : ISuppressionService
 
             foreach (var row in suppressedRows)
             {
-                _dbContext.AuditEntries.Add(new AuditEntry
+                dbContext.AuditEntries.Add(new AuditEntry
                 {
                     EntityType = "Subscriber",
                     EntityId = row.Id.ToString(),
@@ -148,7 +143,7 @@ public sealed class SuppressionService : ISuppressionService
                 });
             }
 
-            await _dbContext.SaveChangesAsync(cancellationToken);
+            await dbContext.SaveChangesAsync(cancellationToken);
             return new UnsuppressResult(UnsuppressOutcome.Lifted, email);
         }, cancellationToken);
 
@@ -158,11 +153,11 @@ public sealed class SuppressionService : ISuppressionService
     public async Task<SuppressOutcome> SuppressAsync(
         Guid subscriberId, string? userId, string? expectedEmail = null,
         CancellationToken cancellationToken = default) =>
-        await _dbContext.ExecuteInTransactionAsync(async () =>
+        await dbContext.ExecuteInTransactionAsync(async () =>
         {
-            _dbContext.ChangeTracker.Clear();
+            dbContext.ChangeTracker.Clear();
 
-            var email = await _dbContext.Subscribers
+            var email = await dbContext.Subscribers
                 .Where(s => s.Id == subscriberId)
                 .Select(s => s.EmailNormalised)
                 .SingleOrDefaultAsync(cancellationToken);
@@ -174,7 +169,7 @@ public sealed class SuppressionService : ISuppressionService
             // Same writer, same lock order, as UnsuppressAsync's lift above and the reconciler's
             // own automatic suppression — every row on the address, in id order.
             var suppressed = await AddressSuppressionWriter.SuppressAsync(
-                _dbContext, email, SuppressionReasons.Manual,
+                dbContext, email, SuppressionReasons.Manual,
                 AddressSuppressionWriter.Payload(new { reason = SuppressionReasons.Manual }),
                 userId, _clock.GetUtcNow().UtcDateTime, cancellationToken);
 
@@ -182,7 +177,7 @@ public sealed class SuppressionService : ISuppressionService
         }, cancellationToken);
 
     public Task<int> CountManualAsync(CancellationToken cancellationToken = default) =>
-        _dbContext.Subscribers
+        dbContext.Subscribers
             .Where(s => s.SuppressedAtUtc != null && s.SuppressionReason == SuppressionReasons.Manual)
             .Select(s => s.EmailNormalised)
             .Distinct()

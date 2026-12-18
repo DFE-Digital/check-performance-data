@@ -12,7 +12,15 @@ namespace DfE.CheckPerformanceData.Infrastructure.Notify;
 /// result for the rest of the scope. Logs when the resolved mode differs from the last one this
 /// process logged, once per process, never a value.
 /// </summary>
-public sealed class NotifyRuntime : INotifyRuntime
+public sealed class NotifyRuntime(
+    INotifyServiceSettingsStore settingsStore,
+    IDataProtectionProvider dataProtection,
+    IOptions<NotifySettings> configuredSettings,
+    NotifyUseFakeSetting useFake,
+    NotifyClientCache clientCache,
+    ILogger<NotifyRuntime> logger,
+    ILogger<DevConsoleNotifyEmailClient> mockClientLogger,
+    IDevNotifyCapture devCapture) : INotifyRuntime
 {
     private const string ProtectorName = "DfE.CheckPerformanceData.Notify.ApiKey.v1";
 
@@ -25,37 +33,10 @@ public sealed class NotifyRuntime : INotifyRuntime
     // this once per drain pass, forever, until someone re-enters the key.
     private static int _decryptErrorLogged;
 
-    private readonly INotifyServiceSettingsStore _settingsStore;
-    private readonly IDataProtectionProvider _dataProtection;
-    private readonly IOptions<NotifySettings> _configuredSettings;
-    private readonly NotifyUseFakeSetting _useFake;
-    private readonly NotifyClientCache _clientCache;
-    private readonly ILogger<NotifyRuntime> _logger;
-    private readonly ILogger<DevConsoleNotifyEmailClient> _mockClientLogger;
-    private readonly IDevNotifyCapture _devCapture;
+    private readonly NotifyUseFakeSetting _useFake = useFake;
 
     private NotifyRuntimeState? _state;
     private string? _effectiveRawKey;
-
-    public NotifyRuntime(
-        INotifyServiceSettingsStore settingsStore,
-        IDataProtectionProvider dataProtection,
-        IOptions<NotifySettings> configuredSettings,
-        NotifyUseFakeSetting useFake,
-        NotifyClientCache clientCache,
-        ILogger<NotifyRuntime> logger,
-        ILogger<DevConsoleNotifyEmailClient> mockClientLogger,
-        IDevNotifyCapture devCapture)
-    {
-        _settingsStore = settingsStore;
-        _dataProtection = dataProtection;
-        _configuredSettings = configuredSettings;
-        _useFake = useFake;
-        _clientCache = clientCache;
-        _logger = logger;
-        _mockClientLogger = mockClientLogger;
-        _devCapture = devCapture;
-    }
 
     public async Task<NotifyRuntimeState> GetStateAsync(CancellationToken cancellationToken = default)
     {
@@ -65,7 +46,7 @@ public sealed class NotifyRuntime : INotifyRuntime
 
     // Not memoised: the outbox asks before each email, so turning sending off stops a pass in flight.
     public Task<bool> IsSendingEnabledAsync(CancellationToken cancellationToken = default) =>
-        _settingsStore.IsSendingEnabledAsync(cancellationToken);
+        settingsStore.IsSendingEnabledAsync(cancellationToken);
 
     public async Task<NotifyChannel> GetChannelAsync(
         NotifyChannelPurpose purpose, CancellationToken cancellationToken = default)
@@ -83,12 +64,12 @@ public sealed class NotifyRuntime : INotifyRuntime
         {
             // The development capture keeps real links, so the fake gets it only while no real
             // key is in use. A real key with delivery mocked (sending off, say) captures nothing.
-            var capture = state.KeySource == ValueSource.None ? _devCapture : null;
-            var mockClient = new DevConsoleNotifyEmailClient(_mockClientLogger, capture);
+            var capture = state.KeySource == ValueSource.None ? devCapture : null;
+            var mockClient = new DevConsoleNotifyEmailClient(mockClientLogger, capture);
             return new NotifyChannel(mockClient, null, IsMocked: true, state.MockReason, state.TemplateId, state.ReplyToId);
         }
 
-        var client = _clientCache.GetOrCreate(_effectiveRawKey);
+        var client = clientCache.GetOrCreate(_effectiveRawKey);
         return new NotifyChannel(
             client,
             purpose == NotifyChannelPurpose.Status ? client : null,
@@ -102,8 +83,8 @@ public sealed class NotifyRuntime : INotifyRuntime
     {
         if (_state is not null) return;
 
-        var snapshot = await _settingsStore.GetAsync(cancellationToken);
-        var configured = _configuredSettings.Value;
+        var snapshot = await settingsStore.GetAsync(cancellationToken);
+        var configured = configuredSettings.Value;
         var useFake = _useFake.Value;
 
         var adminKeyState = AdminKeyState.None;
@@ -114,7 +95,7 @@ public sealed class NotifyRuntime : INotifyRuntime
         {
             try
             {
-                var raw = _dataProtection.CreateProtector(ProtectorName).Unprotect(snapshot.ApiKeyProtected!);
+                var raw = dataProtection.CreateProtector(ProtectorName).Unprotect(snapshot.ApiKeyProtected!);
                 adminKeyState = AdminKeyState.Readable;
                 adminParts = new NotifyApiKeyParts(
                     snapshot.ApiKeyName ?? string.Empty, string.Empty, snapshot.ApiKeyLast4 ?? string.Empty);
@@ -130,7 +111,7 @@ public sealed class NotifyRuntime : INotifyRuntime
             {
                 if (Interlocked.Exchange(ref _decryptErrorLogged, 1) == 0)
                 {
-                    _logger.LogError(ex, "The stored GOV.UK Notify API key could not be decrypted.");
+                    logger.LogError(ex, "The stored GOV.UK Notify API key could not be decrypted.");
                 }
 
                 adminKeyState = AdminKeyState.Unreadable;
@@ -171,12 +152,12 @@ public sealed class NotifyRuntime : INotifyRuntime
 
         if (state.Mode == NotifyMode.Live)
         {
-            _logger.LogInformation(
+            logger.LogInformation(
                 "GOV.UK Notify mode is now {Mode} ({ServiceLabel}).", state.Mode, state.ServiceLabel);
         }
         else
         {
-            _logger.LogWarning(
+            logger.LogWarning(
                 "GOV.UK Notify mode is now {Mode}; email will not be sent for real until this changes.",
                 state.Mode);
         }

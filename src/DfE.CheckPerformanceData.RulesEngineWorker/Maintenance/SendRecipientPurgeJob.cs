@@ -13,7 +13,10 @@ namespace DfE.CheckPerformanceData.RulesEngineWorker.Maintenance;
 /// every worker at once: each run deletes the same rows or none. Same loop and two-overload shape as
 /// <see cref="EmailLogRetentionJob"/>.
 /// </summary>
-public sealed class SendRecipientPurgeJob : BackgroundService
+public sealed class SendRecipientPurgeJob(
+    IServiceScopeFactory scopeFactory,
+    ILogger<SendRecipientPurgeJob> logger,
+    TimeSpan? interval = null) : BackgroundService
 {
     /// <summary>
     /// The delivery status check needs the rows for up to eight days after a send, and "Retry
@@ -21,19 +24,7 @@ public sealed class SendRecipientPurgeJob : BackgroundService
     /// </summary>
     public const int MinimumRetentionDays = NotificationRetention.SendRecipientLeastDays;
 
-    private readonly IServiceScopeFactory _scopeFactory;
-    private readonly ILogger<SendRecipientPurgeJob> _logger;
-    private readonly TimeSpan _interval;
-
-    public SendRecipientPurgeJob(
-        IServiceScopeFactory scopeFactory,
-        ILogger<SendRecipientPurgeJob> logger,
-        TimeSpan? interval = null)
-    {
-        _scopeFactory = scopeFactory;
-        _logger = logger;
-        _interval = interval ?? TimeSpan.FromHours(24);
-    }
+    private readonly TimeSpan _interval = interval ?? TimeSpan.FromHours(24);
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -43,7 +34,7 @@ public sealed class SendRecipientPurgeJob : BackgroundService
         {
             try
             {
-                await using var scope = _scopeFactory.CreateAsyncScope();
+                await using var scope = scopeFactory.CreateAsyncScope();
                 await RunOnceAsync(scope.ServiceProvider, stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
@@ -52,7 +43,7 @@ public sealed class SendRecipientPurgeJob : BackgroundService
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Send recipient purge tick failed.");
+                logger.LogError(ex, "Send recipient purge tick failed.");
             }
 
             try
@@ -86,7 +77,7 @@ public sealed class SendRecipientPurgeJob : BackgroundService
         var retentionDays = await settings.GetIntAsync(SettingKeys.NotificationsSendRecipientRetentionDays);
         if (retentionDays < MinimumRetentionDays)
         {
-            _logger.LogWarning(
+            logger.LogWarning(
                 "Send recipient retention is configured to {RetentionDays} days, below the minimum of {MinimumDays}; skipping the purge. Set Notifications:SendRecipientRetentionDays to {MinimumDays} or more.",
                 retentionDays, MinimumRetentionDays, MinimumRetentionDays);
             return;
@@ -96,7 +87,7 @@ public sealed class SendRecipientPurgeJob : BackgroundService
         var deleted = await purge.PurgeAsync(cutoff, cancellationToken);
         if (deleted > 0)
         {
-            _logger.LogInformation(
+            logger.LogInformation(
                 "Deleted {Rows} recipient rows of sends that finished more than {RetentionDays} days ago.",
                 deleted, retentionDays);
         }

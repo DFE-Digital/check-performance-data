@@ -16,20 +16,15 @@ namespace DfE.CheckPerformanceData.Persistence.Notifications;
 /// people who subscribed, and a sequential scan over that is milliseconds; <c>SubscriberSearchLatencyTests</c>
 /// is the tripwire that would say otherwise.
 /// </summary>
-public sealed class SubscriberDirectory : ISubscriberDirectory
+public sealed class SubscriberDirectory(
+    IPortalDbContext dbContext,
+    TimeProvider? clock = null) : ISubscriberDirectory
 {
     private const int MinTermLength = 2;
     private const int MaxTermLength = 200;
     private const int RecentEmailCount = 20;
 
-    private readonly IPortalDbContext _dbContext;
-    private readonly TimeProvider _clock;
-
-    public SubscriberDirectory(IPortalDbContext dbContext, TimeProvider? clock = null)
-    {
-        _dbContext = dbContext;
-        _clock = clock ?? TimeProvider.System;
-    }
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
 
     public async Task<SubscriberSearchPage> SearchAsync(
         string? term, int page, int pageSize, CancellationToken cancellationToken = default)
@@ -75,7 +70,7 @@ public sealed class SubscriberDirectory : ISubscriberDirectory
         // Everything below is batched across the whole page, not per row: one round trip each for
         // the subscriber rows, the list-membership counts, the page-follow counts and the names,
         // rather than four per result.
-        var subscribersForPage = await _dbContext.Subscribers
+        var subscribersForPage = await dbContext.Subscribers
             .Where(s => pagedEmails.Contains(s.EmailNormalised))
             .Select(s => new
             {
@@ -90,23 +85,23 @@ public sealed class SubscriberDirectory : ISubscriberDirectory
 
         var allIds = subscribersForPage.Select(s => s.Id).ToList();
 
-        var listCountsById = await _dbContext.ListSubscriptions
+        var listCountsById = await dbContext.ListSubscriptions
             .Where(m => allIds.Contains(m.SubscriberId))
             .GroupBy(m => m.SubscriberId)
             .Select(g => new { SubscriberId = g.Key, Count = g.Count() })
             .ToDictionaryAsync(g => g.SubscriberId, g => g.Count, cancellationToken);
 
-        var pageCountsById = await _dbContext.PageSubscriptions
+        var pageCountsById = await dbContext.PageSubscriptions
             .Where(p => allIds.Contains(p.SubscriberId))
             .GroupBy(p => p.SubscriberId)
             .Select(g => new { SubscriberId = g.Key, Count = g.Count() })
             .ToDictionaryAsync(g => g.SubscriberId, g => g.Count, cancellationToken);
 
-        var namesById = await _dbContext.ListSubscriptions
+        var namesById = await dbContext.ListSubscriptions
             .Where(m => allIds.Contains(m.SubscriberId) && (m.FirstName != null || m.LastName != null))
             .Select(m => new { m.SubscriberId, Name = (m.FirstName + " " + m.LastName).Trim() })
             .ToListAsync(cancellationToken);
-        var pageNames = await _dbContext.PageSubscriptions
+        var pageNames = await dbContext.PageSubscriptions
             .Where(p => allIds.Contains(p.SubscriberId) && (p.FirstName != null || p.LastName != null))
             .Select(p => new { p.SubscriberId, Name = (p.FirstName + " " + p.LastName).Trim() })
             .ToListAsync(cancellationToken);
@@ -157,14 +152,14 @@ public sealed class SubscriberDirectory : ISubscriberDirectory
 
     public async Task<SubscriberPerson?> GetPersonAsync(Guid id, CancellationToken cancellationToken = default)
     {
-        var email = await _dbContext.Subscribers
+        var email = await dbContext.Subscribers
             .Where(s => s.Id == id)
             .Select(s => s.EmailNormalised)
             .SingleOrDefaultAsync(cancellationToken);
 
         if (email is null) return null;
 
-        var subscribers = await _dbContext.Subscribers
+        var subscribers = await dbContext.Subscribers
             .Where(s => s.EmailNormalised == email)
             .OrderBy(s => s.Id)
             .ToListAsync(cancellationToken);
@@ -178,7 +173,7 @@ public sealed class SubscriberDirectory : ISubscriberDirectory
                 s.OrganisationName, s.Ukprn, s.OrganisationUrn, s.OrganisationLaestab, s.OrganisationTypeId))
             .ToList();
 
-        var lists = await _dbContext.ListSubscriptions
+        var lists = await dbContext.ListSubscriptions
             .Where(m => ids.Contains(m.SubscriberId))
             .Select(m => new SubscriberListRow(
                 m.MailingList.Name, m.FirstName, m.LastName, m.CreatedAtUtc, m.MailingListId, m.MailingList.Key))
@@ -188,13 +183,13 @@ public sealed class SubscriberDirectory : ISubscriberDirectory
         // query filter, and a deleted page must still show here (marked as such) rather than
         // silently vanish from someone's held data — the same reasoning as
         // SubscriptionService.GetPreferencesAsync.
-        var pageFollows = await _dbContext.PageSubscriptions
+        var pageFollows = await dbContext.PageSubscriptions
             .Where(p => ids.Contains(p.SubscriberId))
             .Select(p => new { p.PageNodeId, p.CreatedAtUtc, p.FirstName, p.LastName })
             .ToListAsync(cancellationToken);
 
         var followedPageIds = pageFollows.Select(f => f.PageNodeId).ToList();
-        var pageNodes = await _dbContext.PageNodes
+        var pageNodes = await dbContext.PageNodes
             .IgnoreQueryFilters()
             .Where(p => followedPageIds.Contains(p.Id))
             .Select(p => new { p.Id, p.Title, Deleted = p.DeletedDate != null })
@@ -207,7 +202,7 @@ public sealed class SubscriberDirectory : ISubscriberDirectory
 
         // Every email goes through the email log, so it holds confirmation and test emails that no
         // send record has. The log keeps the address in normalised form, as the subscriber row does.
-        var recentEmailRows = (await _dbContext.EmailLogEntries
+        var recentEmailRows = (await dbContext.EmailLogEntries
             .Where(e => e.Recipient == email)
             .OrderByDescending(e => e.CreatedAtUtc)
             .Take(RecentEmailCount)
@@ -219,7 +214,7 @@ public sealed class SubscriberDirectory : ISubscriberDirectory
                 e.ClientReference))
             .ToList();
         var now = _clock.GetUtcNow().UtcDateTime;
-        var liveTokenCount = await _dbContext.SubscriberTokens
+        var liveTokenCount = await dbContext.SubscriberTokens
             .CountAsync(t => ids.Contains(t.SubscriberId) && t.RevokedAtUtc == null
                 && (t.ExpiresAtUtc == null || t.ExpiresAtUtc > now), cancellationToken);
 
@@ -240,7 +235,7 @@ public sealed class SubscriberDirectory : ISubscriberDirectory
         var wanted = addresses.Where(a => !string.IsNullOrWhiteSpace(a)).Distinct().ToList();
         if (wanted.Count == 0) return new Dictionary<string, Guid>();
 
-        var rows = await _dbContext.Subscribers
+        var rows = await dbContext.Subscribers
             .Where(s => wanted.Contains(s.EmailNormalised))
             .OrderBy(s => s.Id)
             .Select(s => new { s.EmailNormalised, s.Id })
@@ -320,7 +315,7 @@ public sealed class SubscriberDirectory : ISubscriberDirectory
     private async Task<(List<string> Emails, int Total)> QueryPageAsync(
         string matchSql, string countSql, string? term, long skip, int take, CancellationToken cancellationToken)
     {
-        var connection = (NpgsqlConnection)_dbContext.Database.GetDbConnection();
+        var connection = (NpgsqlConnection)dbContext.Database.GetDbConnection();
         var opened = false;
         if (connection.State != ConnectionState.Open)
         {

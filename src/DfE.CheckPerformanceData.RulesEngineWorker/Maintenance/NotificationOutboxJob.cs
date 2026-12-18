@@ -302,7 +302,6 @@ public sealed class NotificationOutboxJob(
 
         try
         {
-
             // The last check: the row reached the attempt ceiling, or an earlier attempt may have
             // gone and the time budget ran out. Notify is asked, and the row is never sent again.
             var lastCheck = recipient.AtCeiling || (reference is not null && recipient.TimeBudgetSpent);

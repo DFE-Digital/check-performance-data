@@ -189,6 +189,10 @@ public sealed class NotificationOutboxJob(
                 if (cancellationToken.IsCancellationRequested) break;
                 if (clock.GetUtcNow() >= stopStartingAt) break;
 
+                // The settings, pause and stop reads (the stop read is in ProcessOneAsync) run for every
+                // email on purpose: a key change, a pause or a stop takes effect on the next email. The
+                // cost is small at the configured send rate, but it grows with that rate.
+
                 // The runtime state is worked out again for each row, from one fresh read of the
                 // settings. Turning sending off, or removing the key, holds the rest of the batch,
                 // and a key replaced during the pass is the one this row is sent with.

@@ -2,10 +2,10 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "pupils-december_schema.json",
   "title": "KS2 pupils (December)",
-  "description": "One row of the supplier's (LDS) KS2 December pupil file, transcribed from the KS2 field specification. It replaces the September file (pupils_schema.json) in the pupil data checking exercise, but it does not feed the journeys: the exercise has closed by December. It has the September fields plus CLA_PP_1_DAY and FSM6CLA1A after NEWMOBILE, so later columns are two letters along. PINCL_Flag can also be 203. Field references are the CSV headers. The download's headings are the spec's \"Column heading provided on file\" values. MATCHREF is in the file but not in the download; nothing reads it here, so it may be blank. The inclusion rule writes P_INCL_DESC, shown in the download. Four supplier columns are read under the same names as in the September file (x-ingress.source).",
+  "description": "One row of the supplier's (LDS) KS2 December pupil file, transcribed from the KS2 field specification. It replaces the September file (pupils_schema.json) in the pupil data checking exercise, but it does not feed the journeys: the exercise has closed by December. It has the September fields plus CLA_PP_1_DAY and FSM6CLA1A after NEWMOBILE, so later columns are two letters along. PINCL_Flag can also be 203. Field references are the CSV headers. The download's headings are the spec's \"Column heading provided on file\" values. MATCHREF is in the file but not in the download. Nothing reads it while this file does not feed the journeys. The schema requires it all the same: if an admin adds this file to a slot that feeds the journeys, the pupil record cannot read a blank MATCHREF. The inclusion rule writes P_INCL_DESC, shown in the download. Four supplier columns are read under the same names as in the September file (x-ingress.source).",
   "type": "object",
   "additionalProperties": false,
-  "required": ["URN"],
+  "required": ["URN", "MATCHREF"],
   "x-ingress": {
     "collection": "pupils-december",
     "pageTab": "pupils-december",
@@ -133,11 +133,8 @@
       }
     },
     "MATCHREF": {
-      "type": [
-        "integer",
-        "null"
-      ],
-      "description": "Unique pupil identifier created by LDS (LDS matched pupil ID). Not in the download.",
+      "type": "integer",
+      "description": "Unique pupil identifier created by LDS (LDS matched pupil ID). Required: the pupil record cannot read a blank value. Not in the download.",
       "x-csv": {
         "columns": {},
         "heading": "MATCHREF"

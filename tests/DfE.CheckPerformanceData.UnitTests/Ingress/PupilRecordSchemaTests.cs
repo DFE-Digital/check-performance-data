@@ -1,9 +1,14 @@
 using System.Reflection;
+using System.Text;
 using System.Text.Json.Serialization;
 using DfE.CheckPerformanceData.Application.CheckYourPupilData;
+using DfE.CheckPerformanceData.Application.WindowManagement.SampleData;
 using DfE.CheckPerformanceData.Domain.Enums;
 using DfE.CheckPerformanceData.Infrastructure.BlobStorage;
+using DfE.CheckPerformanceData.Infrastructure.Ingress;
+using DfE.CheckPerformanceData.Infrastructure.Ingress.SampleData;
 using Newtonsoft.Json.Linq;
+using Newtonsoft.Json.Schema;
 
 namespace DfE.CheckPerformanceData.UnitTests.Ingress;
 
@@ -15,9 +20,16 @@ public sealed class PupilRecordSchemaTests
     // Ingress stamps this property on a pupil file, so only a pupil schema declares it.
     private const string PupilFileMarker = "INCLUDED";
 
-    private static readonly string Urn = typeof(PupilRecord)
-        .GetProperty(nameof(PupilRecord.Urn))!
-        .GetCustomAttribute<JsonPropertyNameAttribute>()!.Name;
+    private static readonly SampleSchool School = new("9334290", "123456");
+
+    private static readonly SampleDataGenerators Generators = new(SampleDataGeneratorCatalogue.All);
+
+    private static readonly IReadOnlyList<string> JsonNamesOfPupilRecord =
+    [
+        .. typeof(PupilRecord).GetProperties()
+            .Select(property => property.GetCustomAttribute<JsonPropertyNameAttribute>()?.Name)
+            .OfType<string>()
+    ];
 
     // A schema is in the folder of its window type.
     private static CheckingWindowType? WindowTypeOf(string file) =>
@@ -40,12 +52,35 @@ public sealed class PupilRecordSchemaTests
         }
     }
 
-    public static TheoryData<string> PupilSchemaFiles()
+    // PupilRecord reads a JSON name in any case.
+    private static IEnumerable<string> PropertiesThatPupilRecordReads(JObject schema) =>
+        ((JObject)schema["properties"]!).Properties()
+            .Select(property => property.Name)
+            .Where(name => JsonNamesOfPupilRecord.Contains(name, StringComparer.OrdinalIgnoreCase));
+
+    private static string Text(string file) => File.ReadAllText(Path.Combine(IngressFolder, file));
+
+    // Looks at the type only: another rule of the schema can still reject the value.
+    private static bool AcceptsAnEmptyCell(string file, string property, out JToken written)
     {
-        var data = new TheoryData<string>();
-        foreach (var (file, _) in SchemasThatPupilRecordReads())
-            data.Add(file);
-        return data;
+        var schema = JSchema.Parse(Text(file));
+        var record = new JObject { [property] = string.Empty };
+        SchemaTypeConvertor.ApplySchemaTypes(record, schema);
+
+        written = record[property]!;
+        var type = schema.Properties[property].Type;
+        return type is null
+            || type.Value.HasFlag(written.Type == JTokenType.Null ? JSchemaType.Null : JSchemaType.String);
+    }
+
+    // A supplier column is one that the sample rows of the schema carry.
+    private static IReadOnlyDictionary<string, string> SampleRow(string file, JObject schema)
+    {
+        var generatorName = schema["x-ingress"]?["sample"]?.Value<string>();
+        Assert.False(string.IsNullOrWhiteSpace(generatorName), $"{file} names no sample data generator.");
+        var generator = Generators.Find(generatorName!);
+        Assert.NotNull(generator);
+        return generator.Rows(School, SampleSchemaShape.From(JSchema.Parse(Text(file)))).First();
     }
 
     public static TheoryData<CheckingWindowType> WindowTypesThatPupilRecordServes()
@@ -59,7 +94,29 @@ public sealed class PupilRecordSchemaTests
         return data;
     }
 
-    private static JObject Schema(string file) => JObject.Parse(File.ReadAllText(Path.Combine(IngressFolder, file)));
+    public static TheoryData<string, string> EmptyCellsThatASchemaAccepts()
+    {
+        var data = new TheoryData<string, string>();
+        foreach (var (file, schema) in SchemasThatPupilRecordReads())
+        {
+            foreach (var property in PropertiesThatPupilRecordReads(schema).Where(p => AcceptsAnEmptyCell(file, p, out _)))
+                data.Add(file, property);
+        }
+        return data;
+    }
+
+    public static TheoryData<string, string> SupplierColumnsThatASchemaDoesNotAcceptEmpty()
+    {
+        var data = new TheoryData<string, string>();
+        foreach (var (file, schema) in SchemasThatPupilRecordReads())
+        {
+            var row = SampleRow(file, schema);
+            foreach (var property in PropertiesThatPupilRecordReads(schema)
+                         .Where(p => row.ContainsKey(p) && !AcceptsAnEmptyCell(file, p, out _)))
+                data.Add(file, property);
+        }
+        return data;
+    }
 
     [Theory]
     [MemberData(nameof(WindowTypesThatPupilRecordServes))]
@@ -69,24 +126,26 @@ public sealed class PupilRecordSchemaTests
     }
 
     [Theory]
-    [MemberData(nameof(PupilSchemaFiles))]
-    public void A_schema_that_PupilRecord_reads_declares_URN_as_an_integer_that_cannot_be_null(string file)
+    [MemberData(nameof(EmptyCellsThatASchemaAccepts))]
+    public void An_empty_cell_that_a_schema_accepts_is_a_value_that_PupilRecord_reads(string file, string property)
     {
-        var type = Schema(file)["properties"]?[Urn]?["type"];
+        Assert.True(AcceptsAnEmptyCell(file, property, out var written));
+        var json = new JArray(new JObject { [property] = written }).ToString();
 
-        Assert.NotNull(type);
-        var types = type is JArray list
-            ? list.Select(t => t.Value<string>()).ToList()
-            : new List<string?> { type.Value<string>() };
-        Assert.Equal(new[] { "integer" }, types);
+        var exception = Record.Exception(() =>
+            PupilDataBlobClient.Deserialize(Encoding.UTF8.GetBytes(json), WindowTypeOf(file)!.Value));
+
+        var value = written.Type == JTokenType.Null ? "null" : "empty text";
+        Assert.True(exception is null,
+            $"{file} accepts an empty {property} cell and writes {value}, which PupilRecord cannot read.");
     }
 
     [Theory]
-    [MemberData(nameof(PupilSchemaFiles))]
-    public void A_schema_that_PupilRecord_reads_requires_URN(string file)
+    [MemberData(nameof(SupplierColumnsThatASchemaDoesNotAcceptEmpty))]
+    public void A_schema_requires_a_supplier_column_that_it_does_not_accept_empty(string file, string property)
     {
-        var required = (Schema(file)["required"] as JArray ?? new JArray()).Select(r => r.Value<string>());
+        var required = (JObject.Parse(Text(file))["required"] as JArray ?? new JArray()).Select(r => r.Value<string>());
 
-        Assert.Contains(Urn, required);
+        Assert.Contains(property, required);
     }
 }

@@ -74,6 +74,14 @@ public sealed class OpenSignupService(
         if (!EmailAddressNormaliser.TryNormalise(email, out var normalised))
             return OpenSignupOutcome.InvalidAddress;
 
+        // The page must still offer a follow to people who are not signed in. The controller asks
+        // too; asking here as well means no caller can mail a follow link for a page that is
+        // unpublished, sign-in only or not offered. Checked before the rate limits, so a refusal
+        // spends nothing and never depends on the address. It uses the same check as the confirm
+        // step. The outcome is the one the list request gives for a source that is not open.
+        if (await sourceCheck.GetOpenPageFollowAsync(page.PageId, cancellationToken) is null)
+            return OpenSignupOutcome.NoSuchList;
+
         // Names are optional even when the widget asks for them: a blank name must not stop
         // somebody getting emails about a page. Like a list confirmation, the email never shows
         // the typed name.

@@ -142,6 +142,22 @@ public sealed class OpenPageFollowSignupTests(PostgresFixture fixture) : IAsyncL
     }
 
     [Fact]
+    public async Task Request_WhenThePageOffersNoOpenFollow_IsRefusedAndStoresAndSendsNothing()
+    {
+        var address = NewAddress();
+        var closed = new FakeSourceCheck { Open = false };
+        await using var ctx = fixture.CreateContext();
+
+        var outcome = await Sut(ctx, sourceCheck: closed)
+            .RequestPageFollowAsync(address, Source(), NewClient());
+
+        Assert.Equal(OpenSignupOutcome.NoSuchList, outcome);
+        Assert.False(await ctx.Subscribers.AnyAsync(s => s.EmailNormalised == address));
+        Assert.False(await ctx.PageSubscriptions.AnyAsync(s => s.PageNodeId == _pageId));
+        Assert.Equal(0, ConfirmationsSent());
+    }
+
+    [Fact]
     public async Task Preview_WhenThePageNoLongerAllowsOpenSignUp_ShowsNothing()
     {
         var address = NewAddress();

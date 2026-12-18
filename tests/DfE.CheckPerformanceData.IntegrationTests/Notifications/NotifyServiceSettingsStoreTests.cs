@@ -82,6 +82,29 @@ public sealed class NotifyServiceSettingsStoreTests(PostgresFixture fixture) : I
         Assert.False(await store.IsSendingEnabledAsync());
     }
 
+    // The runtime reads the snapshot again for each outbox row, so a key replaced or removed while
+    // a pass is running must show. The row is already loaded in the same scope; the snapshot has to
+    // come from the database, not from that tracked row.
+    [Fact]
+    public async Task Get_SeesAKeyChangedElsewhere_AfterTheRowWasLoaded()
+    {
+        var store = BuildStore(out var provider);
+        await using var _ = provider;
+        var before = await store.GetAsync();
+        Assert.False(before.HasApiKey);
+
+        await using (var other = fixture.CreateContext())
+        {
+            await other.Database.ExecuteSqlRawAsync(
+                "UPDATE notify_service_settings SET api_key_protected = 'x', api_key_last4 = 'ab12', version = version + 1 WHERE id = 1");
+        }
+
+        var after = await store.GetAsync();
+        Assert.True(after.HasApiKey);
+        Assert.Equal("ab12", after.ApiKeyLast4);
+        Assert.Equal(before.Version + 1, after.Version);
+    }
+
     // Another admin saves between this read and this write. The save reports a conflict, and the
     // refused change (the bumped version and its audit row) must not stay tracked for the next save.
     [Fact]

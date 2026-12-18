@@ -213,11 +213,13 @@ public sealed class DigestEndToEndTests(PostgresFixture fixture) : IAsyncLifetim
         services.AddSingleton<ISettingService>(new StubSettingService(SettingKeys.NotificationsSendsPerMinute, 600));
         services.AddSingleton<Microsoft.Extensions.Logging.ILogger<NotificationOutboxJob>>(NullLogger<NotificationOutboxJob>.Instance);
         var runtime = Substitute.For<INotifyRuntime>();
-        runtime.GetStateAsync(Arg.Any<CancellationToken>()).Returns(new NotifyRuntimeState(
+        var liveState = new NotifyRuntimeState(
             Mode: NotifyMode.Live, KeySource: ValueSource.Configuration, KeyName: null, KeyLast4: null,
             TemplateId: null, TemplateIdSource: ValueSource.None, ReplyToId: null, ReplyToIdSource: ValueSource.None,
             SendingEnabled: true, ServiceLabel: "Test service", ConfiguredValueWarnings: [],
-            DirectSends: DirectSendBehaviour.Send, Outbox: OutboxBehaviour.Send));
+            DirectSends: DirectSendBehaviour.Send, Outbox: OutboxBehaviour.Send);
+        runtime.GetStateAsync(Arg.Any<CancellationToken>()).Returns(liveState);
+        runtime.RefreshAsync(Arg.Any<CancellationToken>()).Returns(liveState);
         runtime.IsSendingEnabledAsync(Arg.Any<CancellationToken>()).Returns(true);
         runtime.GetChannelAsync(Arg.Any<NotifyChannelPurpose>(), Arg.Any<CancellationToken>())
             .Returns(new NotifyChannel(Substitute.For<INotifyEmailClient>(), null, false, null, null, null));

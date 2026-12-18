@@ -11,6 +11,12 @@ public interface INotifyRuntime
 {
     Task<NotifyRuntimeState> GetStateAsync(CancellationToken cancellationToken = default);
 
+    /// <summary>The state worked out again from the settings as they are now, replacing the one this
+    /// scope holds, so the channels it gives next use the current key. One settings read. A long
+    /// pass calls it before each email, so a key replaced or removed meanwhile applies to the next
+    /// one.</summary>
+    Task<NotifyRuntimeState> RefreshAsync(CancellationToken cancellationToken = default);
+
     /// <summary>The sending switch as it is now, read again on each call. The rest of the state
     /// stays fixed for the scope.</summary>
     Task<bool> IsSendingEnabledAsync(CancellationToken cancellationToken = default);

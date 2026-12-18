@@ -189,11 +189,14 @@ public sealed class NotificationOutboxJob(
                 if (cancellationToken.IsCancellationRequested) break;
                 if (clock.GetUtcNow() >= stopStartingAt) break;
 
-                // Read again for each row, so turning sending off stops the rest of the batch.
-                if (!await notifyRuntime.IsSendingEnabledAsync(cancellationToken))
+                // The runtime state is worked out again for each row, from one fresh read of the
+                // settings. Turning sending off, or removing the key, holds the rest of the batch,
+                // and a key replaced during the pass is the one this row is sent with.
+                var current = await notifyRuntime.RefreshAsync(cancellationToken);
+                if (current.Outbox == OutboxBehaviour.Hold)
                 {
                     logger.LogInformation(
-                        "Sending was turned off during a notification outbox pass; the rest of the batch goes back unsent");
+                        "Sending was turned off, or the GOV.UK Notify key removed, during a notification outbox pass; the rest of the batch goes back unsent");
                     break;
                 }
 

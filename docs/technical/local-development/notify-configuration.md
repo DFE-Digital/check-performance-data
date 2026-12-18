@@ -10,8 +10,8 @@ environment-level setting and how to add a new Notify identity.
 **Email settings** (`/admin/notifications/settings`) lets an administrator set four values. They are the API
 key, the email template id, the reply-to id, and whether the system sends email at all. No
 deployment or restart is needed. The service stores each value encrypted in the database. A value
-takes effect on the next request or outbox pass. This holds on every replica, in the web app and in
-the worker.
+takes effect on the next request, or on the next email of an outbox pass that is already running.
+This holds on every replica, in the web app and in the worker.
 
 An API key entered in the admin area always wins over the environment's configured key. To use the
 configured key again, an administrator removes the entered key. The API key page tells the

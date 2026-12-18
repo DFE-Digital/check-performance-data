@@ -124,7 +124,7 @@ public sealed partial class NotificationOutboxJobTests(PostgresFixture fixture) 
         string? linkBaseUrl = null, int? sendsPerMinute = null, NotifyMode mode = NotifyMode.Live,
         IEmailTemplateService? templates = null, ILogger<NotificationOutboxJob>? logger = null,
         int markSentFailures = 0, NotifyChannel? notifyChannel = null, IEmailLog? emailLog = null,
-        TimeProvider? clock = null, bool releaseFails = false, Func<bool>? sendingOn = null,
+        TimeProvider? clock = null, bool releaseFails = false, Func<bool>? sendingOn = null, Func<bool>? keyPresent = null,
         INotificationMailer? mailer = null, bool markSentLost = false, bool revokeFails = false)
     {
         var services = new ServiceCollection();
@@ -199,6 +199,28 @@ public sealed partial class NotificationOutboxJobTests(PostgresFixture fixture) 
             }));
         runtime.IsSendingEnabledAsync(Arg.Any<CancellationToken>())
             .Returns(_ => sendingOn?.Invoke() ?? mode != NotifyMode.SendingOff);
+        // The state asked for again before each row: held when sending was switched off or the key
+        // removed since the pass began, the same answer the batch-start check gives.
+        runtime.RefreshAsync(Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            var held = !(sendingOn?.Invoke() ?? mode != NotifyMode.SendingOff) || keyPresent?.Invoke() == false;
+            return Task.FromResult(new NotifyRuntimeState(
+                Mode: held ? NotifyMode.SendingOff : mode,
+                KeySource: mode == NotifyMode.Live ? ValueSource.Configuration : ValueSource.None,
+                KeyName: null, KeyLast4: null,
+                TemplateId: null, TemplateIdSource: ValueSource.None,
+                ReplyToId: null, ReplyToIdSource: ValueSource.None,
+                SendingEnabled: !held,
+                ServiceLabel: "Test service",
+                ConfiguredValueWarnings: [],
+                DirectSends: held || mode != NotifyMode.Live ? DirectSendBehaviour.Mock : DirectSendBehaviour.Send,
+                Outbox: held ? OutboxBehaviour.Hold : mode switch
+                {
+                    NotifyMode.Live => OutboxBehaviour.Send,
+                    NotifyMode.NoKey => OutboxBehaviour.Simulate,
+                    _ => OutboxBehaviour.Hold
+                }));
+        });
         runtime.GetChannelAsync(Arg.Any<NotifyChannelPurpose>(), Arg.Any<CancellationToken>())
             .Returns(notifyChannel ?? new NotifyChannel(
                 Substitute.For<INotifyEmailClient>(), null, false, null, null, null));
@@ -1565,11 +1587,13 @@ public sealed partial class NotificationOutboxJobTests(PostgresFixture fixture) 
             services.AddSingleton<ILogger<NotificationOutboxJob>>(_ => NullLogger<NotificationOutboxJob>.Instance);
 
             var runtime = Substitute.For<INotifyRuntime>();
-            runtime.GetStateAsync(Arg.Any<CancellationToken>()).Returns(new NotifyRuntimeState(
+            var liveState = new NotifyRuntimeState(
                 Mode: NotifyMode.Live, KeySource: ValueSource.Configuration, KeyName: null, KeyLast4: null,
                 TemplateId: null, TemplateIdSource: ValueSource.None, ReplyToId: null, ReplyToIdSource: ValueSource.None,
                 SendingEnabled: true, ServiceLabel: "Test service", ConfiguredValueWarnings: [],
-                DirectSends: DirectSendBehaviour.Send, Outbox: OutboxBehaviour.Send));
+                DirectSends: DirectSendBehaviour.Send, Outbox: OutboxBehaviour.Send);
+            runtime.GetStateAsync(Arg.Any<CancellationToken>()).Returns(liveState);
+            runtime.RefreshAsync(Arg.Any<CancellationToken>()).Returns(liveState);
             runtime.IsSendingEnabledAsync(Arg.Any<CancellationToken>()).Returns(true);
             services.AddSingleton(runtime);
 
@@ -1672,6 +1696,49 @@ public sealed partial class NotificationOutboxJobTests(PostgresFixture fixture) 
         var rows = await RowsAsync(sendId);
         Assert.Single(rows, r => r.Status == "Sent");
         Assert.Equal(3, rows.Count(r => r.Status == "Pending" && r.Attempts == 0));
+    }
+
+    // The runtime state is asked for again before each row, so a key removed while a pass is
+    // running holds the rest of the batch instead of sending it through a mocked client. A key
+    // replaced instead applies to the next row through the same call.
+    [Fact]
+    public async Task RemovingTheKeyMidBatch_HoldsTheRestOfTheBatch_WithNoAttemptSpent()
+    {
+        var sendId = await SeedSendAsync(watchers: 4);
+        var keyPresent = true;
+        _mailer.SendRenderedAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
+                Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(_ =>
+            {
+                keyPresent = false;
+                return Task.FromResult(Sent());
+            });
+        await using var services = BuildServices(keyPresent: () => keyPresent);
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        await MailerReceivedAsync(1);
+        var rows = await RowsAsync(sendId);
+        Assert.Single(rows, r => r.Status == "Sent");
+        Assert.Equal(3, rows.Count(r => r.Status == "Pending" && r.Attempts == 0));
+    }
+
+    [Fact]
+    public async Task EveryRowAsksTheRuntimeForItsCurrentState_BeforeItIsSent()
+    {
+        await SeedSendAsync(watchers: 3);
+        _mailer.SendRenderedAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
+                Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(_ => Task.FromResult(Sent()));
+        await using var services = BuildServices();
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        await MailerReceivedAsync(3);
+        await services.GetRequiredService<INotifyRuntime>()
+            .Received(3).RefreshAsync(Arg.Any<CancellationToken>());
     }
 
     // A batch starts no new row once it has run for half the lease. The rows it did not reach go

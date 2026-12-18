@@ -44,6 +44,15 @@ public sealed class NotifyRuntime(
         return _state!;
     }
 
+    // Resolved again from one fresh read of the settings. The effective key and the state are
+    // replaced together, so the next channel is built from the key this state names.
+    public async Task<NotifyRuntimeState> RefreshAsync(CancellationToken cancellationToken = default)
+    {
+        _state = null;
+        await ResolveAsync(cancellationToken);
+        return _state!;
+    }
+
     // Not memoised: the outbox asks before each email, so turning sending off stops a pass in flight.
     public Task<bool> IsSendingEnabledAsync(CancellationToken cancellationToken = default) =>
         settingsStore.IsSendingEnabledAsync(cancellationToken);

@@ -105,6 +105,45 @@ public sealed class NotifyRuntimeTests
         Assert.Equal(keyB[^4..], secondScopeState.KeyLast4);
     }
 
+    // An outbox pass can run for minutes inside one scope, so it asks for the state again before
+    // each row. A key replaced meanwhile applies to the next row, with the client built from it.
+    [Fact]
+    public async Task RefreshAsync_ReadsTheStoreAgain_AndTheNextChannelUsesTheNewKey()
+    {
+        var store = Substitute.For<INotifyServiceSettingsStore>();
+        var keyA = $"my-service-{Guid.NewGuid()}-{Guid.NewGuid()}";
+        var keyB = $"my-service-{Guid.NewGuid()}-{Guid.NewGuid()}";
+        store.GetAsync(Arg.Any<CancellationToken>()).Returns(AdminKeySnapshot(keyA));
+        var sut = BuildScope(store, NewClientCache());
+        var firstChannel = await sut.GetChannelAsync(NotifyChannelPurpose.Delivery);
+
+        store.GetAsync(Arg.Any<CancellationToken>()).Returns(AdminKeySnapshot(keyB));
+        var refreshed = await sut.RefreshAsync();
+        var secondChannel = await sut.GetChannelAsync(NotifyChannelPurpose.Delivery);
+
+        Assert.Equal(keyB[^4..], refreshed.KeyLast4);
+        Assert.False(secondChannel.IsMocked);
+        Assert.NotSame(firstChannel.Client, secondChannel.Client);
+        await store.Received(2).GetAsync(Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task RefreshAsync_WhenTheKeyWasRemoved_HoldsTheOutbox_AndMocksDelivery()
+    {
+        var store = Substitute.For<INotifyServiceSettingsStore>();
+        var key = $"my-service-{Guid.NewGuid()}-{Guid.NewGuid()}";
+        store.GetAsync(Arg.Any<CancellationToken>()).Returns(AdminKeySnapshot(key));
+        var sut = BuildScope(store, NewClientCache());
+        Assert.Equal(OutboxBehaviour.Send, (await sut.GetStateAsync()).Outbox);
+
+        store.GetAsync(Arg.Any<CancellationToken>()).Returns(NoKeySnapshot());
+        var refreshed = await sut.RefreshAsync();
+        var channel = await sut.GetChannelAsync(NotifyChannelPurpose.Delivery);
+
+        Assert.Equal(OutboxBehaviour.Hold, refreshed.Outbox);
+        Assert.True(channel.IsMocked);
+    }
+
     [Fact]
     public async Task SameKeyAcrossScopes_ReusesOneSdkClient()
     {

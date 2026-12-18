@@ -24,9 +24,12 @@ public sealed class NotifyServiceSettingsStore(
     private const string AuditEntityType = "NotifyServiceSettings";
 
 
+    // Not tracked: a row already loaded in this scope would give back the values it had then, and
+    // the runtime reads this again before each outbox row to see a key changed since.
     public async Task<NotifyServiceSettingsSnapshot> GetAsync(CancellationToken cancellationToken = default)
     {
-        var row = await RowAsync(cancellationToken);
+        var row = await dbContext.NotifyServiceSettings.AsNoTracking()
+            .SingleAsync(x => x.Id == RowId, cancellationToken);
 
         return new NotifyServiceSettingsSnapshot(
             Version: row.Version,

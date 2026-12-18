@@ -11,6 +11,10 @@ namespace DfE.CheckPerformanceData.Persistence.Notifications;
 // The email a signed-in person gets when they start following a page. It carries the same
 // per-page unsubscribe link as a page-change email, so the person can stop it from the inbox.
 //
+// It checks at send time that the person still follows the page, then the sending switch, the
+// outbox pause, suppression and the 24 hour wait. A welcome for a page that was unfollowed in
+// the meantime is dropped.
+//
 // This must never make the follow fail. The follow is already saved when this runs, so every
 // failure here is logged and swallowed.
 public sealed class PageFollowWelcomeService(
@@ -42,6 +46,19 @@ public sealed class PageFollowWelcomeService(
 
             var page = await pages.GetNodeByIdAsync(pageNodeId);
             if (page is null) return;
+
+            // The welcome runs after the follow request has ended, so the person may have
+            // unfollowed since. A welcome for a page nobody on this address follows is dropped:
+            // nothing is sent, reserved or minted, and no email log row is written. This is the
+            // same test the outbox makes before it sends a page-change email (any confirmed row
+            // for the address that follows the page).
+            var stillFollowing = await dbContext.PageSubscriptions.AnyAsync(
+                p => p.PageNodeId == pageNodeId
+                    && p.Subscriber.EmailNormalised == subscriber.EmailNormalised
+                    && p.Subscriber.ConfirmedAtUtc != null,
+                cancellationToken);
+            if (!stillFollowing) return;
+// The welcome runs after the follow request has ended, so the person may have            // unfollowed since. A welcome for a page nobody on this address follows is dropped:            // nothing is sent, reserved or minted, and no email log row is written. This is the            // same test the outbox makes before it sends a page-change email (any confirmed row            // for the address that follows the page).            var stillFollowing = await dbContext.PageSubscriptions.AnyAsync(                p => p.PageNodeId == pageNodeId                    && p.Subscriber.EmailNormalised == subscriber.EmailNormalised                    && p.Subscriber.ConfirmedAtUtc != null,                cancellationToken);            if (!stillFollowing) return;
 
             // The sending switch is read again on each call. When it is off, no email goes and no
             // link is minted, so no live link points at an email that was never sent. The skip

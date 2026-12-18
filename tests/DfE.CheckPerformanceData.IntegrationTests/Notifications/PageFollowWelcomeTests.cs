@@ -348,4 +348,21 @@ public sealed class PageFollowWelcomeTests(PostgresFixture fixture) : IAsyncLife
         await _mailer.DidNotReceiveWithAnyArgs().SendPageFollowWelcomeAsync(
             default!, default!, default!, default!, default);
     }
+
+    // The welcome runs after the redirect, so the person may have unfollowed since. A welcome for
+    // a page they no longer follow is dropped: no email, no link, no reservation, no log row.
+    [Fact]
+    public async Task Welcome_AfterAnUnfollow_SendsNothingMintsNoTokenAndReservesNothing()
+    {
+        await FollowAsync();
+        await UnfollowAsync();
+
+        await SendWelcomeAsync();
+
+        await _mailer.DidNotReceiveWithAnyArgs().SendPageFollowWelcomeAsync(
+            default!, default!, default!, default!, default);
+        await _mailer.DidNotReceiveWithAnyArgs().LogPageFollowWelcomeNotSentAsync(
+            default!, default!, default!, default, default);
+        Assert.Empty(await WelcomeTokensAsync());
+    }
 }

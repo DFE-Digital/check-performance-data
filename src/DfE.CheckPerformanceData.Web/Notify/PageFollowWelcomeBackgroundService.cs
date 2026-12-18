@@ -5,7 +5,7 @@ namespace DfE.CheckPerformanceData.Web.Notify;
 /// <summary>
 /// Sends the page-follow welcomes that <see cref="PageFollowWelcomeQueue"/> holds, one at a time,
 /// off the follow request. Each welcome gets a new DI scope, because the welcome service and its
-/// DbContext are scoped. The service itself decides at send time whether to send (sending switch,
+/// DbContext are scoped. The service itself decides at send time whether to send (still following, sending switch,
 /// paused outbox, suppression, 24 hour wait). A failed send is logged and the loop goes on.
 /// </summary>
 public sealed class PageFollowWelcomeBackgroundService(

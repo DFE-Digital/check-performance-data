@@ -87,8 +87,12 @@ public sealed class AntiForgeryGuardTests
                 var plainAction = System.Text.RegularExpressions.Regex.IsMatch(attrs, @"(^|\s)action=");
                 var hasToken = form.Groups["body"].Value.Contains("AntiForgeryToken()", StringComparison.Ordinal)
                     || attrs.Contains("asp-antiforgery=\"true\"", StringComparison.OrdinalIgnoreCase);
+                // Only the one form that posts to the one-click action is exempt. Any other form in
+                // the same view is checked like every other form.
                 var exempt = Path.GetFileName(file) == "Unsubscribe.cshtml"
-                    && Path.GetFileName(Path.GetDirectoryName(file)) == "Notifications";
+                    && Path.GetFileName(Path.GetDirectoryName(file)) == "Notifications"
+                    && System.Text.RegularExpressions.Regex.IsMatch(
+                        attrs, @"(^|\s)action=""/notifications/unsubscribe/@Model\.Token""");
                 if (isPost && plainAction)
                 {
                     checkedForms++;

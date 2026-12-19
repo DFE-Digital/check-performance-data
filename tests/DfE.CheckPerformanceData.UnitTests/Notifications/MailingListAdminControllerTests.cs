@@ -540,7 +540,7 @@ public sealed class MailingListAdminControllerTests
         _lists.GetByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(Summary());
         var controller = Build();
 
-        var result = await controller.Delete("ks4", CancellationToken.None);
+        var result = await controller.Delete("ks4", 0, CancellationToken.None);
 
         var redirect = Assert.IsType<RedirectResult>(result);
         Assert.Equal("/admin/notifications/lists", redirect.Url);
@@ -549,11 +549,37 @@ public sealed class MailingListAdminControllerTests
     }
 
     [Fact]
+    public async Task Delete_WhenPeopleJoinedAfterThePageLoaded_DeletesNothing_AndShowsTheNewCount()
+    {
+        _lists.GetByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(Summary(total: 9));
+
+        var result = await Build().Delete("ks4", 7, CancellationToken.None);
+
+        var view = Assert.IsType<ViewResult>(result);
+        Assert.Equal("Delete", view.ViewName);
+        var model = Assert.IsType<MailingListDeleteViewModel>(view.Model);
+        Assert.Equal(9, model.TotalMembers);
+        Assert.True(model.CountChanged);
+        await _lists.DidNotReceive().DeleteAsync(Arg.Any<Guid>(), Arg.Any<string?>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Delete_WithNoCountFromTheForm_DeletesNothing()
+    {
+        _lists.GetByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(Summary(total: 0));
+
+        var result = await Build().Delete("ks4", null, CancellationToken.None);
+
+        Assert.IsType<ViewResult>(result);
+        await _lists.DidNotReceive().DeleteAsync(Arg.Any<Guid>(), Arg.Any<string?>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public async Task Delete_UnknownKey_Returns404_AndDeletesNothing()
     {
         _lists.GetByKeyAsync("nope", Arg.Any<CancellationToken>()).Returns((MailingListSummary?)null);
 
-        var result = await Build().Delete("nope", CancellationToken.None);
+        var result = await Build().Delete("nope", 0, CancellationToken.None);
 
         Assert.IsType<NotFoundResult>(result);
         await _lists.DidNotReceive().DeleteAsync(Arg.Any<Guid>(), Arg.Any<string?>(), Arg.Any<CancellationToken>());

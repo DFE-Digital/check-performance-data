@@ -297,12 +297,23 @@ public sealed class MailingListAdminController(
     [HttpPost("/admin/notifications/lists/{key}/delete")]
     [ValidateAntiForgeryToken]
     [RequiresNoStore]
-    public async Task<IActionResult> Delete([FromRoute] string key, CancellationToken cancellationToken)
+    public async Task<IActionResult> Delete(
+        [FromRoute] string key, int? seenMembers, CancellationToken cancellationToken)
     {
         Response.NoStore();
 
         var summary = await lists.GetByKeyAsync(key, cancellationToken);
         if (summary is null) return NotFound();
+
+        // The admin decided on the count the confirmation page showed. If people joined or left
+        // since then, show the new count and delete nothing.
+        if (seenMembers != summary.TotalMembers)
+        {
+            return View("Delete", new MailingListDeleteViewModel
+            {
+                Key = summary.Key, Name = summary.Name, TotalMembers = summary.TotalMembers, CountChanged = true
+            });
+        }
 
         await lists.DeleteAsync(summary.Id, currentUser.UserId, cancellationToken);
         TempData[ResultBannerKey] = $"'{summary.Name}' has been deleted.";

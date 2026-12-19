@@ -158,6 +158,24 @@ public sealed class MailingListAdminViewRenderTests
         Assert.Contains("action=\"/admin/notifications/lists/ks4/delete\"", html);
         Assert.Contains("govuk-button--warning", html);
         Assert.Contains("href=\"/admin/notifications/lists/ks4\">Cancel</a>", html);
+        // The form says what count the admin saw, so a delete after people joined is refused.
+        Assert.Contains("name=\"seenMembers\" value=\"40\"", html);
+        Assert.DoesNotContain("changed while", html);
+    }
+
+    [Fact]
+    public async Task Delete_WhenTheCountChanged_SaysSoBeforeTheButton()
+    {
+        var model = new MailingListDeleteViewModel
+        {
+            Key = "ks4", Name = "KS4 updates", TotalMembers = 42, CountChanged = true
+        };
+
+        var html = await RenderAsync("Delete", model);
+
+        var notice = html.IndexOf("The number of people on this list changed while", StringComparison.Ordinal);
+        Assert.True(notice > 0 && notice < html.IndexOf("Delete list</button>", StringComparison.Ordinal));
+        Assert.Contains("name=\"seenMembers\" value=\"42\"", html);
     }
 
     [Fact]

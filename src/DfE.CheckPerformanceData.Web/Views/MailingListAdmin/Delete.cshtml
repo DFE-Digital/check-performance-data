@@ -10,6 +10,14 @@
 
 <h1 class="govuk-heading-l">Delete '@Model.Name'?</h1>
 
+@if (Model.CountChanged)
+{
+    <div class="govuk-inset-text">
+        The number of people on this list changed while you were on this page. Nothing has been
+        deleted. Check the new number below before you delete the list.
+    </div>
+}
+
 <p class="govuk-body">
     The list will disappear from the admin pages, from sign-up buttons on pages and from
     people's notification settings. Nobody can join it or export it.
@@ -31,6 +39,7 @@
 
 <form method="post" action="/admin/notifications/lists/@Model.Key/delete">
     @Html.AntiForgeryToken()
+    <input type="hidden" name="seenMembers" value="@Model.TotalMembers" />
     <div class="govuk-button-group">
         <button class="govuk-button govuk-button--warning" data-module="govuk-button" type="submit">Delete list</button>
         <a class="govuk-link" href="/admin/notifications/lists/@Model.Key">Cancel</a>

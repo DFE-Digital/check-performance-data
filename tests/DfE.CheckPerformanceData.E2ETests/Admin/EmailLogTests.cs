@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.RegularExpressions;
+using DfE.CheckPerformanceData.E2ETests.ContentPages;
 using DfE.CheckPerformanceData.E2ETests.Fixtures;
 using DfE.CheckPerformanceData.E2ETests.Helpers;
 using Microsoft.Playwright;
@@ -12,12 +13,23 @@ namespace DfE.CheckPerformanceData.E2ETests.Admin;
 // in the log, its page shows the email, resending it adds a new row (also not sent, for the same
 // reason) tagged as a resend that links back to the original, and the new row can be deleted from
 // its confirmation page. The log can be searched by address, subject or content.
+//
+// Test sends and resends use an allowance for each administrator and for the environment. A
+// deployed review app keeps its counters from one run of the suite to the next, so the allowance
+// can be used up before this class starts. The tests clear the counters when they can reach the
+// test database. When they cannot, a send that the allowance refused skips the test and quotes the
+// refusal, because the email log row that the test needs does not exist.
 [Collection("E2E")]
 public sealed class EmailLogTests(PlaywrightFixture fixture) : PageTest
 {
     private const string LogPath = "/admin/notifications/email-log";
 
     private static readonly Regex NotSentOrFailed = new("Not sent|Failed");
+
+    // Every refusal from the test-send and resend allowance: the results table, the "send to me"
+    // error and the email log banner.
+    private static readonly Regex AllowanceRefusal = new(
+        "test emails in (the last hour|the last 24 hours|24 hours)|reached the limit on test and resent emails|reached a sending limit for test emails");
 
     private readonly PlaywrightFixture _fixture = fixture;
 
@@ -56,8 +68,10 @@ public sealed class EmailLogTests(PlaywrightFixture fixture) : PageTest
             await Page.GetByRole(AriaRole.Button, new() { Name = "Resend this email" }).ClickAsync();
             // The entry was opened from the searched list, so it returns there with the search kept.
             await Page.WaitForURLAsync(new Regex(Regex.Escape(LogPath) + @"(\?.*)?$"));
-            await Expect(Page.Locator(".govuk-notification-banner[aria-labelledby='email-log-flash-title']"))
-                .ToContainTextAsync(new Regex(@"The email (was not sent|could not be sent)\."));
+            var flash = Page.Locator(".govuk-notification-banner[aria-labelledby='email-log-flash-title']");
+            await Expect(flash).ToBeVisibleAsync();
+            SkipIfTheAllowanceRefused(await flash.InnerTextAsync());
+            await Expect(flash).ToContainTextAsync(new Regex(@"The email (was not sent|could not be sent)\."));
 
             // The new attempt is a row of its own, newest first; the original no longer offers a
             // resend and says it was resent.
@@ -108,8 +122,7 @@ public sealed class EmailLogTests(PlaywrightFixture fixture) : PageTest
 
             var templateId = await FindMailingListConfirmationTemplateIdAsync();
             await Page.GotoAsync($"{_fixture.BaseUrl}/admin/notifications/templates/{templateId}/versions/1/test");
-            await Page.Locator("#send-to-me").ClickAsync();
-            await Expect(Page.Locator(".govuk-notification-banner[aria-labelledby='test-send-banner-title'], .govuk-error-summary").First).ToBeVisibleAsync();
+            await SendTestToMeAsync();
 
             await Page.GotoAsync($"{_fixture.BaseUrl}{LogPath}");
             var newest = Page.Locator("table.govuk-table tbody tr").First;
@@ -271,12 +284,42 @@ public sealed class EmailLogTests(PlaywrightFixture fixture) : PageTest
     private async Task<string> SendTestToUniqueAddressAsync(string templateId)
     {
         var address = $"elog-{Guid.NewGuid():N}@dev.test";
+        await ClearTestSendAllowanceAsync();
         await Page.GotoAsync($"{_fixture.BaseUrl}/admin/notifications/templates/{templateId}/versions/1/test");
         await Page.Locator("#test-addresses").FillAsync(address);
         await Page.GetByRole(AriaRole.Button, new() { Name = "Send a test to these addresses" }).ClickAsync();
-        await Expect(Page.Locator("table.govuk-table:has(caption:text('What happened')) tbody tr")).ToHaveCountAsync(1);
+        var results = Page.Locator("table.govuk-table:has(caption:text('What happened')) tbody tr");
+        await Expect(results).ToHaveCountAsync(1);
+        SkipIfTheAllowanceRefused(await results.Locator("td").Nth(1).InnerTextAsync());
         return address;
     }
+
+    // Sends the open template's test to the signed-in administrator. The page must show the sent
+    // or logged banner: an error means that no email log row was made.
+    private async Task SendTestToMeAsync()
+    {
+        await ClearTestSendAllowanceAsync();
+        await Page.Locator("#send-to-me").ClickAsync();
+        var banner = Page.Locator(".govuk-notification-banner[aria-labelledby='test-send-banner-title']");
+        var error = Page.Locator(".govuk-error-summary");
+        await Expect(banner.Or(error).First).ToBeVisibleAsync();
+        if (await error.IsVisibleAsync()) SkipIfTheAllowanceRefused(await error.InnerTextAsync());
+        await Expect(banner).ToBeVisibleAsync();
+    }
+
+    // The test database is not reachable from every runner, so this does nothing without it.
+    private static async Task ClearTestSendAllowanceAsync()
+    {
+        await using var conn = await NotificationSendSeedHelper.TryConnectAsync();
+        if (conn is not null) await FollowPageWithoutSigningInE2ETests.ClearRateLimitsAsync(conn);
+    }
+
+    // The service refused the send because the allowance is used up, so no row was made.
+    private static void SkipIfTheAllowanceRefused(string text) =>
+        Skip.If(AllowanceRefusal.IsMatch(text),
+            "The test-send allowance is used up here, so the email log row that this test needs was not made. " +
+            $"The service said: \"{Regex.Replace(text, @"\s+", " ").Trim()}\" The suite clears the allowance only " +
+            "when it can reach the test database (CPD_E2E_DB).");
 
     // Opens the log searched for one address and returns its newest row. Searching, not
     // scanning, keeps this right when other rows arrive and when the list is paged.
@@ -385,8 +428,7 @@ public sealed class EmailLogTests(PlaywrightFixture fixture) : PageTest
 
             var templateId = await FindMailingListConfirmationTemplateIdAsync();
             await Page.GotoAsync($"{_fixture.BaseUrl}/admin/notifications/templates/{templateId}/versions/1/test");
-            await Page.Locator("#send-to-me").ClickAsync();
-            await Expect(Page.Locator(".govuk-notification-banner[aria-labelledby='test-send-banner-title'], .govuk-error-summary").First).ToBeVisibleAsync();
+            await SendTestToMeAsync();
 
             await Page.GotoAsync($"{_fixture.BaseUrl}{LogPath}");
             await Expect(Page.Locator("table.govuk-table thead th", new() { HasText = "Delivery" })).ToHaveCountAsync(1);

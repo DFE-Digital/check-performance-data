@@ -1,4 +1,5 @@
 using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.Application.Notify;
 using DfE.CheckPerformanceData.Web.Controllers;
 using NSubstitute;
 
@@ -144,6 +145,28 @@ public sealed partial class PageTreeAdminControllerTests
 
         Assert.Equal(
             "Page published. 5 people follow this page. Each gets an email now or in their next summary email.",
+            sut.TempData["PublishNotifyResult"]);
+    }
+
+    [Fact]
+    public async Task PublishAndNotify_Success_WhileSendingIsHeld_SaysTheEmailsWait()
+    {
+        var id = Guid.NewGuid();
+        _publishNotifier.PublishAndNotifyAsync(id, Arg.Any<PublishAndNotifyApproval>(), Arg.Any<string?>(),
+            Arg.Any<CancellationToken>()).Returns(new PublishAndNotifyOutcome(PublishAndNotifyResult.Published, 5));
+        _notifyRuntime.GetStateAsync(Arg.Any<CancellationToken>()).Returns(new NotifyRuntimeState(
+            Mode: NotifyMode.SendingOff, KeySource: ValueSource.Admin, KeyName: "svc", KeyLast4: "AB12",
+            TemplateId: "t", TemplateIdSource: ValueSource.Admin,
+            ReplyToId: null, ReplyToIdSource: ValueSource.None,
+            SendingEnabled: false, ServiceLabel: "svc",
+            ConfiguredValueWarnings: [], DirectSends: DirectSendBehaviour.Mock, Outbox: OutboxBehaviour.Hold));
+        var sut = Sut();
+
+        await sut.PublishAndNotify(id, 5, "page-change", Guid.NewGuid(), 1, null, false, CancellationToken.None);
+
+        Assert.Equal(
+            "Page published. 5 people follow this page. Email sending is turned off, so their emails "
+            + "will wait until it is turned back on.",
             sut.TempData["PublishNotifyResult"]);
     }
 

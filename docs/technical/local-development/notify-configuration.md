@@ -147,7 +147,9 @@ the summary, as it sends a scheduled summary.
 
 The endpoint has these limits:
 
-- It is on only when `Dev:ToolsEnabled` is on and the host is not Production. Otherwise it returns 404.
+- It has the same gate as `GET /dev/notify/emails` (`DevNotifyGate`). It is on only when
+  `Dev:ToolsEnabled` is on, the host is not Production, the development capture is on, and no real
+  Notify key is in use. A key typed in the admin area counts as a real key. Otherwise it returns 404.
 - It is for administrators with the email settings section.
 - A cadence other than `Daily` or `Weekly` gets 400.
 

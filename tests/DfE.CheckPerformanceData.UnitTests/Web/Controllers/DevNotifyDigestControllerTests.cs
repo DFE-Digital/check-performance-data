@@ -23,6 +23,8 @@ public sealed class DevNotifyDigestControllerTests
 
     private readonly INotifyRuntime _runtime = Substitute.For<INotifyRuntime>();
 
+    private readonly IDevNotifyCapture _capture = Substitute.For<IDevNotifyCapture>();
+
     private static NotifyRuntimeState State(ValueSource keySource) => new(
         Mode: NotifyMode.NoKey, KeySource: keySource, KeyName: null, KeyLast4: null,
         TemplateId: null, TemplateIdSource: ValueSource.None, ReplyToId: null, ReplyToIdSource: ValueSource.None,
@@ -31,8 +33,10 @@ public sealed class DevNotifyDigestControllerTests
         AdminKeyUnreadable: false);
 
     private DevNotifyDigestController Sut(
-        bool? devTools = true, string environment = "Development", ValueSource keySource = ValueSource.None)
+        bool? devTools = true, string environment = "Development", ValueSource keySource = ValueSource.None,
+        bool captureOn = true)
     {
+        _capture.IsEnabled.Returns(captureOn);
         _runtime.GetStateAsync(Arg.Any<CancellationToken>()).Returns(State(keySource));
         var values = new Dictionary<string, string?>();
         if (devTools.HasValue) values[SettingKeys.DevToolsEnabled] = devTools.Value ? "true" : "false";
@@ -40,7 +44,7 @@ public sealed class DevNotifyDigestControllerTests
         var env = Substitute.For<IHostEnvironment>();
         env.EnvironmentName.Returns(environment);
 
-        return new DevNotifyDigestController(config, env, _runner, _runtime)
+        return new DevNotifyDigestController(config, env, _runner, _capture, _runtime)
         {
             ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
         };
@@ -54,6 +58,16 @@ public sealed class DevNotifyDigestControllerTests
     public async Task Run_IsNotFound_UnlessDevToolsAreOnOutsideProduction(bool? devTools, string environment)
     {
         var result = await Sut(devTools, environment).Run(DigestCadence.Daily, CancellationToken.None);
+
+        Assert.IsType<NotFoundResult>(result);
+        await _runner.DidNotReceiveWithAnyArgs().RunNowAsync(default!, default);
+    }
+
+    // The same gate as the capture endpoint: a host that is not set up for the fake refuses too.
+    [Fact]
+    public async Task Run_IsNotFound_WhenTheCaptureIsOff()
+    {
+        var result = await Sut(captureOn: false).Run(DigestCadence.Daily, CancellationToken.None);
 
         Assert.IsType<NotFoundResult>(result);
         await _runner.DidNotReceiveWithAnyArgs().RunNowAsync(default!, default);

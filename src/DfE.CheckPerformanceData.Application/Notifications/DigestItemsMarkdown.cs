@@ -1,3 +1,4 @@
+using DfE.CheckPerformanceData.Application.Common;
 using System.Globalization;
 using System.Text;
 
@@ -10,7 +11,7 @@ namespace DfE.CheckPerformanceData.Application.Notifications;
 /// </summary>
 public static class DigestItemsMarkdown
 {
-    private static readonly TimeZoneInfo London = TimeZoneInfo.FindSystemTimeZoneById("Europe/London");
+    private static readonly TimeZoneInfo London = UkTimeProvider.Zone;
 
     /// <summary>
     /// One bullet for each page (the newest change of that page), newest first, with the page title

@@ -1,3 +1,5 @@
+using DfE.CheckPerformanceData.Application.Common;
+
 namespace DfE.CheckPerformanceData.Application.Notifications;
 
 /// <summary>
@@ -11,7 +13,7 @@ public static class DigestSchedule
     /// <summary>1 is Monday and 7 is Sunday.</summary>
     public const int DefaultWeekday = 1;
 
-    private static readonly TimeZoneInfo London = TimeZoneInfo.FindSystemTimeZoneById("Europe/London");
+    private static readonly TimeZoneInfo London = UkTimeProvider.Zone;
 
     public static bool IsHourValid(int hour) => hour is >= 0 and <= 23;
 

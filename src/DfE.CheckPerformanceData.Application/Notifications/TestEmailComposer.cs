@@ -1,3 +1,4 @@
+using DfE.CheckPerformanceData.Application.Common;
 using System.Globalization;
 
 namespace DfE.CheckPerformanceData.Application.Notifications;
@@ -12,7 +13,7 @@ public static class TestEmailComposer
     /// <summary>Shared with the test-send page's own subject preview, so the two never drift apart.</summary>
     public const string SubjectPrefix = "[TEST] ";
 
-    private static readonly TimeZoneInfo London = TimeZoneInfo.FindSystemTimeZoneById("Europe/London");
+    private static readonly TimeZoneInfo London = UkTimeProvider.Zone;
 
     public static RenderedTemplate Compose(
         RenderedTemplate rendered, string senderName, DateTime sentAtUtc, string? serviceLabel,

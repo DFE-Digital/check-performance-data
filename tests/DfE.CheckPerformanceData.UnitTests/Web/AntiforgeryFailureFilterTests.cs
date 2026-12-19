@@ -39,6 +39,25 @@ public sealed class AntiforgeryFailureFilterTests
         Assert.Contains("dsi-user-1", entry.Message);
     }
 
+    // A notification link carries a live token in its path. The stored log message can be read and
+    // exported by admins, so the path is masked the same way the request log masks it.
+    [Theory]
+    [InlineData("/notifications/preferences/Xk3vQ9mT7pLw2RzB8nYd4HsA6cFe1JgU/pages/22222222-2222-2222-2222-222222222222/stop",
+        "Xk3vQ9mT7pLw2RzB8nYd4HsA6cFe1JgU")]
+    [InlineData("/notifications/confirm/Qa1Zw2Sx3Ed4Rf5Tg6Hy7Uj8Ik9Ol0Pm", "Qa1Zw2Sx3Ed4Rf5Tg6Hy7Uj8Ik9Ol0Pm")]
+    public async Task Failure_OnATokenPath_LogsTheMaskedPath_NotTheToken(string path, string rawToken)
+    {
+        var http = Post(userId: "dsi-user-1", cookie: true, token: true);
+        http.Request.Path = path;
+
+        await RunAsync(http, new AntiforgeryValidationFailedResult());
+
+        var message = Assert.Single(_logger.Entries).Message;
+        Assert.DoesNotContain(rawToken, message);
+        Assert.Contains(DfE.CheckPerformanceData.Web.Analytics.QueryRedaction.RedactPath(path)!, message);
+        Assert.Contains(DfE.CheckPerformanceData.Web.Analytics.QueryRedaction.Mask, message);
+    }
+
     [Fact]
     public async Task Failure_LogsWhetherTheCookieAndTheRequestTokenArePresent_ButNotTheirValues()
     {

@@ -1,3 +1,4 @@
+using DfE.CheckPerformanceData.Web.Analytics;
 using DfE.CheckPerformanceData.Web.Common;
 using DfE.CheckPerformanceData.Web.Diagnostics;
 using DfE.CheckPerformanceData.Web.Extensions;
@@ -49,7 +50,7 @@ public sealed class AntiforgeryFailureFilter(
             logger.LogWarning(AntiforgeryValidationFailed,
                 "Antiforgery validation failed for {RequestMethod} {RequestPath}. User {UserId}. Cookie present {CookiePresent}. Request token present {RequestTokenPresent}.",
                 http.Request.Method,
-                http.Request.Path.Value,
+                QueryRedaction.RedactPath(http.Request.Path.Value),
                 RequestLogEnrichment.UserId(http) ?? "(not signed in)",
                 cookiePresent,
                 requestTokenPresent);

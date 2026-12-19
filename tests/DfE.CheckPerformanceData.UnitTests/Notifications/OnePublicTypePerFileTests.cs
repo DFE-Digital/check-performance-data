@@ -25,6 +25,13 @@ public sealed partial class OnePublicTypePerFileTests
         "PageFollow", "Digest"
     ];
 
+    // Shared files outside that scope that the notification pages added a type to.
+    private static readonly string[] OtherCoveredFiles =
+    [
+        "DfE.CheckPerformanceData.Web/Extensions/LondonTime.cs",
+        "DfE.CheckPerformanceData.Web/Extensions/UtcTime.cs"
+    ];
+
     private static readonly string[] SkippedFolders = ["bin", "obj", "Migrations"];
 
     [Fact]
@@ -83,6 +90,7 @@ public sealed partial class OnePublicTypePerFileTests
     [InlineData("DfE.CheckPerformanceData.Web/Models/EmailTemplates/Foo.cs", true)]
     [InlineData("DfE.CheckPerformanceData.Web/Controllers/NotificationPreferencesController.cs", true)]
     [InlineData("DfE.CheckPerformanceData.RulesEngineWorker/Health/NotificationBacklogHealthCheck.cs", true)]
+    [InlineData("DfE.CheckPerformanceData.Web/Extensions/UtcTime.cs", true)]
     [InlineData("DfE.CheckPerformanceData.Web/Controllers/JourneyController.cs", false)]
     [InlineData("DfE.CheckPerformanceData.Application/PageTree/IPageNodeService.cs", false)]
     public void The_scope_is_the_notification_code(string file, bool expected) =>
@@ -90,6 +98,7 @@ public sealed partial class OnePublicTypePerFileTests
 
     private static bool IsNotificationCode(string relativePath) =>
         Folders(relativePath).Any(NotificationFolders.Contains)
+        || OtherCoveredFiles.Any(file => file.Replace('/', Path.DirectorySeparatorChar) == relativePath)
         || NotificationFilePrefixes.Any(prefix => Path.GetFileName(relativePath).StartsWith(prefix, StringComparison.Ordinal));
 
     private static string[] Folders(string relativePath) =>

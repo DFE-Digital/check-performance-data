@@ -342,17 +342,30 @@ The test reads each link from `GET /dev/notify/emails?address=`. That endpoint r
 that the console fake received for a `.test` address, newest first. See "The development capture"
 in [notify-configuration.md](../local-development/notify-configuration.md).
 
-The test needs more of the stack than the other tests:
+The test needs more of the stack than the other tests. It checks these parts in this order:
 
-- The web app and the worker both need `Dev:ToolsEnabled` and `Notify:UseFake`. Without them,
-  `/dev/notify/emails` answers 404 and the test skips with that reason.
-- The worker must run. The `e2e` compose profile does not start it, so start the stack with
-  `--profile all` to run the test. The compose runner sets `CPD_E2E_WORKER_HEALTH_URL` to the
-  worker's liveness address. When the worker does not answer there, the test skips with that reason.
-- When `CPD_E2E_WORKER_HEALTH_URL` is not set, the test takes the environment to run a worker. A
-  deployed review app runs one.
-- When the capture and the worker are both there, the test does not skip. A worker that does not
-  send the email within two minutes fails the test.
+1. The test process must reach the app's database (`CPD_E2E_DB`, or `localhost:5432`). When it
+   cannot, the test skips with that reason. The CI workflow runs the suite against a deployed
+   review app, and the runner cannot reach the database of the review app. So these journeys skip
+   in CI, and the workflow names them in a warning and in the job summary.
+2. The web app and the worker both need `Dev:ToolsEnabled` and `Notify:UseFake`. Without them,
+   `/dev/notify/emails` answers 404 and the test skips with that reason.
+3. `CPD_E2E_WORKER_HEALTH_URL` tells the test about the worker. The outbox runs in the worker, so
+   no email goes without it.
+   - `none` means that the stack starts no worker. The test skips with that reason.
+     `make test-e2e` sets this value, because the `e2e` compose profile does not start the worker.
+   - An address: the test calls it. When nothing answers, the test fails, because a worker is
+     expected. When the worker answers with a status other than 2xx, the test fails. The compose
+     runner uses the liveness address of the worker when the variable is not given.
+   - When the variable is not set, the test does not check the worker, and runs. This applies to
+     a run on the host, such as `make test-e2e-fast`, and to the CI run.
+
+To run these journeys on a local stack, start the stack with `--profile all`, so that the worker
+runs. Then start the compose runner (the `e2e-tests` service) without
+`CPD_E2E_WORKER_HEALTH_URL=none`.
+
+When the test runs, a worker that does not send the email within two minutes fails the test.
+
 - When `CPD_E2E_LINK_BASE_URL` is set, each link in the email must start with it. The test follows
   each link on `CPD_E2E_BASE_URL`, because the runner can reach the stack by another name.
 

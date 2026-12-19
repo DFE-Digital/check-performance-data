@@ -38,9 +38,10 @@ public interface INotificationMailer
     /// Tells a signed-in person that they now follow a page, from the published "Page follow
     /// welcome" template. <paramref name="pagePath"/> and <paramref name="unsubscribePath"/> are
     /// made absolute against the configured link base. Returns <see cref="DirectSendResult.NotSent"/>,
-    /// and sends nothing, when no template is published, it has a link that is not allowed, or it
-    /// cannot be rendered. Those failures come before the Notify call, so the email certainly did not
-    /// go. Never throws for a Notify outage: a failed call is NotSent or MayHaveGone.
+    /// and sends nothing, when no template is published, it has a link that is not allowed, it
+    /// cannot be rendered, or the Notify channel cannot be found. Those failures come before the
+    /// Notify call, so the email certainly did not go. Never throws for a Notify outage: a failed
+    /// call is NotSent or MayHaveGone.
     /// </summary>
     Task<DirectSendResult> SendPageFollowWelcomeAsync(
         string email, string pageTitle, string pagePath, string unsubscribePath,

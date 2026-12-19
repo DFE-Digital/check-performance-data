@@ -700,6 +700,22 @@ public sealed class NotificationMailerTests
         Assert.Empty(_client.ReceivedCalls());
     }
 
+    // The channel is found before the Notify call too, so a failure there also sent nothing.
+    [Fact]
+    public async Task PageFollowWelcome_WhenTheChannelCannotBeFound_ReportsNotSent_AndCallsNoClient()
+    {
+        PublishedWelcome();
+        var sut = Sut(RealSettings());
+        _runtime.GetChannelAsync(NotifyChannelPurpose.Delivery, Arg.Any<CancellationToken>())
+            .Returns<NotifyChannel>(_ => throw new InvalidOperationException("The settings store is down"));
+
+        var result = await sut.SendPageFollowWelcomeAsync(
+            "alice@example.org", "KS4 guidance", "guidance/ks4", "/notifications/unsubscribe/abc");
+
+        Assert.Equal(DirectSendResult.NotSent, result);
+        Assert.Empty(_client.ReceivedCalls());
+    }
+
     // A 4xx rejection: the email certainly did not go.
     [Fact]
     public async Task PageFollowWelcome_WhenNotifyRejectsIt_ReportsNotSent()

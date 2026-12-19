@@ -3356,6 +3356,9 @@ public sealed partial class NotificationOutboxJobTests(PostgresFixture fixture) 
                 ? throw new InvalidOperationException($"database unavailable for {LeakedAddress}")
                 : inner.ReleaseAsync(recipients, cancellationToken);
 
+        public Task<int> CountWaitingAsync(CancellationToken cancellationToken = default) =>
+            inner.CountWaitingAsync(cancellationToken);
+
         public Task<bool> IsPausedAsync(CancellationToken cancellationToken = default) =>
             inner.IsPausedAsync(cancellationToken);
 

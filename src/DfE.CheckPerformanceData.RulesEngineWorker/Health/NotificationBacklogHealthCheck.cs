@@ -1,5 +1,6 @@
 using DfE.CheckPerformanceData.Application.Notify;
 using DfE.CheckPerformanceData.Persistence.Contexts;
+using DfE.CheckPerformanceData.Persistence.Notifications;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Logging;
@@ -36,9 +37,7 @@ public sealed class NotificationBacklogHealthCheck(
 
         // One aggregate: the count and the oldest time are read in the same statement, so they
         // always agree, and an empty outbox gives a null oldest time rather than an error.
-        var backlog = await dbContext.NotificationSendRecipients
-            .Where(r => (r.Status == "Pending" || r.Status == "Sending")
-                && r.NotificationSend.CancelledAtUtc == null)
+        var backlog = await OutboxBacklog.Waiting(dbContext.NotificationSendRecipients)
             .GroupBy(_ => 1)
             .Select(g => new { Count = g.Count(), Oldest = g.Min(r => (DateTime?)r.CreatedAtUtc) })
             .SingleOrDefaultAsync(cancellationToken);

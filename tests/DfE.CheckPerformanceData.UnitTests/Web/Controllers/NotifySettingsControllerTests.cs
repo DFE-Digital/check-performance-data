@@ -27,6 +27,8 @@ public sealed class NotifySettingsControllerTests
         Substitute.For<DfE.CheckPerformanceData.Application.Admin.IAdminAccessPolicy>();
     private readonly INotifyKeyVerifier _keyVerifier = Substitute.For<INotifyKeyVerifier>();
     private readonly ISettingService _settings = Substitute.For<ISettingService>();
+    private readonly DfE.CheckPerformanceData.Application.Notifications.INotificationOutbox _outbox =
+        Substitute.For<DfE.CheckPerformanceData.Application.Notifications.INotificationOutbox>();
     private readonly DfE.CheckPerformanceData.Application.Notifications.NotificationAbuseSettings _abuse = new();
 
     // A test that does not arrange the runtime state gets "no key anywhere". A test that arranges
@@ -60,7 +62,7 @@ public sealed class NotifySettingsControllerTests
         var controller = new NotifySettingsController(
             _store, _runtime, _currentUser,
             _adminAccess,
-            _keyVerifier, config, env, _settings, Options.Create(_abuse))
+            _keyVerifier, config, env, _settings, Options.Create(_abuse), _outbox)
         {
             ControllerContext = new ControllerContext { HttpContext = httpContext }
         };
@@ -676,6 +678,30 @@ public sealed class NotifySettingsControllerTests
 
         var model = Assert.IsType<NotifySendingFormModel>(Assert.IsType<ViewResult>(result).Model);
         Assert.Equal("Select whether the system should send emails", model.Error);
+    }
+
+    // Turning sending on sends every waiting email at once, so the form says how many wait.
+    [Fact]
+    public async Task SendingForm_SaysHowManyEmailsWait()
+    {
+        _store.GetAsync(Arg.Any<CancellationToken>()).Returns(Snapshot());
+        _outbox.CountWaitingAsync(Arg.Any<CancellationToken>()).Returns(12);
+
+        var result = await Sut().Sending();
+
+        var model = Assert.IsType<NotifySendingFormModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Equal(12, model.WaitingEmails);
+    }
+
+    [Fact]
+    public async Task SendingPost_NoSelection_StillSaysHowManyEmailsWait()
+    {
+        _outbox.CountWaitingAsync(Arg.Any<CancellationToken>()).Returns(3);
+
+        var result = await Sut().Sending(0, null);
+
+        var model = Assert.IsType<NotifySendingFormModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Equal(3, model.WaitingEmails);
     }
 
     // ── Verify ─────────────────────────────────────────────────────────────

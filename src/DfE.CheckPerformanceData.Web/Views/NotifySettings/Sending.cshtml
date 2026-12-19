@@ -24,6 +24,15 @@
     </div>
 }
 
+@if (Model.WaitingEmails > 0)
+{
+    <div class="govuk-inset-text" data-testid="waiting-emails">
+        @(Model.WaitingEmails == 1 ? "1 email is" : $"{Model.WaitingEmails:N0} emails are") waiting to be sent.
+        When sending is on, they all go out at once. To stop an email that is no longer needed, use the
+        <a class="govuk-link" href="/admin/notifications/sends">send history</a> first.
+    </div>
+}
+
 <form method="post" action="/admin/notifications/settings/sending">
     @Html.AntiForgeryToken()
     <input type="hidden" name="version" value="@Model.Version" />

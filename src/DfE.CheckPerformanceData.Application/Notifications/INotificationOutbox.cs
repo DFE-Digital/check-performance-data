@@ -86,6 +86,10 @@ public interface INotificationOutbox
     /// </summary>
     Task ReleaseAsync(IReadOnlyList<ClaimedRecipient> recipients, CancellationToken cancellationToken = default);
 
+    /// <summary>How many emails wait to be sent: pending or sending rows of sends that are not
+    /// stopped. While sending is off, these all go when it is turned on.</summary>
+    Task<int> CountWaitingAsync(CancellationToken cancellationToken = default);
+
     /// <summary>True while the outbox is paused because GOV.UK Notify was unavailable or refused
     /// the key. Nothing is claimed while it is paused.</summary>
     Task<bool> IsPausedAsync(CancellationToken cancellationToken = default);

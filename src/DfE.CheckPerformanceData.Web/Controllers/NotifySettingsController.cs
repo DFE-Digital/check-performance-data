@@ -26,7 +26,8 @@ public sealed class NotifySettingsController(
     IConfiguration configuration,
     IHostEnvironment environment,
     ISettingService settings,
-    IOptions<NotificationAbuseSettings> abuse) : Controller
+    IOptions<NotificationAbuseSettings> abuse,
+    INotificationOutbox outbox) : Controller
 {
     // The life of a confirm link sets the shortest wait before an unconfirmed sign-up is deleted.
     private TimeSpan ConfirmationLifetime => abuse.Value.ConfirmationLifetime;
@@ -288,7 +289,11 @@ public sealed class NotifySettingsController(
         Response.NoStore();
 
         var snapshot = await settingsStore.GetAsync();
-        return View(new NotifySendingFormModel { Version = snapshot.Version, SendingEnabled = snapshot.SendingEnabled });
+        return View(new NotifySendingFormModel
+        {
+            Version = snapshot.Version, SendingEnabled = snapshot.SendingEnabled,
+            WaitingEmails = await outbox.CountWaitingAsync()
+        });
     }
 
     [HttpPost("/admin/notifications/settings/sending")]
@@ -303,7 +308,8 @@ public sealed class NotifySettingsController(
         {
             return View(new NotifySendingFormModel
             {
-                Version = version, Error = "Select whether the system should send emails"
+                Version = version, Error = "Select whether the system should send emails",
+                WaitingEmails = await outbox.CountWaitingAsync()
             });
         }
 
@@ -312,7 +318,8 @@ public sealed class NotifySettingsController(
         {
             return View(new NotifySendingFormModel
             {
-                Version = result.NewVersion, SendingEnabled = sendingEnabled, Error = ConcurrencyMessage
+                Version = result.NewVersion, SendingEnabled = sendingEnabled, Error = ConcurrencyMessage,
+                WaitingEmails = await outbox.CountWaitingAsync()
             });
         }
 

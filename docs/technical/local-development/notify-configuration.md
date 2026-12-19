@@ -52,7 +52,8 @@ no endpoint for it.
 The service never loses or silently discards a held page-change email. The email stays queued with
 its original audience and content. It drains automatically when the missing piece is fixed. An
 administrator sees a warning on the confirmation screen before a page publishes. This happens when
-sending is off or when there is no key. The stuck-sends panel on the notification
+sending is off or when there is no key. The "Should the system send emails?" page says how many
+emails are waiting, because they all go out at once when sending is turned on. The stuck-sends panel on the notification
 statistics page explains why a send looks stuck. It does not report a fault.
 
 The "No usable key" row is different on a host with `Notify:UseFake` set. This is the console fake.

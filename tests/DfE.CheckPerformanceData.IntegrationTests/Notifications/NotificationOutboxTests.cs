@@ -119,6 +119,50 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         return id;
     }
 
+    // ── Waiting emails: what the sending switch and the backlog check count ─
+
+    [Fact]
+    public async Task Waiting_CountsPendingAndSendingRows_OfSendsThatAreNotStopped()
+    {
+        var liveSend = Guid.NewGuid();
+        var stoppedSend = Guid.NewGuid();
+        await using (var seed = fixture.CreateContext())
+        {
+            seed.NotificationSends.Add(new NotificationSend
+            {
+                Id = liveSend, Kind = "PageChange", PageNodeId = _pageId, Subject = "Changed",
+                CreatedAtUtc = DateTime.UtcNow, RecipientCount = 4
+            });
+            seed.NotificationSends.Add(new NotificationSend
+            {
+                Id = stoppedSend, Kind = "PageChange", PageNodeId = _pageId, Subject = "Stopped",
+                CreatedAtUtc = DateTime.UtcNow, RecipientCount = 1, CancelledAtUtc = DateTime.UtcNow
+            });
+            foreach (var (sendId, status) in new[]
+                     {
+                         (liveSend, "Pending"), (liveSend, "Sending"), (liveSend, "Sent"), (liveSend, "Failed"),
+                         (stoppedSend, "Pending")
+                     })
+            {
+                // One row for each person in a send, as the outbox's unique index requires.
+                seed.NotificationSendRecipients.Add(new NotificationSendRecipient
+                {
+                    Id = Guid.NewGuid(), NotificationSendId = sendId, SubscriberId = await FollowerAsync(),
+                    Status = status, CreatedAtUtc = DateTime.UtcNow
+                });
+            }
+            await seed.SaveChangesAsync();
+        }
+        await using var ctx = fixture.CreateContext();
+
+        // Counted over this test's own sends: other tests share the outbox.
+        var waiting = await OutboxBacklog.Waiting(ctx.NotificationSendRecipients)
+            .CountAsync(r => r.NotificationSendId == liveSend || r.NotificationSendId == stoppedSend);
+
+        Assert.Equal(2, waiting);
+        Assert.True(await Sut(ctx).CountWaitingAsync() >= 2);
+    }
+
     // ── Notify unavailable: no attempt spent, a time budget, a pause ───────
 
     private async Task<(NotificationOutbox Sut, ClaimedRecipient Claimed, Guid SendId)> ClaimOneAsync(

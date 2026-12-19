@@ -512,6 +512,9 @@ public sealed class NotificationOutbox(IPortalDbContext dbContext, TimeProvider?
     // a plain UPDATE: it does not touch the row's concurrency version, so an admin saving the
     // settings at the same time is not refused, and it is not an admin change, so it is not
     // audited. A pause only ever moves later, so a short pause cannot cut a long one short.
+    public Task<int> CountWaitingAsync(CancellationToken cancellationToken = default) =>
+        OutboxBacklog.Waiting(dbContext.NotificationSendRecipients).CountAsync(cancellationToken);
+
     public Task<bool> IsPausedAsync(CancellationToken cancellationToken = default)
     {
         var now = _clock.GetUtcNow().UtcDateTime;

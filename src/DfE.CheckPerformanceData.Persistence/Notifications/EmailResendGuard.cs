@@ -9,8 +9,9 @@ namespace DfE.CheckPerformanceData.Persistence.Notifications;
 /// <summary>
 /// The checks a resend from the email log must pass, in order: the address is not suppressed, an
 /// email from the outbox goes only to a person who still wants it (as the outbox decides before it
-/// sends), and the admin has allowance left under the test-send limits. A resend lets an admin choose the email, so it shares the test-send
-/// limiter keys: switching between the forms cannot double anybody's allowance.
+/// sends), and the admin has allowance left under the test-send limits. A resend lets an admin
+/// choose the email, so it shares the test-send limiter keys: switching between the forms cannot
+/// double anybody's allowance.
 /// </summary>
 public sealed class EmailResendGuard(
     IPortalDbContext dbContext, TestSendRateLimits rateLimits, IRecipientHasher hasher,

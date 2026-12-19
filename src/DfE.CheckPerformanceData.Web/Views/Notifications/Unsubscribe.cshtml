@@ -34,8 +34,10 @@
                 You will stop getting emails about <strong>@Model.Target.Description</strong>.
             </p>
             <form method="post" action="/notifications/unsubscribe/@Model.Token">
-                @* No antiforgery token by design — see the controller. The same URL has to accept a
-                   POST from a mail provider that holds no session. *@
+                @* No antiforgery token by design, and no [ValidateAntiForgeryToken] on the action: see
+                   NotificationLinksController. The same URL has to accept a POST from a mail provider
+                   that holds no session. A forged POST gains nothing: the token in the URL is the only
+                   input, it cannot be guessed, and the only action is to remove that subscription. *@
                 <button type="submit" class="govuk-button govuk-button--warning" data-module="govuk-button">
                     Unsubscribe
                 </button>

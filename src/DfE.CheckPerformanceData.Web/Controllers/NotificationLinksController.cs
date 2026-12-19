@@ -19,12 +19,13 @@ public sealed class NotificationLinksController(
     // ── One-click unsubscribe (RFC 8058) ────────────────────────────────────
     //
     // These two need no sign-in and no cookie. The one-click POST is the only notification POST
-    // that takes no antiforgery token. RFC 8058 requires this, so it is not an oversight. (Outside
+    // that takes no antiforgery token. RFC 8058 requires this, so it is not an oversight. Outside
     // notifications, the development tools also take POSTs without a token, and production turns
-    // them off.) The URL goes in the
-    // List-Unsubscribe header, and RFC 8058 says a mail provider acting on it must not be expected
-    // to hold a session, follow a redirect chain, or render a confirmation. Anything we demanded
-    // beyond the token would simply make the button fail silently in Gmail and Outlook.
+    // them off.
+    //
+    // The URL goes in the List-Unsubscribe header. RFC 8058 says a mail provider acting on it must
+    // not be expected to hold a session, follow a redirect chain, or render a confirmation. Anything
+    // we demanded beyond the token would simply make the button fail silently in Gmail and Outlook.
     //
     // What makes that safe is the token: 256 bits, stored only as a hash, scoped to one subscriber
     // and one target, and capable of exactly one thing — removing a subscription. It cannot read an

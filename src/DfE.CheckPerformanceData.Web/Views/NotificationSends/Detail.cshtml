@@ -54,6 +54,15 @@
             {
                 <text> &middot; @send.Counts.Processed.ToString("N0") of @send.RecipientCount.ToString("N0") processed</text>
             }
+            @if (send.Counts.InFlight > 0)
+            {
+                @* A row whose sent mark could not be saved stays in flight until its lease ends. Then the
+                   claim asks GOV.UK Notify about it before it sends again. The lease is not configurable
+                   and the model does not carry it, so the hint does not name a number. *@
+                <div class="govuk-hint govuk-!-margin-bottom-0 govuk-!-margin-top-1">
+                    An email can show as being sent for a few minutes while the service checks with GOV.UK Notify.
+                </div>
+            }
         </dd>
     </div>
     <div class="govuk-summary-list__row">

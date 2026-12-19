@@ -140,4 +140,30 @@ public sealed class NotificationSendHistoryRenderTests
         Assert.DoesNotContain("Recipient details deleted", keptHtml);
         Assert.Contains("1 delivered", keptHtml);
     }
+
+    // An email whose sent mark could not be saved stays "being sent" until its lease ends. Then the
+    // service asks GOV.UK Notify about it before it sends again. The page says why it can wait.
+    [Fact]
+    public async Task Detail_WhileEmailsAreBeingSent_SaysOneCanShowAsSendingForAFewMinutes()
+    {
+        const string hint = "An email can show as being sent for a few minutes while the service checks with GOV.UK Notify.";
+        NotificationSendDetailViewModel Model(int inFlight) => new()
+        {
+            Send = Summary() with
+            {
+                Counts = new NotificationSendCounts(0, inFlight, 1, 0, 0, 0, new DeliveryBreakdown(1, 0, 0))
+            },
+            Recipients = new NotificationRecipientPage([], 0),
+            Filter = RecipientStateFilter.All,
+            CurrentPage = 1, TotalPages = 1, PageSize = 50,
+            CanStop = false, CanOpenPages = false, CanOpenTemplates = false,
+            CanOpenRules = false, CanOpenSuppressions = false, CanOpenEmailLog = false
+        };
+
+        var sendingHtml = await RazorPartialRenderer.RenderAsync(DetailPath, Model(inFlight: 1));
+        var finishedHtml = await RazorPartialRenderer.RenderAsync(DetailPath, Model(inFlight: 0));
+
+        Assert.Contains(hint, sendingHtml);
+        Assert.DoesNotContain(hint, finishedHtml);
+    }
 }

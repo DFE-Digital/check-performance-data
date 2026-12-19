@@ -65,11 +65,11 @@ public sealed class PageFollowWelcomeTests(PostgresFixture fixture) : IAsyncLife
         return await new SubscriptionService(ctx, new FakeSourceCheck(), NoRules.Service()).FollowPageAsync(Identity(), _pageId);
     }
 
-    private async Task SendWelcomeAsync()
+    private async Task SendWelcomeAsync(INotificationMailer? mailer = null)
     {
         await using var ctx = fixture.CreateContext();
         await new PageFollowWelcomeService(
-                ctx, new SubscriberTokenService(ctx, new Fixtures.StubSettingService()), _mailer, _pages, _notify, _outbox, NullLogger<PageFollowWelcomeService>.Instance)
+                ctx, new SubscriberTokenService(ctx, new Fixtures.StubSettingService()), mailer ?? _mailer, _pages, _notify, _outbox, NullLogger<PageFollowWelcomeService>.Instance)
             .SendAsync(_userSub, _pageId);
     }
 
@@ -335,6 +335,52 @@ public sealed class PageFollowWelcomeTests(PostgresFixture fixture) : IAsyncLife
         await using var ctx = fixture.CreateContext();
         Assert.True(await ctx.PageSubscriptions.AnyAsync(
             s => s.PageNodeId == _pageId && s.Subscriber.UserSub == _userSub));
+    }
+
+    // The real mailer, with a template store that fails. Rendering runs before the Notify call, so
+    // no email holds the link: it is revoked, and the wait is given back so a later follow welcomes.
+    [Fact]
+    public async Task Welcome_ThatFailsBeforeTheSend_RevokesItsLink_AndGivesBackTheWait()
+    {
+        await FollowAsync();
+        var templates = Substitute.For<IEmailTemplateService>();
+        templates.RenderPublishedAsync(
+                Arg.Any<string>(), Arg.Any<IReadOnlyDictionary<string, string?>>(), Arg.Any<CancellationToken>())
+            .Returns<RenderedTemplate?>(_ => throw new InvalidOperationException("The template store is down"));
+        var mailer = new DfE.CheckPerformanceData.Infrastructure.Notify.NotificationMailer(
+            Substitute.For<INotifyRuntime>(), Microsoft.Extensions.Options.Options.Create(new NotifySettings()),
+            templates, Substitute.For<IEmailLog>(),
+            NullLogger<DfE.CheckPerformanceData.Infrastructure.Notify.NotificationMailer>.Instance);
+
+        await SendWelcomeAsync(mailer);
+
+        var token = Assert.Single(await WelcomeTokensAsync());
+        Assert.NotNull(token.RevokedAtUtc);
+        Assert.Null(token.EmailedAtUtc);
+
+        await SendWelcomeAsync(mailer);
+        await templates.Received(2).RenderPublishedAsync(
+            Arg.Any<string>(), Arg.Any<IReadOnlyDictionary<string, string?>>(), Arg.Any<CancellationToken>());
+    }
+
+    // An exception that leaves the mailer has an unknown outcome: the email may have gone. The
+    // link stays live and the wait stands, so a second welcome within the wait sends nothing.
+    [Fact]
+    public async Task Welcome_WhenTheMailerThrows_KeepsItsLinkLive_AndTheWait()
+    {
+        await FollowAsync();
+        _mailer.SendPageFollowWelcomeAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns<Task<DirectSendResult>>(_ => throw new InvalidOperationException("Unknown failure"));
+
+        await SendWelcomeAsync();
+        await SendWelcomeAsync();
+
+        var token = Assert.Single(await WelcomeTokensAsync());
+        Assert.Null(token.RevokedAtUtc);
+        Assert.NotNull(token.EmailedAtUtc);
+        await _mailer.ReceivedWithAnyArgs(1).SendPageFollowWelcomeAsync(
+            default!, default!, default!, default!, default);
     }
 
     [Fact]

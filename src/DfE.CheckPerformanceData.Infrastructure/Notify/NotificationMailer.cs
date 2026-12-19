@@ -139,13 +139,28 @@ public sealed class NotificationMailer(
     private async Task<(DirectSendResult Direct, EmailResendResult Result)> SendPageFollowWelcomeCoreAsync(
         string email, Dictionary<string, string?> values, CancellationToken cancellationToken)
     {
-        var rendered = await templates.RenderPublishedAsync(
-            EmailTemplateCatalogue.PageFollowWelcomeKey, values, cancellationToken);
+        // Rendering runs before the Notify call, so a failure here certainly sent nothing. It is
+        // reported as NotSent, never thrown: the caller then ends the link and gives back the wait.
+        // Only an exception from the Notify call itself leaves the outcome unknown, and the send
+        // below turns that into MayHaveGone.
+        RenderedTemplate? rendered;
+        string? renderFailure = null;
+        try
+        {
+            rendered = await templates.RenderPublishedAsync(
+                EmailTemplateCatalogue.PageFollowWelcomeKey, values, cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            rendered = null;
+            renderFailure = $"The page follow welcome could not be rendered: {ex.GetType().Name}.";
+        }
 
         // The template is seeded at start-up, so this is reached only when an administrator has
         // taken it out of use, or it has a link that is not allowed. The follow itself is kept.
         string? notSent = rendered switch
         {
+            _ when renderFailure is not null => renderFailure,
             null => "No page follow welcome template is published.",
             { IsSendable: false } => "The published page follow welcome template contains a link that is not allowed: "
                                      + string.Join(", ", rendered.RejectedLinks),

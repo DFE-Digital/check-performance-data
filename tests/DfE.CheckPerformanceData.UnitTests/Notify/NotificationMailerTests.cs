@@ -682,6 +682,24 @@ public sealed class NotificationMailerTests
         Assert.Equal(DirectSendResult.MayHaveGone, result);
     }
 
+    // Rendering runs before the Notify call, so a failure there certainly sent nothing. The caller
+    // is told NotSent, so it can end the link and give back the wait.
+    [Fact]
+    public async Task PageFollowWelcome_WhenTheTemplateCannotBeRendered_ReportsNotSent_AndCallsNoClient()
+    {
+        _templates.RenderPublishedAsync(
+                EmailTemplateCatalogue.PageFollowWelcomeKey, Arg.Any<IReadOnlyDictionary<string, string?>>(),
+                Arg.Any<CancellationToken>())
+            .Returns<RenderedTemplate?>(_ => throw new InvalidOperationException("The template store is down"));
+        var sut = Sut(RealSettings());
+
+        var result = await sut.SendPageFollowWelcomeAsync(
+            "alice@example.org", "KS4 guidance", "guidance/ks4", "/notifications/unsubscribe/abc");
+
+        Assert.Equal(DirectSendResult.NotSent, result);
+        Assert.Empty(_client.ReceivedCalls());
+    }
+
     // A 4xx rejection: the email certainly did not go.
     [Fact]
     public async Task PageFollowWelcome_WhenNotifyRejectsIt_ReportsNotSent()

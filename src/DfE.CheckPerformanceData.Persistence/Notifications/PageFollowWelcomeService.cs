@@ -83,7 +83,9 @@ public sealed class PageFollowWelcomeService(
             var token = await ReserveAsync(subscriber.Id, pageNodeId, cancellationToken);
             if (token is null) return;
 
-            // A throw keeps the reservation and leaves the link live: the outcome is unknown.
+            // The mailer reports a failure before the Notify call (building or rendering the email)
+            // as NotSent, and a failed Notify call as NotSent or MayHaveGone. So an exception that
+            // leaves the mailer has an unknown outcome: it keeps the reservation and the live link.
             var result = await mailer.SendPageFollowWelcomeAsync(
                 subscriber.EmailNormalised, page.Title, page.Path, EmailLinkRedaction.UnsubscribePath(token),
                 cancellationToken);

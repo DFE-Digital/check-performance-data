@@ -10,12 +10,14 @@ namespace DfE.CheckPerformanceData.IntegrationTests.Notifications;
 /// <summary>
 /// The outbox tests "still follows" in SQL, just before it sends. The resend guard and the follow
 /// welcome test it in LINQ, through StillSubscribed. The two must give the same answer for each
-/// kind of subscriber: confirmed, unconfirmed, unfollowed and erased.
+/// kind of subscriber: confirmed, unconfirmed, unfollowed (or left the list) and erased. This holds
+/// for a page send and for a list send.
 /// </summary>
 [Collection(nameof(PostgresCollection))]
 public sealed class StillSubscribedParityTests(PostgresFixture fixture) : IAsyncLifetime
 {
     private readonly Guid _pageId = Guid.NewGuid();
+    private readonly Guid _listId = Guid.NewGuid();
     private readonly List<Guid> _subscriberIds = [];
     private readonly List<Guid> _sendIds = [];
 
@@ -30,6 +32,11 @@ public sealed class StillSubscribedParityTests(PostgresFixture fixture) : IAsync
             Id = _pageId, Segment = slug, Path = $"parity-{slug}", Title = "Parity page",
             PageType = "content", CreatedDate = DateTime.UtcNow, UpdatedDate = DateTime.UtcNow
         });
+        ctx.MailingLists.Add(new MailingList
+        {
+            Id = _listId, Key = $"pa-{_listId:N}"[..16], Name = "Parity list", IsActive = true,
+            CreatedAtUtc = DateTime.UtcNow
+        });
         await ctx.SaveChangesAsync();
     }
 
@@ -38,24 +45,34 @@ public sealed class StillSubscribedParityTests(PostgresFixture fixture) : IAsync
         await using var ctx = fixture.CreateContext();
         await ctx.NotificationSends.Where(s => _sendIds.Contains(s.Id)).ExecuteDeleteAsync();
         await ctx.PageSubscriptions.Where(s => _subscriberIds.Contains(s.SubscriberId)).ExecuteDeleteAsync();
+        await ctx.ListSubscriptions.Where(s => s.MailingListId == _listId).ExecuteDeleteAsync();
+        await ctx.MailingLists.Where(l => l.Id == _listId).ExecuteDeleteAsync();
         await ctx.Subscribers.Where(s => _subscriberIds.Contains(s.Id)).ExecuteDeleteAsync();
         await ctx.PageNodes.IgnoreQueryFilters().Where(p => p.Id == _pageId).ExecuteDeleteAsync();
     }
 
     [Theory]
-    [InlineData(Kind.Confirmed, true)]
-    [InlineData(Kind.Unconfirmed, false)]
-    [InlineData(Kind.Unfollowed, false)]
-    [InlineData(Kind.Erased, false)]
-    public async Task TheLinqTestAndTheOutboxSqlGiveTheSameAnswer(Kind kind, bool expected)
+    [InlineData(Kind.Confirmed, true, false)]
+    [InlineData(Kind.Unconfirmed, false, false)]
+    [InlineData(Kind.Unfollowed, false, false)]
+    [InlineData(Kind.Erased, false, false)]
+    [InlineData(Kind.Confirmed, true, true)]
+    [InlineData(Kind.Unconfirmed, false, true)]
+    [InlineData(Kind.Unfollowed, false, true)]
+    [InlineData(Kind.Erased, false, true)]
+    public async Task TheLinqTestAndTheOutboxSqlGiveTheSameAnswer(Kind kind, bool expected, bool listSend)
     {
         var email = $"{Guid.NewGuid():N}@school.test";
-        var recipient = await AddRecipientAsync(email, kind);
+        var recipient = await AddRecipientAsync(email, kind, listSend);
 
         await using var ctx = fixture.CreateContext();
-        var linq = await ctx.PageSubscriptions
-            .Where(p => p.PageNodeId == _pageId)
-            .AnyAsync(StillSubscribed.PageFollowOn(email));
+        var linq = listSend
+            ? await ctx.ListSubscriptions
+                .Where(m => m.MailingListId == _listId)
+                .AnyAsync(StillSubscribed.ListMemberOn(email))
+            : await ctx.PageSubscriptions
+                .Where(p => p.PageNodeId == _pageId)
+                .AnyAsync(StillSubscribed.PageFollowOn(email));
 
         // An erased subscriber has no row to join, so the recheck returns nothing: no send.
         var rechecked = await new NotificationOutbox(ctx).RecheckAsync(recipient);
@@ -65,8 +82,9 @@ public sealed class StillSubscribedParityTests(PostgresFixture fixture) : IAsync
         Assert.Equal(linq, sql);
     }
 
-    // A page-change send with one row for the address, already claimed, as RecheckAsync expects.
-    private async Task<ClaimedRecipient> AddRecipientAsync(string email, Kind kind)
+    // A page-change or list welcome send with one row for the address, already claimed, as
+    // RecheckAsync expects.
+    private async Task<ClaimedRecipient> AddRecipientAsync(string email, Kind kind, bool listSend)
     {
         var subscriberId = Guid.NewGuid();
         _subscriberIds.Add(subscriberId);
@@ -82,7 +100,14 @@ public sealed class StillSubscribedParityTests(PostgresFixture fixture) : IAsync
                 Id = subscriberId, UserSub = $"dsi-{subscriberId:N}", EmailNormalised = email, Origin = "SignedIn",
                 ConfirmedAtUtc = kind == Kind.Unconfirmed ? null : DateTime.UtcNow, CreatedAtUtc = DateTime.UtcNow
             });
-            if (kind != Kind.Unfollowed)
+            if (kind != Kind.Unfollowed && listSend)
+            {
+                ctx.ListSubscriptions.Add(new ListSubscription
+                {
+                    Id = Guid.NewGuid(), SubscriberId = subscriberId, MailingListId = _listId, CreatedAtUtc = DateTime.UtcNow
+                });
+            }
+            else if (kind != Kind.Unfollowed)
             {
                 ctx.PageSubscriptions.Add(new PageSubscription
                 {
@@ -91,8 +116,9 @@ public sealed class StillSubscribedParityTests(PostgresFixture fixture) : IAsync
             }
             ctx.NotificationSends.Add(new NotificationSend
             {
-                Id = sendId, Kind = NotificationSendKinds.PageChanged, PageNodeId = _pageId, Subject = "Changed",
-                CreatedAtUtc = DateTime.UtcNow, RecipientCount = 1
+                Id = sendId, Kind = listSend ? NotificationSendKinds.ListWelcome : NotificationSendKinds.PageChanged,
+                PageNodeId = listSend ? null : _pageId, MailingListId = listSend ? _listId : null,
+                Subject = "Changed", CreatedAtUtc = DateTime.UtcNow, RecipientCount = 1
             });
             ctx.NotificationSendRecipients.Add(new NotificationSendRecipient
             {
@@ -108,16 +134,20 @@ public sealed class StillSubscribedParityTests(PostgresFixture fixture) : IAsync
         return new ClaimedRecipient
         {
             RecipientId = recipientId, SendId = sendId, SubscriberId = subscriberId, Email = email,
-            PageNodeId = _pageId, Kind = NotificationSendKinds.PageChanged, Attempts = 1, ClaimToken = claimToken
+            PageNodeId = listSend ? null : _pageId, MailingListId = listSend ? _listId : null,
+            Kind = listSend ? NotificationSendKinds.ListWelcome : NotificationSendKinds.PageChanged,
+            Attempts = 1, ClaimToken = claimToken
         };
     }
 
-    // Erasure deletes the subscriber row and its follows. The send's row keeps no subscriber.
+    // Erasure deletes the subscriber row, its follows and its list memberships. The send's row
+    // keeps no subscriber.
     private static async Task EraseAsync(PortalDbContext ctx, Guid subscriberId)
     {
         await ctx.NotificationSendRecipients.Where(r => r.SubscriberId == subscriberId)
             .ExecuteUpdateAsync(set => set.SetProperty(r => r.SubscriberId, (Guid?)null));
         await ctx.PageSubscriptions.Where(p => p.SubscriberId == subscriberId).ExecuteDeleteAsync();
+        await ctx.ListSubscriptions.Where(m => m.SubscriberId == subscriberId).ExecuteDeleteAsync();
         await ctx.Subscribers.Where(s => s.Id == subscriberId).ExecuteDeleteAsync();
     }
 }

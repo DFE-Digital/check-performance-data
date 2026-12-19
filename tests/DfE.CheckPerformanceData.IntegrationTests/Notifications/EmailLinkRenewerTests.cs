@@ -207,6 +207,82 @@ public sealed class EmailLinkRenewerTests(PostgresFixture fixture) : IAsyncLifet
         await AssertLiveAsync(manage, subscriberId, SubscriberTokenScope.ManagePreferences, null);
     }
 
+    // The outbox sends a page email only to a confirmed row, so the links go to that row.
+    [Fact]
+    public async Task APageChangeEmail_ToAnAddressWithAnUnconfirmedSecondRow_RenewsTheConfirmedFollower()
+    {
+        var email = NewAddress();
+        var confirmedId = await AddSubscriberAsync(email, signedIn: true);
+        var unconfirmedId = await AddSubscriberAsync(email);
+        await using (var seed = fixture.CreateContext())
+        {
+            await seed.Subscribers.Where(s => s.Id == unconfirmedId)
+                .ExecuteUpdateAsync(set => set.SetProperty(s => s.ConfirmedAtUtc, (DateTime?)null));
+        }
+        var sendId = await AddSendAsync();
+        var entry = Stored(email, sendId.ToString(),
+            $"[stop]({Host}/notifications/unsubscribe/{AnyToken}).", $"{Host}/notifications/unsubscribe/{AnyToken}");
+
+        await using var ctx = fixture.CreateContext();
+        Assert.Null(await Sut(ctx).RefuseAsync(entry));
+        var renewed = await Sut(ctx).RenewAsync(entry);
+
+        Assert.NotNull(renewed);
+        var unsubscribe = TokenAfter(renewed.Personalisation["body"]!, EmailLinkRedaction.UnsubscribePrefix);
+        await AssertLiveAsync(unsubscribe, confirmedId, SubscriberTokenScope.UnsubscribePage, _pageId);
+        Assert.Equal(0, await TokenCountAsync(unconfirmedId));
+    }
+
+    [Fact]
+    public async Task APageChangeEmail_ToAnUnconfirmedFollowerOnly_IsRefused()
+    {
+        var email = NewAddress();
+        var subscriberId = await AddSubscriberAsync(email);
+        await using (var seed = fixture.CreateContext())
+        {
+            await seed.Subscribers.Where(s => s.Id == subscriberId)
+                .ExecuteUpdateAsync(set => set.SetProperty(s => s.ConfirmedAtUtc, (DateTime?)null));
+        }
+        var sendId = await AddSendAsync();
+        var entry = Stored(email, sendId.ToString(),
+            $"[stop]({Host}/notifications/unsubscribe/{AnyToken}).", $"{Host}/notifications/unsubscribe/{AnyToken}");
+
+        await using var ctx = fixture.CreateContext();
+
+        Assert.Contains("no longer follows", await Sut(ctx).RefuseAsync(entry));
+    }
+
+    // A list welcome and a summary always carry an unsubscribe link, and the log masks it. Fresh
+    // links are made only for a page change, a confirmation or a welcome, so these are refused
+    // before the resend guard runs.
+    [Theory]
+    [InlineData(NotificationSendKinds.ListWelcome)]
+    [InlineData(NotificationSendKinds.DailyDigest)]
+    [InlineData(NotificationSendKinds.WeeklyDigest)]
+    public async Task AListWelcomeOrSummary_FromTheOutbox_IsRefused_AsItsLinksCannotBeMade(string kind)
+    {
+        var email = NewAddress();
+        await AddSubscriberAsync(email);
+        var sendId = Guid.NewGuid();
+        _sendIds.Add(sendId);
+        await using (var seed = fixture.CreateContext())
+        {
+            seed.NotificationSends.Add(new NotificationSend
+            {
+                Id = sendId, Kind = kind, Subject = "Sent",
+                MailingListId = kind == NotificationSendKinds.ListWelcome ? _listId : null,
+                CreatedAtUtc = DateTime.UtcNow, RecipientCount = 1
+            });
+            await seed.SaveChangesAsync();
+        }
+        var entry = Stored(email, sendId.ToString(),
+            $"[stop]({Host}/notifications/unsubscribe/{AnyToken}).", $"{Host}/notifications/unsubscribe/{AnyToken}");
+
+        await using var ctx = fixture.CreateContext();
+
+        Assert.Contains("Fresh links can be made only for", await Sut(ctx).RefuseAsync(entry));
+    }
+
     [Fact]
     public async Task APageChangeEmail_ToASignedInFollower_GetsOnlyAFreshUnsubscribeLink()
     {

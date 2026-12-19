@@ -205,8 +205,8 @@ of that route as it is now. Examples are the current key, template id and sendin
 not use the configuration of the first attempt. The new attempt is a row of its own with its own
 outcome.
 
-Every kind of email can be resent. A resend mints fresh links, by the rules of the first send.
-`IEmailLinkRenewer` makes them after the row is claimed:
+A resend mints fresh links, by the rules of the first send. `IEmailLinkRenewer` makes them after
+the row is claimed. It can make them for these kinds of email:
 
 - A page-change email gets a new unsubscribe token for the page. Where the email had a preferences
   link, it also gets a new preferences token.
@@ -246,7 +246,10 @@ A resend never sends a masked link. A resend is refused when:
     keeps its members, so a closed list does not stop a resend;
   - a daily or weekly summary: the row still follows a page of the summary, and still gets
     summaries at that frequency. A person who changed to another frequency, or to an email for
-    each change, does not get the old summary again;
+    each change, does not get the old summary again.
+
+  A list welcome or a summary from the outbox always holds a masked unsubscribe link, so the
+  renewer refuses it first. The list and summary rules are a second check;
 - the email came from a send, and the outbox still holds the row for that address as Pending,
   Sending or Sent. A resend would deliver the email twice. A Failed or Skipped row can be resent;
 - the admin is over the test-send rate limits. A resend shares these limits with the two test-send

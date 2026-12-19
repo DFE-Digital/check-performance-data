@@ -1,4 +1,4 @@
-using DfE.CheckPerformanceData.Application.Notifications;
+﻿using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.IntegrationTests.Fixtures;
 using DfE.CheckPerformanceData.Persistence.Contexts;
 using DfE.CheckPerformanceData.Persistence.Notifications;
@@ -127,7 +127,11 @@ public sealed class EmailLogSearchCapTests(PostgresFixture fixture) : IAsyncLife
     {
         await using var ctx = fixture.CreateContext();
         await ctx.Database.OpenConnectionAsync();
+        // Sequential scans and sorts are switched off, so the plan shows a scan or a sort only
+        // when no index can serve the statement. Without this, the choice between two usable
+        // indexes depends on the row counts other tests leave in the shared database.
         await ctx.Database.ExecuteSqlRawAsync("SET enable_seqscan = off");
+        await ctx.Database.ExecuteSqlRawAsync("SET enable_sort = off");
         await using var command = ctx.Database.GetDbConnection().CreateCommand();
         command.CommandText = $"EXPLAIN {statement}";
         var lines = new List<string>();

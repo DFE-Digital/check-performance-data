@@ -40,6 +40,15 @@ Dev__ToolsEnabled: true
 # The endpoint also checks Dev__ToolsEnabled and refuses Production.
 E2E__TestAdminAuthenticationEnabled: true
 
+# Test sends and resends have an allowance for each administrator and for the environment.
+# Each E2E run on a review app uses some of it as the test administrator, and the review app
+# keeps its counters between runs. The defaults stop the suite after a few runs in one day.
+# These limits let it run as often as the pull request changes. Review apps run without a
+# GOV.UK Notify key, so these test emails go to the application log and the email log only.
+NotificationAbuse__TestSendsPerUserPerWindow: 500
+NotificationAbuse__TestSendsPerUserPerDay: 2000
+NotificationAbuse__TestSendsPerEnvironmentPerDay: 5000
+
 # Review apps create real Zendesk tickets in esfa-preprod so PR deploys exercise the live
 # ticket pipeline end to end: Zendesk__UseFake=false selects the real client in the worker's
 # ticket-WRITE path (ZendeskServiceRegistration -> ZendeskService).

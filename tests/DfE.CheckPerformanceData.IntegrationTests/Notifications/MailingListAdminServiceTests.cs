@@ -94,7 +94,8 @@ public sealed class MailingListAdminServiceTests(PostgresFixture fixture) : IAsy
         Guid listId, string? organisation = "Test School", bool confirmed = true, bool suppressed = false,
         string? laestab = null, string? typeId = null, string? urn = null,
         DateTime? joinedAtUtc = null, DateTime? lastSeenAtUtc = null, string? email = null,
-        string? firstName = null, string? lastName = null, Guid? sourcePageNodeId = null)
+        string? firstName = null, string? lastName = null, Guid? sourcePageNodeId = null,
+        string? displayName = null)
     {
         var id = Guid.NewGuid();
         _subscriberIds.Add(id);
@@ -107,7 +108,8 @@ public sealed class MailingListAdminServiceTests(PostgresFixture fixture) : IAsy
             ConfirmedAtUtc = confirmed ? DateTime.UtcNow : null,
             SuppressedAtUtc = suppressed ? DateTime.UtcNow : null,
             CreatedAtUtc = DateTime.UtcNow,
-            LastSeenAtUtc = lastSeenAtUtc
+            LastSeenAtUtc = lastSeenAtUtc,
+            DisplayName = displayName
         });
         ctx.ListSubscriptions.Add(new ListSubscription
         {
@@ -328,6 +330,31 @@ public sealed class MailingListAdminServiceTests(PostgresFixture fixture) : IAsy
         var csv = Encoding.UTF8.GetString(await Sut(ctx).ExportCsvAsync(listId, new MailingListMemberFilter()));
 
         Assert.Contains("\"St Mary's, Barnet\"", csv);
+    }
+
+    // A list that collects no names shows none, and the name from DfE Sign-in is a name too. The
+    // subscriber row keeps it for the lists that do collect names.
+    [Theory]
+    [InlineData(NameCollection.None, null)]
+    [InlineData(NameCollection.Optional, "Sam Taylor")]
+    [InlineData(NameCollection.Required, "Sam Taylor")]
+    public async Task TheSignInName_IsShownAndExportedOnlyForAListThatCollectsNames(
+        NameCollection collection, string? expected)
+    {
+        var listId = await NewListAsync();
+        await using (var seed = fixture.CreateContext())
+        {
+            await seed.MailingLists.Where(l => l.Id == listId)
+                .ExecuteUpdateAsync(set => set.SetProperty(l => l.NameCollection, collection));
+        }
+        await AddMemberAsync(listId, displayName: "Sam Taylor");
+        await using var ctx = fixture.CreateContext();
+
+        var page = await Sut(ctx).GetMembersPageAsync(listId, new MailingListMemberFilter(), 1, 20);
+        var csv = Encoding.UTF8.GetString(await Sut(ctx).ExportCsvAsync(listId, new MailingListMemberFilter()));
+
+        Assert.Equal(expected, Assert.Single(page.Members).DisplayName);
+        Assert.Equal(expected is not null, csv.Contains("Sam Taylor", StringComparison.Ordinal));
     }
 
     [Fact]

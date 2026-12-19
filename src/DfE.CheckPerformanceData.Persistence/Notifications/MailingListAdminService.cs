@@ -495,7 +495,8 @@ public sealed class MailingListAdminService(
             Email = s.Subscriber.EmailNormalised,
             FirstName = s.FirstName,
             LastName = s.LastName,
-            DisplayName = s.Subscriber.DisplayName,
+            // The name from DfE Sign-in is a name too: a list that collects no names shows none.
+            DisplayName = s.MailingList.NameCollection == NameCollection.None ? null : s.Subscriber.DisplayName,
             OrganisationName = s.Subscriber.OrganisationName,
             Ukprn = s.Subscriber.Ukprn,
             OrganisationUrn = s.Subscriber.OrganisationUrn,

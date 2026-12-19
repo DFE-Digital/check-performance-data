@@ -1619,6 +1619,17 @@ public sealed class NotificationsControllerTests
         Assert.NotNull(method.GetCustomAttribute<ValidateAntiForgeryTokenAttribute>());
     }
 
+    [Fact]
+    public void SignInToJoinList_Get_SetsNoStoreOnTheRedirect()
+    {
+        var sut = Sut(signedIn: false);
+
+        sut.SignInToJoinList("ks4", SourcePage);
+
+        Assert.Single(sut.Response.Headers.CacheControl);
+        Assert.Contains("no-store", sut.Response.Headers.CacheControl.ToString());
+    }
+
     // The GET route is kept for old links. It never issues a value and never asks the identity
     // provider: it shows the join page.
     [Fact]
@@ -2679,15 +2690,14 @@ public sealed class NotificationsControllerTests
     }
 
     // Every action here can show or change a person's follows or address, so each one marks its
-    // response no-store. SignInToJoinList is the one exception: it only redirects to the join page
-    // and carries no personal data.
+    // response no-store. There is no exemption: the old sign-in link redirects to the join page,
+    // and its query string can carry the list and page the visitor came from.
     [Fact]
     public void EveryAction_IsMarkedNoStore()
     {
         var missing = typeof(NotificationsController)
             .GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
             .Where(m => m.GetCustomAttributes<HttpMethodAttribute>().Any())
-            .Where(m => m.Name != nameof(NotificationsController.SignInToJoinList))
             .Where(m => m.GetCustomAttribute<RequiresNoStoreAttribute>() is null)
             .Select(m => m.Name)
             .OrderBy(n => n)

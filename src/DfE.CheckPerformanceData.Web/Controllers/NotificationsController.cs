@@ -639,8 +639,12 @@ public sealed class NotificationsController(
     /// </summary>
     [HttpGet("lists/{listKey}/sign-in")]
     [AllowAnonymous]
-    public IActionResult SignInToJoinList(string listKey, Guid? from = null) =>
-        LocalRedirect(JoinPageUrl(listKey, from, null));
+    [RequiresNoStore]
+    public IActionResult SignInToJoinList(string listKey, Guid? from = null)
+    {
+        Response.NoStore();
+        return LocalRedirect(JoinPageUrl(listKey, from, null));
+    }
 
     private static string JoinPageUrl(string listKey, Guid? from, string? intent)
     {

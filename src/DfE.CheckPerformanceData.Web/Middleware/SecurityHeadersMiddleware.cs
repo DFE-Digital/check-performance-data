@@ -116,9 +116,9 @@ public sealed class SecurityHeadersMiddleware(
         // confirmation token — to whatever page is landed on next, because
         // strict-origin-when-cross-origin keeps path and query on same-origin navigation. A page
         // whose own query or path must never reach analytics must not hand it out on the way off
-        // it either.
+        // it either. An error page re-executed from such a page counts as that page.
         Set(context, "Referrer-Policy",
-            QueryRedaction.SuppressesThirdPartyAnalytics(context.Request.Path.Value)
+            QueryRedaction.SuppressesThirdPartyAnalytics(context)
                 ? "no-referrer"
                 : "strict-origin-when-cross-origin");
 

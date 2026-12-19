@@ -86,6 +86,52 @@ public sealed class SecurityHeadersMiddlewareTests
         Assert.Equal("no-referrer", context.Response.Headers["Referrer-Policy"]);
     }
 
+    // An exception on a token page is re-executed to the error page, and a token URL that no route
+    // matches to the 404 page. The request path is then theirs, but the address bar still holds the
+    // token, so the policy follows the original path.
+    [Theory]
+    [InlineData("error", "/notifications/unsubscribe/a-live-token")]
+    [InlineData("not-found", "/notifications/preferences/a-live-token/x")]
+    public async Task ReferrerPolicy_IsNoReferrer_OnAnErrorPageReExecutedFromATokenPath(string kind, string originalPath)
+    {
+        var context = await Run(arrange: c => ReExecute(c, kind, originalPath));
+
+        Assert.Equal("no-referrer", context.Response.Headers["Referrer-Policy"]);
+        Assert.NotEqual("strict-origin-when-cross-origin", context.Response.Headers["Referrer-Policy"].ToString());
+    }
+
+    [Theory]
+    [InlineData("error")]
+    [InlineData("not-found")]
+    public async Task ReferrerPolicy_StaysStrictOriginWhenCrossOrigin_OnAnErrorPageReExecutedFromAnOrdinaryPath(string kind)
+    {
+        var context = await Run(arrange: c => ReExecute(c, kind, "/guidance/no-such-page"));
+
+        Assert.Equal("strict-origin-when-cross-origin", context.Response.Headers["Referrer-Policy"]);
+    }
+
+    private static void ReExecute(HttpContext context, string kind, string originalPath)
+    {
+        if (kind == "error")
+        {
+            context.Request.Path = "/Home/Error";
+            context.Features.Set<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerPathFeature>(
+                new Microsoft.AspNetCore.Diagnostics.ExceptionHandlerFeature
+                {
+                    Path = originalPath, Error = new InvalidOperationException("database blip")
+                });
+        }
+        else
+        {
+            context.Request.Path = "/Home/NotFound";
+            context.Features.Set<Microsoft.AspNetCore.Diagnostics.IStatusCodeReExecuteFeature>(
+                new Microsoft.AspNetCore.Diagnostics.StatusCodeReExecuteFeature
+                {
+                    OriginalPath = originalPath, OriginalPathBase = ""
+                });
+        }
+    }
+
     [Fact]
     public async Task ReferrerPolicy_StaysStrictOriginWhenCrossOrigin_OnAnOrdinaryAdminPath()
     {

@@ -1,5 +1,4 @@
 using DfE.CheckPerformanceData.Infrastructure.Authentication;
-using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.ViewFeatures;
 
@@ -16,14 +15,8 @@ namespace DfE.CheckPerformanceData.Web.Analytics;
 public static class ThirdPartyScripts
 {
     public static bool Suppressed(HttpContext context, ITempDataDictionary? tempData) =>
-        QueryRedaction.SuppressesThirdPartyAnalytics(context.Request.Path.Value)
-        // The 404 and error pages are re-executed, so the request path is theirs, while the address
-        // bar still holds the original URL. A mangled token link or an exception on a token page
-        // must not load the scripts there either.
-        || QueryRedaction.SuppressesThirdPartyAnalytics(
-            context.Features.Get<IStatusCodeReExecuteFeature>()?.OriginalPath)
-        || QueryRedaction.SuppressesThirdPartyAnalytics(
-            context.Features.Get<IExceptionHandlerPathFeature>()?.Path)
+        // Also by the original path of a re-executed 404 or error page.
+        QueryRedaction.SuppressesThirdPartyAnalytics(context)
         || SubscriberClaimNotice.IsPending(context)
         // Peek does not mark the value as read, so the banner still shows it on this response.
         || tempData?.Peek(SubscriberClaimNotice.TempDataKey) is string { Length: > 0 };

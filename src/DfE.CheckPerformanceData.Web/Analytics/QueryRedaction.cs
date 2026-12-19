@@ -1,4 +1,6 @@
 using DfE.CheckPerformanceData.Application.Notifications;
+using Microsoft.AspNetCore.Diagnostics;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Extensions;
 using Microsoft.AspNetCore.WebUtilities;
 
@@ -87,6 +89,17 @@ public static class QueryRedaction
     // The page edit screen lists the subscribers of the page, with their email addresses.
     private const string AdminPagesPrefix = "/admin/pages/";
     private const string AdminPageEditSuffix = "/edit";
+
+    /// <summary>
+    /// <see cref="SuppressesThirdPartyAnalytics(string?)"/> for the response being written. The 404
+    /// and error pages are re-executed, so the request path is theirs, while the address bar still
+    /// holds the original URL. A mangled token link or an exception on a token page is therefore
+    /// checked by its original path too. The layouts and the security headers both use this.
+    /// </summary>
+    public static bool SuppressesThirdPartyAnalytics(HttpContext context) =>
+        SuppressesThirdPartyAnalytics(context.Request.Path.Value)
+        || SuppressesThirdPartyAnalytics(context.Features.Get<IStatusCodeReExecuteFeature>()?.OriginalPath)
+        || SuppressesThirdPartyAnalytics(context.Features.Get<IExceptionHandlerPathFeature>()?.Path);
 
     /// <summary>
     /// Whether third-party analytics (tag manager, session recording) must not run on a request to

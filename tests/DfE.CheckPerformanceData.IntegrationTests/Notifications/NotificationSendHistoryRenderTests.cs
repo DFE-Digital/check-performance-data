@@ -146,7 +146,7 @@ public sealed class NotificationSendHistoryRenderTests
     [Fact]
     public async Task Detail_WhileEmailsAreBeingSent_SaysOneCanShowAsSendingForAFewMinutes()
     {
-        const string hint = "An email can show as being sent for a few minutes while the service checks with GOV.UK Notify.";
+        const string hint = "An email can show as Sending for a few minutes while the service checks with GOV.UK Notify.";
         NotificationSendDetailViewModel Model(int inFlight) => new()
         {
             Send = Summary() with

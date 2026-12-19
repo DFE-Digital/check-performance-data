@@ -1644,7 +1644,7 @@ The email rule *List welcome* sends one email to a person when they join a maili
 
 The send history and the statistics page list every email send. Each row names its kind: *Page changed*, *List welcome*, *Daily summary* or *Weekly summary*. A summary send is not about one page, so its Page column says *Not about one page*, and the page filter does not list it. A list welcome row names the mailing list. A person who chose a daily or weekly summary does not get an email for each page change. The service holds that change for their summary. The send shows these held emails as *in a summary email*. They are not counted as *not sent*, and the *Not sent* filter does not show them. A summary send that had nothing to say for a person shows *Nothing was waiting for this summary email*.
 
-An email can show as being sent for a few minutes. This happens when the service cannot record that GOV.UK Notify took the email. The service then checks with GOV.UK Notify before it sends the email again, so the person does not get it twice.
+An email can show as *Sending* for a few minutes. This happens when the service cannot record that GOV.UK Notify took the email. The service then checks with GOV.UK Notify before it sends the email again, so the person does not get it twice.
 
 A held change waits until the next summary takes it. Until then, the send is not *Finished*, and you can stop it. This is also true when every follower chose a summary. The stop page shows these changes as *Waiting for a summary email*. Stopping the send removes the held changes that no summary has taken yet. A change that is already in a summary is not removed.
 

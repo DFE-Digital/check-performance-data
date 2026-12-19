@@ -1400,6 +1400,38 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
         Assert.All(addresses, a => Assert.DoesNotContain(a, warning, StringComparison.OrdinalIgnoreCase));
     }
 
+    private sealed class StepClock(DateTimeOffset now) : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = now;
+
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    // Each window that reaches the ceiling logs its own warning, so an operator sees every one.
+    [Fact]
+    public async Task Request_AtTheServiceWideCeiling_LogsAgainInTheNextWindow()
+    {
+        const int limit = 2;
+        var serviceWide = NewServiceWideKey();
+        var settings = new NotificationAbuseSettings { SignupsServiceWidePerWindow = limit };
+        var clock = new StepClock(new DateTimeOffset(2042, 1, 2, 9, 0, 0, TimeSpan.Zero));
+        var logger = new WarningLogger();
+        await using var ctx = fixture.CreateContext();
+        var limiter = new PrivateServiceWideLimiter(TestRateLimiter.For(ctx, clock), serviceWide);
+        var sut = Sut(ctx, settings, logger: logger, limiter: limiter);
+
+        for (var window = 0; window < 2; window++)
+        {
+            for (var i = 0; i < limit; i++)
+                await limiter.TryAcquireAsync(SignupRateLimitKeys.ServiceWide, limit, settings.SignupWindow);
+            Assert.Equal(OpenSignupOutcome.RateLimited, await sut.RequestAsync(NewAddress(), _listKey, NewClient()));
+            Assert.Equal(OpenSignupOutcome.RateLimited, await sut.RequestAsync(NewAddress(), _listKey, NewClient()));
+            clock.Now += settings.SignupWindow + TimeSpan.FromMinutes(1);
+        }
+
+        Assert.Equal(["SignupServiceWideLimitReached", "SignupServiceWideLimitReached"], logger.WarningEventNames);
+    }
+
     // ── One live confirm link at a time ─────────────────────────────────────
 
     private static Task<int> ConfirmLinkCountAsync(

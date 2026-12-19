@@ -11,8 +11,8 @@ namespace DfE.CheckPerformanceData.Persistence.Notifications;
 // The email a signed-in person gets when they start following a page. It carries the same
 // per-page unsubscribe link as a page-change email, so the person can stop it from the inbox.
 //
-// It checks at send time that the person still follows the page, then the sending switch, the
-// outbox pause, suppression and the 24 hour wait. A welcome for a page that was unfollowed in
+// It checks at send time that the person still follows the page, then suppression, the sending
+// switch, the outbox pause and the 24 hour wait. A welcome for a page that was unfollowed in
 // the meantime is dropped.
 //
 // This must never make the follow fail. The follow is already saved when this runs, so every
@@ -56,6 +56,14 @@ public sealed class PageFollowWelcomeService(
                 .AnyAsync(StillSubscribed.PageFollowOn(subscriber.EmailNormalised), cancellationToken);
             if (!stillFollowing) return;
 
+            // Address-level, like every other send: a bounce on any row for this address stops mail.
+            // This comes before the sending switch, as in the sign-up confirmation gate: a
+            // suppressed address gets no email and no "not sent" log row.
+            if (await AddressSuppression.IsSuppressedAsync(dbContext, subscriber.EmailNormalised, cancellationToken))
+            {
+                return;
+            }
+
             // The sending switch is read again on each call. When it is off, no email goes and no
             // link is minted, so no live link points at an email that was never sent. The skip
             // leaves a "not sent" row in the email log, as a mocked confirmation does.
@@ -70,12 +78,6 @@ public sealed class PageFollowWelcomeService(
             // is optional, so while the pause lasts it is skipped, not queued. Nothing is reserved
             // or minted, so the person can still get a welcome after the pause.
             if (await outbox.IsPausedAsync(cancellationToken)) return;
-
-            // Address-level, like every other send: a bounce on any row for this address stops mail.
-            if (await AddressSuppression.IsSuppressedAsync(dbContext, subscriber.EmailNormalised, cancellationToken))
-            {
-                return;
-            }
 
             // One welcome for each person and page in 24 hours, so a follow, unfollow, follow loop
             // does not send a stream of emails. The wait is reserved before the send (see

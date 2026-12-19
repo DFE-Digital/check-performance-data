@@ -322,6 +322,29 @@ public sealed class PageFollowWelcomeTests(PostgresFixture fixture) : IAsyncLife
             default!, default!, default!, default!, default);
     }
 
+    // Suppression comes before the sending switch, as in the sign-up confirmation gate: an address
+    // that must get no mail gets no "not sent" log row either.
+    [Fact]
+    public async Task Welcome_ForASuppressedAddress_WhenSendingIsOff_WritesNoLogRow()
+    {
+        await FollowAsync();
+        await using (var ctx = fixture.CreateContext())
+        {
+            await ctx.Subscribers.Where(s => s.UserSub == _userSub)
+                .ExecuteUpdateAsync(u => u
+                    .SetProperty(s => s.SuppressedAtUtc, DateTime.UtcNow)
+                    .SetProperty(s => s.SuppressionReason, "HardBounce"));
+        }
+        _notify.IsSendingEnabledAsync(Arg.Any<CancellationToken>()).Returns(false);
+
+        await SendWelcomeAsync();
+
+        await _mailer.DidNotReceiveWithAnyArgs().LogPageFollowWelcomeNotSentAsync(
+            default!, default!, default!, default, default);
+        await _mailer.DidNotReceiveWithAnyArgs().SendPageFollowWelcomeAsync(
+            default!, default!, default!, default!, default);
+    }
+
     [Fact]
     public async Task Welcome_WhenTheMailerThrows_DoesNotThrow_AndTheFollowIsKept()
     {

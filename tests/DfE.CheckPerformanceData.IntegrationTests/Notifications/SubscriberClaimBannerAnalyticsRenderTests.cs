@@ -127,6 +127,70 @@ public sealed class SubscriberClaimBannerAnalyticsRenderTests
         AssertNoThirdPartyScripts(html);
     }
 
+    // A token URL that no route matches (a mangled link, or an extra path segment) is re-executed
+    // to the 404 page, and an exception on a token page is re-executed to the error page. The
+    // request path is then the 404 or error page, but the address bar still holds the token.
+    public static TheoryData<string, string> ReExecutedTokenPaths => new()
+    {
+        { "not-found", "/notifications/preferences/a-live-token/x" },
+        { "not-found", "//notifications/unsubscribe/a-live-token" },
+        { "error", "/notifications/unsubscribe/a-live-token" },
+        { "error", "/notifications/signup/confirm/a-live-token" },
+    };
+
+    private static Func<HttpContext, ITempDataDictionary, Task> ReExecutedFrom(string kind, string originalPath) =>
+        WithSession((context, _) =>
+        {
+            if (kind == "not-found")
+            {
+                context.Features.Set<Microsoft.AspNetCore.Diagnostics.IStatusCodeReExecuteFeature>(
+                    new Microsoft.AspNetCore.Diagnostics.StatusCodeReExecuteFeature
+                    {
+                        OriginalPath = originalPath, OriginalPathBase = ""
+                    });
+            }
+            else
+            {
+                context.Features.Set<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerPathFeature>(
+                    new Microsoft.AspNetCore.Diagnostics.ExceptionHandlerFeature
+                    {
+                        Path = originalPath, Error = new InvalidOperationException("database blip")
+                    });
+            }
+            return Task.CompletedTask;
+        });
+
+    private static Task<string> RenderReExecuted(string kind, string originalPath) => kind == "not-found"
+        ? AdminPageRenderer.RenderAsync(
+            "/Views/Home/NotFound.cshtml", (object?)null, "/Home/NotFound",
+            siteAssetContent: SiteAssetsOn, configureServices: PublicLayoutServices,
+            beforeRender: ReExecutedFrom(kind, originalPath))
+        : AdminPageRenderer.RenderAsync(
+            "/Views/Shared/Error.cshtml", new DfE.CheckPerformanceData.Web.Models.ErrorViewModel(), "/Home/Error",
+            siteAssetContent: SiteAssetsOn, configureServices: PublicLayoutServices,
+            beforeRender: ReExecutedFrom(kind, originalPath));
+
+    [Theory]
+    [MemberData(nameof(ReExecutedTokenPaths))]
+    public async Task AnErrorPage_ReExecutedFromATokenPath_LoadsNoThirdPartyScript(string kind, string originalPath)
+    {
+        var html = await RenderReExecuted(kind, originalPath);
+
+        AssertNoThirdPartyScripts(html);
+    }
+
+    [Theory]
+    [InlineData("not-found")]
+    [InlineData("error")]
+    public async Task AnErrorPage_ReExecutedFromAnOrdinaryPath_StillLoadsTheScripts(string kind)
+    {
+        // The case above only means something if the token path is what switches the scripts off.
+        var html = await RenderReExecuted(kind, "/guidance/no-such-page");
+
+        Assert.Contains("googletagmanager", html);
+        Assert.Contains("/cms/custom.js", html);
+    }
+
     [Fact]
     public async Task APublicPage_WithNoNotice_StillLoadsTheScripts()
     {

@@ -39,6 +39,10 @@ services:
       # test then fails on connect. Point them at the compose db service explicitly.
       - CPD_E2E_DB=${CPD_E2E_DB:-Host=db;Port=5432;Database=cypd;Username=postgres;Password=postgres}
       - CPD_E2E_AZURE_STORAGE=${AZURE_STORAGE_CONNECTION_STRING:-DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://azurite:10000/devstoreaccount1;QueueEndpoint=http://azurite:10001/devstoreaccount1;}
+      # The email journey tests fail when this address is set and the worker does not answer. The
+      # "e2e" profile starts no worker, so "make test-e2e" sets it to "none", and those tests skip
+      # with that reason. With the profile "all" the worker answers and the tests run.
+      - CPD_E2E_WORKER_HEALTH_URL=${CPD_E2E_WORKER_HEALTH_URL:-http://rules_engine:8080/healthz/live}
       - NUGET_PACKAGES=/root/.nuget/packages
       - DOTNET_NOLOGO=1
       - DOTNET_CLI_TELEMETRY_OPTOUT=1

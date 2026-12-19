@@ -1,3 +1,5 @@
+using DfE.CheckPerformanceData.Application.Notifications;
+
 namespace DfE.CheckPerformanceData.Application.Settings;
 
 public sealed class SettingService(ISettingRepository repository) : ISettingService
@@ -70,6 +72,7 @@ public sealed class SettingService(ISettingRepository repository) : ISettingServ
     public async Task SaveAsync(string key, string? value)
     {
         _ = Require(key); // reject unknown keys before touching the store
+        CheckValue(key, value);
         await WriteAsync(key, value);
     }
 
@@ -77,14 +80,52 @@ public sealed class SettingService(ISettingRepository repository) : ISettingServ
     // Each value is treated exactly as SaveAsync treats it.
     public async Task SaveManyAsync(IReadOnlyDictionary<string, string?> values)
     {
-        foreach (var key in values.Keys)
+        foreach (var (key, value) in values)
+        {
             _ = Require(key); // reject unknown keys before touching the store
+            CheckValue(key, value);
+        }
 
         await repository.ExecuteInTransactionAsync(async () =>
         {
+            await repository.LockWritesAsync();
             foreach (var (key, value) in values)
                 await WriteAsync(key, value);
         });
+    }
+
+    public async Task<bool> SaveManyIfUnchangedAsync(
+        IReadOnlyDictionary<string, string?> expected, IReadOnlyDictionary<string, string?> values)
+    {
+        foreach (var key in expected.Keys.Concat(values.Keys))
+        {
+            _ = Require(key); // reject unknown keys before touching the store
+        }
+
+        foreach (var (key, value) in values)
+        {
+            CheckValue(key, value);
+        }
+
+        var saved = false;
+        await repository.ExecuteInTransactionAsync(async () =>
+        {
+            // The work may run again after a transient fault, so the result starts clean each time.
+            saved = false;
+            await repository.LockWritesAsync();
+            foreach (var (key, want) in expected)
+            {
+                var stored = await repository.GetValueAsync(key);
+                var current = string.IsNullOrWhiteSpace(stored) ? Require(key).DefaultValue : stored!.Trim();
+                if (!string.Equals(current, want?.Trim(), StringComparison.OrdinalIgnoreCase)) return;
+            }
+
+            foreach (var (key, value) in values)
+                await WriteAsync(key, value);
+            saved = true;
+        });
+
+        return saved;
     }
 
     private async Task WriteAsync(string key, string? value)
@@ -93,6 +134,38 @@ public sealed class SettingService(ISettingRepository repository) : ISettingServ
             await repository.DeleteAsync(key); // clearing reverts to the code-declared default
         else
             await repository.UpsertAsync(key, value.Trim());
+    }
+
+    // Settings with a fixed range refuse a value outside it. A blank value is always allowed: it
+    // restores the default.
+    private static void CheckValue(string key, string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return;
+        var trimmed = value.Trim();
+
+        if (key == SettingKeys.NotificationsDigestHour
+            && !(int.TryParse(trimmed, out var hour) && DigestSchedule.IsHourValid(hour)))
+            throw new SettingValueException(key, "Enter a whole number from 0 to 23 for the hour");
+
+        if (key == SettingKeys.NotificationsDigestWeekday
+            && !(int.TryParse(trimmed, out var weekday) && DigestSchedule.IsWeekdayValid(weekday)))
+            throw new SettingValueException(key, "Enter a whole number from 1 (Monday) to 7 (Sunday) for the day");
+
+        // Below these values the purge jobs delete nothing, so the data would be kept for ever.
+        if (key == SettingKeys.NotificationsSendRecipientRetentionDays
+            && !(int.TryParse(trimmed, out var recipientDays) && recipientDays >= NotificationRetention.SendRecipientLeastDays))
+            throw new SettingValueException(key,
+                $"Enter a whole number of days, {NotificationRetention.SendRecipientLeastDays} or more");
+
+        if (key == SettingKeys.NotificationsHistoryRetentionDays
+            && !(int.TryParse(trimmed, out var historyDays) && historyDays >= NotificationRetention.HistoryLeastDays))
+            throw new SettingValueException(key,
+                $"Enter a whole number of days, {NotificationRetention.HistoryLeastDays} or more");
+
+        if (key == SettingKeys.NotificationsEmailLogRetentionDays
+            && !(int.TryParse(trimmed, out var logDays) && logDays >= NotificationRetention.EmailLogLeastDays))
+            throw new SettingValueException(key,
+                $"Enter a whole number of days, {NotificationRetention.EmailLogLeastDays} or more");
     }
 
     private static SettingDefinition Require(string key) =>

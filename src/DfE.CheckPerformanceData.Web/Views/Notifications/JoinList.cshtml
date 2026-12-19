@@ -1,0 +1,233 @@
+@model DfE.CheckPerformanceData.Web.Models.Notifications.JoinListViewModel
+@using DfE.CheckPerformanceData.Application.Notifications
+@{
+    // The same words as the page's one h1.
+    ViewData["Title"] = Model.ListName is not null ? $"Get emails about {Model.ListName}"
+        : Model.IsClosed ? "This mailing list is closed"
+        : "This mailing list is not available";
+    var invalid = Model.Outcome == OpenSignupOutcome.InvalidAddress;
+    var limited = Model.Outcome == OpenSignupOutcome.RateLimited;
+    var invalidName = Model.Outcome == OpenSignupOutcome.InvalidName;
+    ViewData["HasError"] = invalid || limited || invalidName;
+    var firstNameError = Model.NameErrors.FirstOrDefault(e => e.Field == "FirstName")?.Message;
+    var lastNameError = Model.NameErrors.FirstOrDefault(e => e.Field == "LastName")?.Message;
+    // The sign-in button is a POST that carries the page that offers the list. The POST issues the
+    // one-time value, so the return from sign-in can join without asking again.
+    var signInAction = $"/notifications/lists/{Uri.EscapeDataString(Model.ListKey)}/sign-in";
+}
+<div class="govuk-grid-row">
+    <div class="govuk-grid-column-two-thirds">
+        @if (Model.ListName is null)
+        {
+            @if (Model.IsClosed)
+            {
+                <h1 class="govuk-heading-xl">This mailing list is closed</h1>
+                <p class="govuk-body">It is not taking new sign-ups.</p>
+            }
+            else if (Model.NotOffered)
+            {
+                <h1 class="govuk-heading-xl">This mailing list is not available</h1>
+                <p class="govuk-body">Use the sign-up button on the page that offers this mailing list.</p>
+            }
+            else
+            {
+                <h1 class="govuk-heading-xl">This mailing list is not available</h1>
+                <p class="govuk-body">The mailing list you tried to join does not exist.</p>
+            }
+        }
+        else
+        {
+            @if (invalid || limited || invalidName)
+            {
+                @* GDS error summary: focusable, first thing in the main area, and its link moves
+                   focus to the field the error is about. *@
+                <div class="govuk-error-summary" data-module="govuk-error-summary">
+                    <div role="alert">
+                        <h2 class="govuk-error-summary__title">There is a problem</h2>
+                        <div class="govuk-error-summary__body">
+                            <ul class="govuk-list govuk-error-summary__list">
+                                @if (invalid)
+                                {
+                                    <li><a href="#email">Enter an email address in the correct format, like name@@example.com</a></li>
+                                }
+                                else if (limited)
+                                {
+                                    @* Deliberately vague about the limit. Naming the threshold would
+                                       tell somebody probing it exactly how to stay under it. *@
+                                    <li><a href="#email">You have tried this too many times. Try again later.</a></li>
+                                }
+                                else
+                                {
+                                    @if (firstNameError is not null) { <li><a href="#firstName">@firstNameError</a></li> }
+                                    @if (lastNameError is not null) { <li><a href="#lastName">@lastNameError</a></li> }
+                                }
+                            </ul>
+                        </div>
+                    </div>
+                </div>
+            }
+
+            <h1 class="govuk-heading-xl">Get emails about @Model.ListName</h1>
+
+            @if (Model.SignInOnly)
+            {
+                <p class="govuk-body">
+                    You need to sign in with DfE Sign-in to join this mailing list. We will send the
+                    emails to the address on your DfE Sign-in account.
+                </p>
+                <form method="post" action="@signInAction">
+                    @Html.AntiForgeryToken()
+                    @if (Model.From is { } signInFrom)
+                    {
+                        <input type="hidden" name="from" value="@signInFrom" />
+                    }
+                    <button type="submit" class="govuk-button" data-module="govuk-button">
+                        Sign in to join this list
+                    </button>
+                </form>
+            }
+            else if (Model.ConfirmJoin)
+            {
+                @* A signed-in visitor joins only when they ask to. A link from another site can
+                   open this page, so the join is a POST with an antiforgery token. *@
+                <p class="govuk-body">
+                    We will send these emails to @Model.Email, the address on your DfE Sign-in account.
+                </p>
+
+                <form method="post" action="/notifications/list/join">
+                    @Html.AntiForgeryToken()
+                    <input type="hidden" name="listKey" value="@Model.ListKey" />
+                    @if (Model.From is { } joinFrom)
+                    {
+                        <input type="hidden" name="from" value="@joinFrom" />
+                    }
+                    <button type="submit" class="govuk-button" data-module="govuk-button">
+                        Join this list
+                    </button>
+                </form>
+            }
+            else if (Model.IsSignedIn)
+            {
+                <p class="govuk-body">
+                    We will send these emails to the address on your DfE Sign-in account.
+                </p>
+
+                <form method="post" action="/notifications/lists/@Model.ListKey/join-names">
+                    @Html.AntiForgeryToken()
+                    @if (Model.From is { } namesFrom)
+                    {
+                        <input type="hidden" name="from" value="@namesFrom" />
+                    }
+                    <div class="govuk-form-group @(firstNameError is not null ? "govuk-form-group--error" : null)">
+                        <label class="govuk-label" for="firstName">First name</label>
+                        @if (firstNameError is not null)
+                        {
+                            <p id="firstName-error" class="govuk-error-message">
+                                <span class="govuk-visually-hidden">Error:</span> @firstNameError
+                            </p>
+                        }
+                        <input class="govuk-input @(firstNameError is not null ? "govuk-input--error" : null)"
+                               id="firstName" name="firstName" type="text" spellcheck="false"
+                               autocomplete="given-name" value="@Model.FirstName"
+                               aria-describedby="@(firstNameError is not null ? "firstName-error" : null)" />
+                    </div>
+                    <div class="govuk-form-group @(lastNameError is not null ? "govuk-form-group--error" : null)">
+                        <label class="govuk-label" for="lastName">Last name</label>
+                        @if (lastNameError is not null)
+                        {
+                            <p id="lastName-error" class="govuk-error-message">
+                                <span class="govuk-visually-hidden">Error:</span> @lastNameError
+                            </p>
+                        }
+                        <input class="govuk-input @(lastNameError is not null ? "govuk-input--error" : null)"
+                               id="lastName" name="lastName" type="text" spellcheck="false"
+                               autocomplete="family-name" value="@Model.LastName"
+                               aria-describedby="@(lastNameError is not null ? "lastName-error" : null)" />
+                    </div>
+                    <button type="submit" class="govuk-button" data-module="govuk-button">
+                        Continue
+                    </button>
+                </form>
+            }
+            else
+            {
+                <p class="govuk-body">
+                    We will send you an email to confirm your address. You will not be added to the
+                    mailing list until you follow the link in it.
+                </p>
+
+                <form method="post" action="/notifications/lists/@Model.ListKey/join">
+                    @Html.AntiForgeryToken()
+                    @if (Model.From is { } from)
+                    {
+                        <input type="hidden" name="from" value="@from" />
+                    }
+                    @if (Model.NameCollection != NameCollection.None)
+                    {
+                        var optionalSuffix = Model.NameCollection == NameCollection.Optional ? " (optional)" : "";
+                        <div class="govuk-form-group @(firstNameError is not null ? "govuk-form-group--error" : null)">
+                            <label class="govuk-label" for="firstName">First name@(optionalSuffix)</label>
+                            @if (firstNameError is not null)
+                            {
+                                <p id="firstName-error" class="govuk-error-message">
+                                    <span class="govuk-visually-hidden">Error:</span> @firstNameError
+                                </p>
+                            }
+                            <input class="govuk-input @(firstNameError is not null ? "govuk-input--error" : null)"
+                                   id="firstName" name="firstName" type="text" spellcheck="false"
+                                   autocomplete="given-name" value="@Model.FirstName"
+                                   aria-describedby="@(firstNameError is not null ? "firstName-error" : null)" />
+                        </div>
+                        <div class="govuk-form-group @(lastNameError is not null ? "govuk-form-group--error" : null)">
+                            <label class="govuk-label" for="lastName">Last name@(optionalSuffix)</label>
+                            @if (lastNameError is not null)
+                            {
+                                <p id="lastName-error" class="govuk-error-message">
+                                    <span class="govuk-visually-hidden">Error:</span> @lastNameError
+                                </p>
+                            }
+                            <input class="govuk-input @(lastNameError is not null ? "govuk-input--error" : null)"
+                                   id="lastName" name="lastName" type="text" spellcheck="false"
+                                   autocomplete="family-name" value="@Model.LastName"
+                                   aria-describedby="@(lastNameError is not null ? "lastName-error" : null)" />
+                        </div>
+                    }
+                    <div class="govuk-form-group @(invalid || limited ? "govuk-form-group--error" : null)">
+                        <label class="govuk-label" for="email">Email address</label>
+                        @if (invalid)
+                        {
+                            <p id="email-error" class="govuk-error-message">
+                                <span class="govuk-visually-hidden">Error:</span>
+                                Enter an email address in the correct format, like name@@example.com
+                            </p>
+                        }
+                        else if (limited)
+                        {
+                            <p id="email-limit-error" class="govuk-error-message">
+                                <span class="govuk-visually-hidden">Error:</span>
+                                You have tried this too many times. Try again later.
+                            </p>
+                        }
+                        <input class="govuk-input @(invalid || limited ? "govuk-input--error" : null)"
+                               id="email" name="email" type="email" spellcheck="false"
+                               autocomplete="email" value="@Model.Email"
+                               aria-describedby="@(invalid ? "email-error" : limited ? "email-limit-error" : null)" />
+                    </div>
+                    <partial name="~/Views/Notifications/_SpamTrap.cshtml" />
+                    <div class="govuk-button-group">
+                        <button type="submit" class="govuk-button" data-module="govuk-button">
+                            Continue
+                        </button>
+                        @* The same form, sent to the sign-in route. The address is not used there. *@
+                        <button type="submit" class="govuk-button govuk-button--secondary" data-module="govuk-button"
+                                formaction="@signInAction" formnovalidate>Sign in instead</button>
+                    </div>
+                </form>
+            }
+
+            <p class="govuk-body">
+                Read the <a class="govuk-link" href="/privacy">privacy notice</a> to see how we use your details.
+            </p>
+        }
+    </div>
+</div>

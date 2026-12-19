@@ -70,6 +70,30 @@ public sealed class SecurityHeadersMiddlewareTests
         Assert.Equal("strict-origin-when-cross-origin", context.Response.Headers["Referrer-Policy"]);
     }
 
+    // A page whose own query string or path carries something personal — a search term, a live
+    // confirmation token — must not hand the same thing to the next page's referrer either.
+    [Theory]
+    [InlineData("/admin/notifications/subscribers")]
+    [InlineData("/notifications/confirm/abc123")]
+    [InlineData("/notifications/preferences/abc123")]
+    [InlineData("/notifications/unsubscribe/abc123")]
+    [InlineData("/notifications/confirmed")]
+    [InlineData("/admin/pages/3f2b8c1e-5a4d-4e7b-9c10-2d6e8f0a1b3c/edit")]
+    public async Task ReferrerPolicy_IsNoReferrer_OnPathsThatSuppressThirdPartyAnalytics(string path)
+    {
+        var context = await Run(arrange: c => c.Request.Path = path);
+
+        Assert.Equal("no-referrer", context.Response.Headers["Referrer-Policy"]);
+    }
+
+    [Fact]
+    public async Task ReferrerPolicy_StaysStrictOriginWhenCrossOrigin_OnAnOrdinaryAdminPath()
+    {
+        var context = await Run(arrange: c => c.Request.Path = "/admin/pages");
+
+        Assert.Equal("strict-origin-when-cross-origin", context.Response.Headers["Referrer-Policy"]);
+    }
+
     // The service needs none of these, and denying them costs nothing.
     [Theory]
     [InlineData("camera=()")]

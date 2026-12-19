@@ -125,6 +125,29 @@ public sealed class ContentTemplateRenderTests
     }
 
     [Fact]
+    public async Task ShowsTheSuccessBanner_WhenANotificationMessageIsWaiting()
+    {
+        var model = new RenderedPageViewModel { Title = "Followed", PageType = "content", Content = [], Nav = [] };
+
+        var html = await RenderContentViewAsync(model, notificationBanner: "You now follow this page.");
+
+        Assert.Contains("govuk-notification-banner--success", html);
+        Assert.Contains("role=\"alert\"", html);
+        Assert.Contains("You now follow this page.", html);
+        Assert.Equal(1, html.Split("You now follow this page.").Length - 1);
+    }
+
+    [Fact]
+    public async Task ShowsNoSuccessBanner_WhenNoNotificationMessageIsWaiting()
+    {
+        var model = new RenderedPageViewModel { Title = "Plain", PageType = "content", Content = [], Nav = [] };
+
+        var html = await RenderContentViewAsync(model);
+
+        Assert.DoesNotContain("govuk-notification-banner--success", html);
+    }
+
+    [Fact]
     public async Task RendersPreviewBanner_WhenIsPreviewTrue()
     {
         var model = new RenderedPageViewModel
@@ -213,7 +236,7 @@ public sealed class ContentTemplateRenderTests
     // Spins up a minimal MVC host to obtain a wired view engine, then renders
     // Views/Page/Content.cshtml with isMainPage:false (bypasses _ViewStart / layout lookup).
     private async Task<string> RenderContentViewAsync(
-        RenderedPageViewModel model, IReadOnlyList<HomeBannerDto>? banners = null)
+        RenderedPageViewModel model, IReadOnlyList<HomeBannerDto>? banners = null, string? notificationBanner = null)
     {
         using var host = await new HostBuilder()
             .ConfigureWebHost(web =>
@@ -258,6 +281,7 @@ public sealed class ContentTemplateRenderTests
             Model = model
         };
         var tempData = new TempDataDictionary(httpContext, tempDataProvider);
+        if (notificationBanner is not null) tempData["NotificationBanner"] = notificationBanner;
 
         await using var writer      = new StringWriter();
         var viewContext = new ViewContext(

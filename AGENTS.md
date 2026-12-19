@@ -97,6 +97,8 @@ and the [OWASP Top 10 (2025)](https://owasp.org/Top10/). Each rule below applies
   for the View logs page only. Do not add another log sink that writes to the database. Add a
   new high-volume or derived entity to the skip list in
   `PortalDbContext.CollectAuditEntries`. A table that grows without limit needs a retention job.
+  The notification tables follow these rules: `docs/adrs/0007-notification-outbox.md` lists their
+  audit exclusions and the retention of each table. Read it before you change either.
 
 ### Secure by Design in each change
 
@@ -136,7 +138,7 @@ Clean (onion) architecture, six projects:
 | Persistence | EF Core `PortalDbContext`, repositories, entity configurations, seeders |
 | Infrastructure | Authentication (DfE Sign-in or fake dev auth), HTTP clients, blob clients |
 | Web | Controllers and Razor views |
-| RulesEngineWorker | Background worker that reads the PostgreSQL queue and creates Zendesk tickets |
+| RulesEngineWorker | Background worker. It reads the PostgreSQL queue and creates Zendesk tickets. It also drains the notification outbox, gathers the daily and weekly summaries, reconciles delivery status with GOV.UK Notify, and runs the retention jobs (`Maintenance/`). See `docs/adrs/0007-notification-outbox.md`. |
 
 Each layer registers its dependencies in its own `DependencyManager.cs`, called from
 `Program.cs`.
@@ -182,6 +184,13 @@ Results enquiries and 16-19 windows: `docs/technical/journeys/results-enquiry.md
 - **Never edit a migration that may have run anywhere.** EF tracks migrations by id, not by
   content. Add a new migration. To repair a schema that has drifted, make the new migration
   idempotent (for example `ADD COLUMN IF NOT EXISTS`).
+- **Seed a `timestamptz` column with `now()`, not `now()::timestamp`.** The cast drops the time
+  zone, so a session that is not in UTC shifts the stored time. Some older seed migrations use the
+  cast. Do not copy them.
+- **Some migrations cannot be rolled back without losing data.** The `Down` of
+  `AddEmailTemplatePublishWindows` keeps only the version that is live now. The windows that have
+  ended are lost, and applying the migration again can then stop with an error. To go back past
+  it, restore the database from a backup.
 - **Get every blob path from `CheckingExerciseBlobPaths`.** Do not build a path by hand. A
   prefix is a kebab-case slug, never an enum's `ToString()`. There is no default case: a new
   exercise type with no prefix throws.
@@ -235,7 +244,11 @@ When the code cannot decide, it shows nothing and allows no action:
 
 - **A content block is written once per key.** `IContentBlockService.EnsureAsync` writes
   `defaultHtml` only when no block exists. To change content that is already seeded, use a new
-  key.
+  key, or add a migration that deletes the block only where no admin edited it (the block has one
+  version). A new key leaves an admin's edits behind unseen. The privacy notice uses the
+  migration.
+- **Text inside a `defaultHtml` string is page text.** A Razor comment (`@* *@`) inside the
+  string is not a comment. It is seeded and shown to every visitor. Put notes outside the string.
 - **Question flow files ship in the image.** They are
   `Web/Data/QuestionFlows/{WhatToChange}_{CheckingWindowType}.json`. Nothing writes them at run
   time. A change type appears for a window type only when its flow file exists.

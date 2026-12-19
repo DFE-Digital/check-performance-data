@@ -1,4 +1,5 @@
 using DfE.CheckPerformanceData.Infrastructure.DfeSignInApiClient;
+using DfE.CheckPerformanceData.Web.Analytics;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
@@ -110,7 +111,17 @@ public sealed class SecurityHeadersMiddleware(
             : "Content-Security-Policy";
         Set(context, cspHeader, BuildContentSecurityPolicy(nonce));
         Set(context, "X-Content-Type-Options", "nosniff");
-        Set(context, "Referrer-Policy", "strict-origin-when-cross-origin");
+
+        // The default leaks the full same-origin URL — an address in a search query, a live
+        // confirmation token — to whatever page is landed on next, because
+        // strict-origin-when-cross-origin keeps path and query on same-origin navigation. A page
+        // whose own query or path must never reach analytics must not hand it out on the way off
+        // it either.
+        Set(context, "Referrer-Policy",
+            QueryRedaction.SuppressesThirdPartyAnalytics(context.Request.Path.Value)
+                ? "no-referrer"
+                : "strict-origin-when-cross-origin");
+
         Set(context, "Permissions-Policy", PermissionsPolicy);
 
         if (!environment.IsProduction())

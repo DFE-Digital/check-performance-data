@@ -10,11 +10,17 @@ cumulative filters, 20 rows a page, and a CSV export of the filtered set.
   per tracked entity change: `EntityType` is the CLR type name, `EntityId` the primary key,
   `UserId` the DfE Sign-In subject (`system` outside a request, `rules-engine-worker` in the
   worker). Excluded as telemetry or bulk-derived data: queue metrics, search events and hit rows,
-  organisation logins, the egress learner rows, `EgressRunOutput` and `AppLog`. Any "App log /
-  Insert" rows already in the table stay until someone removes them.
+  organisation logins, the egress learner rows, `EgressRunOutput`, `AppLog`, the notification send
+  and recipient rows, and `SubscriberToken` rows (each page-change email mints one or two, and the
+  send's own `Queue` row is the record). Any "App log / Insert" rows already in the table stay
+  until someone removes them.
 - **Deliberate rows** written by hand: `ContentBundle/Import`, `DlqMessage/…` (redrive, purge,
   full-payload view), `SearchSession/SearchSessionDelete`, `SearchAnalyticsSink/…`, rules-config
   actions, and the two egress rows below.
+- **Page follower list names.** `Page/RenameFollowerList` is written when an admin sets or clears
+  the name of a page's follower list. `EntityId` is the page id. `OldValues` holds `listName`.
+  `NewValues` holds `listName` (null when the list goes back to its default) and `isDefault`.
+  `PageFollowerList` rows are not in the generic capture, because this row is the record.
 - **Media library.** The generic capture records uploads, replaces, metadata edits and deletes as
   `MediaAsset` and `MediaAssetVersion` `Insert`/`Update`/`Delete` rows. `MediaUsage` rows are
   excluded: they come from page content and are written again on every page-version save, and the
@@ -139,6 +145,31 @@ Entity id,Checking window,Output types,Status`. No cap; rows stream straight to 
   `AuditLogRow` has no payload member. The export shows a window-admin row's exercise in the
   Action column, as `ClosedEarly (PupilData)` or `RequestsSentAutomatically (PupilData)`, and the extension
   actions the same way.
+- Subscriber rows are audited without their personal data: the address, display name, sign-in
+  subject id, names given on a mailing list, and the organisation snapshot (name, URN, UKPRN,
+  LAESTAB) are replaced by a fixed marker in `OldValues`/`NewValues`, while `ChangedColumns` still
+  names which column changed. The audit trail is immutable, so erasing a subscriber cannot remove
+  anything from it.
+- When a person signs in and takes over the anonymous subscriber row for their address, the
+  service writes one `ClaimSubscriber` audit entry for that row. The actor is the person's own
+  sign-in subject. The entry holds the row id only, with no address.
+- The email log (`/admin/notifications/email-log`) is separate from the audit trail and holds
+  recipient addresses and the content of every email the service tries to send. The token in each
+  confirm, preferences and unsubscribe link is stored masked, so the log holds no live link. It is visible only
+  to holders of the `email-log` section (administrators by default), its rows are deleted once they
+  are older than `Notifications:EmailLogRetentionDays` (default 90), and erasing a subscriber
+  deletes every row for their address. The erasure's audit entry carries only the count. An admin
+  who deletes one row writes a `Delete` audit entry for `EmailLogEntry`. It holds the template key,
+  the masked address, the time the row was written and its outcome, but no content.
+- The daily unconfirmed sign-up purge writes one `PurgeUnconfirmed` audit entry per run that deletes
+  anything. It carries counts and the cutoff time only. The two settings that control it are audited
+  like any other setting.
+- Two traces of a subscriber remain after erasure and are accepted: the erased rows' ids, which
+  stay in audit entries and in the request path of logged requests; and, where email sending is
+  mocked or faked, the recipient's **domain** in the log line `To: ***@<domain>`. Log inserts are
+  themselves audited, so that domain reaches `AuditEntries`. A domain on its own can identify a
+  person (a small organisation or a personal domain), so this belongs in the service's data
+  protection impact assessment and record of processing.
 
 ## Known limits
 

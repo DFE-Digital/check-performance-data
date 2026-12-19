@@ -265,7 +265,7 @@ Tests are grouped by folder and scoped with `--filter "FullyQualifiedName~..."`:
 | `Wiki/` | Content blocks, search pagination, GOV.UK assets, health check. The name is from the old wiki; the tests are current. |
 | `Pages/` | Journey autocomplete test and the `RequestSubmissionPage` page object |
 
-Three xUnit collections share one `PlaywrightFixture`: `E2E` (browser tests), `Http` (pure-HTTP tests, which run beside the browser tests) and `Isolated` (one class that must not run beside others).
+Three xUnit collections share one `PlaywrightFixture`: `E2E` (browser tests), `Http` (pure-HTTP tests, which run beside the browser tests) and `Isolated` (classes that must not run beside others, one at a time).
 
 Category traits describe behaviour, not grouping:
 
@@ -312,7 +312,65 @@ Rules:
 - A test class removes what it made in `IAsyncLifetime.DisposeAsync` where a delete route exists (for example `TryDeletePageAsync`, `MediaSeedHelpers.DeleteAsync`). Content blocks have no delete route, so they stay. The `e2e-` prefix keeps them apart from real content.
 - The journey tests read the dev seed data (Kingsmead and its pupils). See [dev-seed-data.md](../local-development/dev-seed-data.md).
 
-The admin **rules-editor** tests are the one exception to per-test seeding. The rules they render come from the `rules-config` blobs (`rules.json` / `country-languages.json`), not from an HTTP seed. The web app self-seeds these from its image-bundled seed copies during startup seeding (it runs as `Development` in the harness), so bringing up `web` is enough — no per-test or extra compose step is needed. (When the rules-engine worker is also run locally, the `azurite_init` one-shot seeds the same blobs for it; the E2E stack doesn't run the worker.)
+The admin **rules-editor** tests are the one exception to per-test seeding. The rules they render come from the `rules-config` blobs (`rules.json` / `country-languages.json`), not from an HTTP seed. The web app self-seeds these from its image-bundled seed copies during startup seeding (it runs as `Development` in the harness), so bringing up `web` is enough — no per-test or extra compose step is needed. (When the rules-engine worker also runs, the `azurite_init` one-shot seeds the same blobs for it. The `e2e` profile does not start the worker. Only [the email journey that sends](#the-email-journey-that-sends) needs it.)
+
+## The email journey that sends
+
+`ContentPages/FollowPublishAndUnsubscribeJourneyE2ETests` is the one test that sends a real
+page-change email through the worker. It uses the links that the email received, never a token
+from the database:
+
+1. A visitor who is not signed in follows a page and confirms with the link from the email.
+2. An administrator turns sending on, publishes the page and notifies its followers.
+3. The test waits until the recipient row is `Sent`. The worker's outbox sends it.
+4. The visitor opens the preferences link from the email.
+5. The test posts the one-click unsubscribe link from the email header, as a mail client does.
+6. The test checks that the follow is gone.
+
+Two more journeys send through the worker in the same way and follow each link in their email:
+
+- `ContentPages/DailySummaryJourneyE2ETests`: a visitor chooses a daily summary on the preferences
+  page. An administrator publishes and notifies, and the change is held. The test then runs the
+  daily gather now with `POST /dev/notify/digest?cadence=Daily`. It follows the page link, the
+  preferences link and the unsubscribe link in the summary, and posts the one-click link.
+- `ContentPages/ListWelcomeJourneyE2ETests`: a visitor joins a mailing list and gets the welcome. The
+  test opens the leave link, posts the one-click link, and checks that the visitor left the list.
+
+A worker that answers its health check with a status other than 2xx fails these two tests.
+
+The test reads each link from `GET /dev/notify/emails?address=`. That endpoint returns the emails
+that the console fake received for a `.test` address, newest first. See "The development capture"
+in [notify-configuration.md](../local-development/notify-configuration.md).
+
+The test needs more of the stack than the other tests. It checks these parts in this order:
+
+1. The test process must reach the app's database (`CPD_E2E_DB`, or `localhost:5432`). When it
+   cannot, the test skips with that reason. The CI workflow runs the suite against a deployed
+   review app, and the runner cannot reach the database of the review app. So these journeys skip
+   in CI, and the workflow names them in a warning and in the job summary.
+2. The web app and the worker both need `Dev:ToolsEnabled` and `Notify:UseFake`. Without them,
+   `/dev/notify/emails` answers 404 and the test skips with that reason.
+3. `CPD_E2E_WORKER_HEALTH_URL` tells the test about the worker. The outbox runs in the worker, so
+   no email goes without it.
+   - `none` means that the stack starts no worker. The test skips with that reason.
+     `make test-e2e` sets this value, because the `e2e` compose profile does not start the worker.
+   - An address: the test calls it. When nothing answers, the test fails, because a worker is
+     expected. When the worker answers with a status other than 2xx, the test fails. The compose
+     runner uses the liveness address of the worker when the variable is not given.
+   - When the variable is not set, the test does not check the worker, and runs. This applies to
+     a run on the host, such as `make test-e2e-fast`, and to the CI run.
+
+To run these journeys on a local stack, start the stack with `--profile all`, so that the worker
+runs. Then start the compose runner (the `e2e-tests` service) without
+`CPD_E2E_WORKER_HEALTH_URL=none`.
+
+When the test runs, a worker that does not send the email within two minutes fails the test.
+
+- When `CPD_E2E_LINK_BASE_URL` is set, each link in the email must start with it. The test follows
+  each link on `CPD_E2E_BASE_URL`, because the runner can reach the stack by another name.
+
+The test changes the global sending setting and puts it back at the end. For this reason it is in
+the `Isolated` collection. It can wait up to two minutes for the outbox, so it has the `Slow` trait.
 
 ## Auth state in tests
 

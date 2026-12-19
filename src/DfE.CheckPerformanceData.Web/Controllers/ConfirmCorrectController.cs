@@ -45,6 +45,7 @@ public sealed class ConfirmCorrectController(
     }
 
     [HttpPost]
+    [ValidateAntiForgeryToken]
     public async Task<IActionResult> Confirm(Guid windowId)
     {
         var window = await service.GetCheckingWindowAsync(windowId);

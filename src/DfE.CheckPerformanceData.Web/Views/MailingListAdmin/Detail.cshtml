@@ -1,0 +1,354 @@
+@using DfE.CheckPerformanceData.Application.Notifications
+@using DfE.CheckPerformanceData.Web.Models.Notifications
+@model MailingListDetailViewModel
+@{
+    ViewData["Title"] = Model.Summary.Name;
+    // These filter errors live on the view model rather than ModelState, so the shared layout's
+    // automatic "Error: " title prefix needs telling explicitly — the same convention as the
+    // email template admin views.
+    ViewData["HasError"] = Model.Errors.Count > 0;
+    var detailPath = $"/admin/notifications/lists/{Model.Summary.Key}";
+    var flash = TempData["MailingListsResult"] as string;
+
+    string? ErrorFor(string field) => Model.Errors.FirstOrDefault(e => e.Field == field)?.Message;
+    var statusValue = string.IsNullOrWhiteSpace(Model.Query.Status) ? "mailable" : Model.Query.Status.Trim().ToLowerInvariant();
+
+    bool IsSelected(string? current, string value) =>
+        string.Equals(string.IsNullOrWhiteSpace(current) ? null : current.Trim(), value, StringComparison.OrdinalIgnoreCase);
+}
+
+@section BackLink {
+    <a href="/admin/notifications/lists" class="govuk-back-link">Back to mailing lists</a>
+}
+
+@section PageBanner {
+    @if (!string.IsNullOrEmpty(flash))
+    {
+        <div class="govuk-notification-banner govuk-notification-banner--success" role="alert"
+             aria-labelledby="mailing-list-flash-title" data-module="govuk-notification-banner">
+            <div class="govuk-notification-banner__header">
+                <h2 class="govuk-notification-banner__title" id="mailing-list-flash-title">Success</h2>
+            </div>
+            <div class="govuk-notification-banner__content">
+                <p class="govuk-notification-banner__heading">@flash</p>
+            </div>
+        </div>
+    }
+}
+
+@if (Model.Errors.Count > 0)
+{
+    <div class="govuk-error-summary" data-module="govuk-error-summary">
+        <div role="alert">
+            <h2 class="govuk-error-summary__title">There is a problem</h2>
+            <div class="govuk-error-summary__body">
+                <ul class="govuk-list govuk-error-summary__list">
+                    @foreach (var error in Model.Errors)
+                    {
+                        <li><a href="#@error.Field">@error.Message</a></li>
+                    }
+                </ul>
+            </div>
+        </div>
+    </div>
+}
+
+<span class="govuk-caption-l">Mailing list</span>
+<h1 class="govuk-heading-l">
+    @Model.Summary.Name
+    @if (Model.Summary.IsActive)
+    {
+        <strong class="govuk-tag govuk-tag--green">Open</strong>
+    }
+    else
+    {
+        <strong class="govuk-tag govuk-tag--grey">Closed</strong>
+    }
+</h1>
+
+<dl class="govuk-summary-list">
+    <div class="govuk-summary-list__row">
+        <dt class="govuk-summary-list__key">Name</dt>
+        <dd class="govuk-summary-list__value">@Model.Summary.Name</dd>
+        <dd class="govuk-summary-list__actions">
+            <a class="govuk-link" href="@detailPath/edit">Change<span class="govuk-visually-hidden"> name</span></a>
+        </dd>
+    </div>
+    <div class="govuk-summary-list__row">
+        <dt class="govuk-summary-list__key">Key</dt>
+        <dd class="govuk-summary-list__value"><code>@Model.Summary.Key</code></dd>
+    </div>
+    <div class="govuk-summary-list__row">
+        <dt class="govuk-summary-list__key">Description</dt>
+        <dd class="govuk-summary-list__value">@(Model.Summary.Description ?? "None")</dd>
+        <dd class="govuk-summary-list__actions">
+            <a class="govuk-link" href="@detailPath/edit">Change<span class="govuk-visually-hidden"> description</span></a>
+        </dd>
+    </div>
+    <div class="govuk-summary-list__row">
+        <dt class="govuk-summary-list__key">Members</dt>
+        <dd class="govuk-summary-list__value">@Model.Summary.TotalMembers</dd>
+    </div>
+    <div class="govuk-summary-list__row">
+        <dt class="govuk-summary-list__key">Created</dt>
+        <dd class="govuk-summary-list__value">@Model.Summary.CreatedAtUtc.ToString("d MMMM yyyy")</dd>
+    </div>
+</dl>
+
+<div class="govuk-button-group">
+    @if (Model.Summary.IsActive)
+    {
+        <a class="govuk-button govuk-button--secondary" role="button" draggable="false" data-module="govuk-button" href="@detailPath/close">Close list</a>
+    }
+    else
+    {
+        <form method="post" action="@detailPath/reopen">
+            @Html.AntiForgeryToken()
+            <button class="govuk-button govuk-button--secondary" data-module="govuk-button" type="submit">Reopen list</button>
+        </form>
+    }
+    <a class="govuk-button govuk-button--warning" role="button" draggable="false" data-module="govuk-button" href="@detailPath/delete">Delete list</a>
+</div>
+
+@{
+    var statusError = ErrorFor("status");
+    var qError = ErrorFor("q");
+    var fromError = ErrorFor("from");
+    var toError = ErrorFor("to");
+    var orgTypeError = ErrorFor("orgType");
+    var laError = ErrorFor("la");
+    var seenError = ErrorFor("seen");
+}
+
+<form method="get" action="@detailPath">
+    <div class="govuk-grid-row">
+        <div class="govuk-grid-column-one-quarter">
+            <div class="govuk-form-group @(statusError is not null ? "govuk-form-group--error" : "")">
+                <label class="govuk-label" for="status">Member status</label>
+                @if (statusError is not null)
+                {
+                    <p class="govuk-error-message" id="status-error"><span class="govuk-visually-hidden">Error:</span> @statusError</p>
+                }
+                <select class="govuk-select @(statusError is not null ? "govuk-select--error" : "")" id="status" name="status"
+                        aria-describedby="@(statusError is not null ? "status-error" : null)">
+                    <option value="mailable" selected="@(IsSelected(statusValue, "mailable") ? "selected" : null)">Can be emailed</option>
+                    <option value="all" selected="@(IsSelected(statusValue, "all") ? "selected" : null)">All members</option>
+                    <option value="unconfirmed" selected="@(IsSelected(statusValue, "unconfirmed") ? "selected" : null)">Unconfirmed</option>
+                    <option value="suppressed" selected="@(IsSelected(statusValue, "suppressed") ? "selected" : null)">Suppressed</option>
+                </select>
+            </div>
+        </div>
+        <div class="govuk-grid-column-one-quarter">
+            <div class="govuk-form-group @(qError is not null ? "govuk-form-group--error" : "")">
+                <label class="govuk-label" for="q">Email or organisation</label>
+                @if (qError is not null)
+                {
+                    <p class="govuk-error-message" id="q-error"><span class="govuk-visually-hidden">Error:</span> @qError</p>
+                }
+                <input class="govuk-input @(qError is not null ? "govuk-input--error" : "")" id="q" name="q" type="search" maxlength="200"
+                       value="@Model.Query.Q" aria-describedby="@(qError is not null ? "q-error" : null)" />
+            </div>
+        </div>
+        <div class="govuk-grid-column-one-quarter">
+            <div class="govuk-form-group @(fromError is not null ? "govuk-form-group--error" : "")">
+                <label class="govuk-label" for="from">Joined from</label>
+                @if (fromError is not null)
+                {
+                    <p class="govuk-error-message" id="from-error"><span class="govuk-visually-hidden">Error:</span> @fromError</p>
+                }
+                <input class="govuk-input @(fromError is not null ? "govuk-input--error" : "")" id="from" name="from" type="date"
+                       value="@Model.Query.From" aria-describedby="@(fromError is not null ? "from-error" : null)" />
+            </div>
+        </div>
+        <div class="govuk-grid-column-one-quarter">
+            <div class="govuk-form-group @(toError is not null ? "govuk-form-group--error" : "")">
+                <label class="govuk-label" for="to">Joined to</label>
+                @if (toError is not null)
+                {
+                    <p class="govuk-error-message" id="to-error"><span class="govuk-visually-hidden">Error:</span> @toError</p>
+                }
+                <input class="govuk-input @(toError is not null ? "govuk-input--error" : "")" id="to" name="to" type="date"
+                       value="@Model.Query.To" aria-describedby="@(toError is not null ? "to-error" : null)" />
+            </div>
+        </div>
+    </div>
+    <div class="govuk-grid-row govuk-!-margin-top-4">
+        <div class="govuk-grid-column-one-quarter">
+            <div class="govuk-form-group @(orgTypeError is not null ? "govuk-form-group--error" : "")">
+                <label class="govuk-label" for="orgType">Organisation type</label>
+                <div id="orgType-hint" class="govuk-hint">
+                    GIAS establishment type code. People who joined without signing in have no organisation.
+                </div>
+                @if (orgTypeError is not null)
+                {
+                    <p class="govuk-error-message" id="orgType-error"><span class="govuk-visually-hidden">Error:</span> @orgTypeError</p>
+                }
+                <select class="govuk-select @(orgTypeError is not null ? "govuk-select--error" : "")" id="orgType" name="orgType"
+                        aria-describedby="orgType-hint@(orgTypeError is not null ? " orgType-error" : "")">
+                    <option value="">Any</option>
+                    @foreach (var typeId in Model.FilterOptions.OrganisationTypeIds)
+                    {
+                        <option value="@typeId" selected="@(IsSelected(Model.Query.OrgType, typeId) ? "selected" : null)">@typeId</option>
+                    }
+                </select>
+            </div>
+        </div>
+        <div class="govuk-grid-column-one-quarter">
+            <div class="govuk-form-group @(laError is not null ? "govuk-form-group--error" : "")">
+                <label class="govuk-label" for="la">Local authority</label>
+                <div id="la-hint" class="govuk-hint">
+                    People who joined without signing in have no organisation.
+                </div>
+                @if (laError is not null)
+                {
+                    <p class="govuk-error-message" id="la-error"><span class="govuk-visually-hidden">Error:</span> @laError</p>
+                }
+                <select class="govuk-select @(laError is not null ? "govuk-select--error" : "")" id="la" name="la"
+                        aria-describedby="la-hint@(laError is not null ? " la-error" : "")">
+                    <option value="">Any</option>
+                    @foreach (var la in Model.FilterOptions.LocalAuthorities)
+                    {
+                        <option value="@la" selected="@(IsSelected(Model.Query.La, la) ? "selected" : null)">@la</option>
+                    }
+                </select>
+            </div>
+        </div>
+        <div class="govuk-grid-column-one-quarter">
+            <div class="govuk-form-group @(seenError is not null ? "govuk-form-group--error" : "")">
+                <label class="govuk-label" for="seen">Last signed in</label>
+                <div id="seen-hint" class="govuk-hint">
+                    People who joined without signing in have no sign-in date.
+                </div>
+                @if (seenError is not null)
+                {
+                    <p class="govuk-error-message" id="seen-error"><span class="govuk-visually-hidden">Error:</span> @seenError</p>
+                }
+                <select class="govuk-select @(seenError is not null ? "govuk-select--error" : "")" id="seen" name="seen"
+                        aria-describedby="seen-hint@(seenError is not null ? " seen-error" : "")">
+                    <option value="" selected="@(string.IsNullOrWhiteSpace(Model.Query.Seen) ? "selected" : null)">Any time</option>
+                    <option value="7" selected="@(IsSelected(Model.Query.Seen, "7") ? "selected" : null)">In the last 7 days</option>
+                    <option value="30" selected="@(IsSelected(Model.Query.Seen, "30") ? "selected" : null)">In the last 30 days</option>
+                    <option value="90" selected="@(IsSelected(Model.Query.Seen, "90") ? "selected" : null)">In the last 90 days</option>
+                    <option value="365" selected="@(IsSelected(Model.Query.Seen, "365") ? "selected" : null)">In the last 365 days</option>
+                </select>
+            </div>
+        </div>
+    </div>
+    <div class="govuk-button-group govuk-!-margin-top-4">
+        <button class="govuk-button" data-module="govuk-button" type="submit">Apply filters</button>
+        <a class="govuk-link" href="@detailPath">Clear filters</a>
+    </div>
+</form>
+
+@if (Model.Errors.Count == 0)
+{
+    @if (Model.Total == 0)
+    {
+        <p class="govuk-body">No members match these filters.</p>
+    }
+    else
+    {
+        var first = ((Model.Page - 1) * Model.PageSize) + 1;
+        var last = Math.Min(Model.Page * Model.PageSize, Model.Total);
+        <p class="govuk-body">Showing @first to @last of @Model.Total members</p>
+    }
+
+    @if (Model.CanExport && Model.Total > 0)
+    {
+        <div class="govuk-button-group">
+            <a class="govuk-button govuk-button--secondary" role="button" draggable="false" data-module="govuk-button" href="@Model.ExportUrl">
+                Export @Model.Total members as CSV
+            </a>
+        </div>
+        <div class="govuk-inset-text">
+            The file contains email addresses. Every export is recorded with who downloaded it, which
+            filters were applied and how many rows it held.
+        </div>
+    }
+
+    @if (Model.Members.Count > 0)
+    {
+        <table class="govuk-table govuk-!-font-size-16">
+            <caption class="govuk-table__caption govuk-visually-hidden">Members</caption>
+            <thead class="govuk-table__head">
+                <tr class="govuk-table__row">
+                    <th scope="col" class="govuk-table__header">Email</th>
+                    <th scope="col" class="govuk-table__header">Name</th>
+                    <th scope="col" class="govuk-table__header">Organisation</th>
+                    <th scope="col" class="govuk-table__header">LA / LAESTAB</th>
+                    <th scope="col" class="govuk-table__header">Joined</th>
+                    <th scope="col" class="govuk-table__header">Last signed in</th>
+                    <th scope="col" class="govuk-table__header">Status</th>
+                </tr>
+            </thead>
+            <tbody class="govuk-table__body">
+                @foreach (var member in Model.Members)
+                {
+                    <tr class="govuk-table__row">
+                        <td class="govuk-table__cell">
+                            @if (Model.CanOpenSubscribers)
+                            {
+                                <a class="govuk-link" href="/admin/notifications/subscribers/@member.SubscriberId">@member.Email</a>
+                            }
+                            else
+                            {
+                                @member.Email
+                            }
+                        </td>
+                        <td class="govuk-table__cell">
+                            @if (!string.IsNullOrEmpty(member.FirstName) || !string.IsNullOrEmpty(member.LastName))
+                            {
+                                @($"{member.FirstName} {member.LastName}".Trim())
+                            }
+                            else if (!string.IsNullOrEmpty(member.DisplayName))
+                            {
+                                @member.DisplayName <span class="govuk-hint govuk-!-font-size-14">(DfE Sign-in)</span>
+                            }
+                            else
+                            {
+                                <span class="govuk-hint">Not given</span>
+                            }
+                        </td>
+                        <td class="govuk-table__cell">
+                            @member.OrganisationName
+                            @if (!string.IsNullOrEmpty(member.OrganisationUrn))
+                            {
+                                <div class="govuk-hint govuk-!-font-size-14">URN @member.OrganisationUrn</div>
+                            }
+                        </td>
+                        <td class="govuk-table__cell">
+                            @if (!string.IsNullOrEmpty(member.Laestab))
+                            {
+                                @(member.Laestab.Length >= 3 ? member.Laestab[..3] : member.Laestab)
+                                <span> / @member.Laestab</span>
+                            }
+                        </td>
+                        <td class="govuk-table__cell">@member.JoinedAtUtc.ToString("d MMM yyyy")</td>
+                        <td class="govuk-table__cell">@(member.LastSeenAtUtc?.ToString("d MMM yyyy") ?? "Never")</td>
+                        <td class="govuk-table__cell">
+                            @if (member.Suppressed)
+                            {
+                                <strong class="govuk-tag govuk-tag--red">Suppressed</strong>
+                            }
+                            else if (!member.Confirmed)
+                            {
+                                <strong class="govuk-tag govuk-tag--yellow">Unconfirmed</strong>
+                            }
+                            else
+                            {
+                                <strong class="govuk-tag govuk-tag--green">Can be emailed</strong>
+                            }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+
+        @await Component.InvokeAsync("Pager", new
+        {
+            currentPage = Model.Page,
+            totalPages = Model.TotalPages,
+            urlBuilder = (Func<int, string>)(p => detailPath + Model.Query.ToQueryString(p))
+        })
+    }
+}

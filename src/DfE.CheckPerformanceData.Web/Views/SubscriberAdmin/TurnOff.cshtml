@@ -1,0 +1,39 @@
+@using DfE.CheckPerformanceData.Web.Models.Notifications
+@model SubscriberSuppressionActionViewModel
+@{
+    // See Person.cshtml's title comment — the address stays out of the title.
+    ViewData["Title"] = "Stop emailing this address?";
+}
+
+@section BackLink {
+    <a href="/admin/notifications/subscribers/@Model.Id" class="govuk-back-link">Back to subscriber</a>
+}
+
+@if (Model.ChangedNotice is not null)
+{
+    <div class="govuk-notification-banner" role="alert" data-module="govuk-notification-banner">
+        <div class="govuk-notification-banner__header">
+            <h2 class="govuk-notification-banner__title">Important</h2>
+        </div>
+        <div class="govuk-notification-banner__content">
+            <p class="govuk-notification-banner__heading">@Model.ChangedNotice</p>
+        </div>
+    </div>
+}
+
+<h1 class="govuk-heading-l">Stop emailing @Model.Email?</h1>
+
+<p class="govuk-body">
+    We will not send any emails to this address. That includes page updates and mailing list
+    confirmations. Their mailing lists and followed pages are kept, so you can turn emails back on
+    later.
+</p>
+
+<form method="post" action="/admin/notifications/subscribers/@Model.Id/turn-off">
+    @Html.AntiForgeryToken()
+    <input type="hidden" name="email" value="@Model.Email" />
+    <div class="govuk-button-group">
+        <button class="govuk-button" data-module="govuk-button" type="submit">Turn off emails</button>
+        <a class="govuk-link" href="/admin/notifications/subscribers/@Model.Id">Cancel</a>
+    </div>
+</form>

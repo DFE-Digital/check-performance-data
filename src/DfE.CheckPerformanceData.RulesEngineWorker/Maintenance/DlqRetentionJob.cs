@@ -153,7 +153,7 @@ public sealed class DlqRetentionJob : BackgroundService
             "Dead-letter depth {DlqDepth} crossed the alert threshold {Threshold}; alerting {RecipientCount} recipient(s).",
             dlqDepth, threshold, recipients.Count);
 
-        if (!await SendToAnyAsync(recipients, dlqDepth, threshold, notifyService))
+        if (!await SendToAnyAsync(recipients, dlqDepth, threshold, notifyService, cancellationToken))
         {
             _logger.LogWarning("No dead-letter alert email was accepted; the next tick tries again.");
             await alertThrottle.ResetAsync(cancellationToken);
@@ -161,14 +161,22 @@ public sealed class DlqRetentionJob : BackgroundService
     }
 
     private async Task<bool> SendToAnyAsync(
-        IReadOnlyList<string> recipients, int dlqDepth, int threshold, INotifyService notifyService)
+        IReadOnlyList<string> recipients, int dlqDepth, int threshold, INotifyService notifyService,
+        CancellationToken cancellationToken)
     {
         var anyAccepted = false;
         foreach (var recipient in recipients)
         {
+            // A stop ends the alerts here; the addresses not reached are alerted on the next run.
+            cancellationToken.ThrowIfCancellationRequested();
+
             try
             {
                 anyAccepted |= await notifyService.SendDlqThresholdEmailAsync(recipient, dlqDepth, threshold);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
             }
             catch (Exception ex)
             {

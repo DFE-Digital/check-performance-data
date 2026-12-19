@@ -2,6 +2,10 @@
 @model DfE.CheckPerformanceData.Web.Controllers.ViewModels.AdminSettingsViewModel
 @{
     ViewData["Title"] = "System settings";
+    var settingsError = TempData["SettingsError"] as string;
+    var settingsErrorKey = TempData["SettingsErrorKey"] as string;
+    ViewData["HasError"] = settingsError is not null;
+    static string InputId(string key) => $"setting-{key.Replace(':', '-').ToLowerInvariant()}";
 }
 
 <h1 class="govuk-heading-xl">System settings</h1>
@@ -22,12 +26,23 @@
     </div>
 }
 
-@if (TempData["SettingsError"] is string error)
+@if (settingsError is not null)
 {
     <div class="govuk-error-summary" data-module="govuk-error-summary">
-        <h2 class="govuk-error-summary__title">There is a problem</h2>
-        <div class="govuk-error-summary__body">
-            <p class="govuk-body">@error</p>
+        <div role="alert">
+            <h2 class="govuk-error-summary__title">There is a problem</h2>
+            <div class="govuk-error-summary__body">
+                @if (settingsErrorKey is not null)
+                {
+                    <ul class="govuk-list govuk-error-summary__list">
+                        <li><a href="#@InputId(settingsErrorKey)">@settingsError</a></li>
+                    </ul>
+                }
+                else
+                {
+                    <p class="govuk-body">@settingsError</p>
+                }
+            </div>
         </div>
     </div>
 }
@@ -56,7 +71,8 @@
     <tbody class="govuk-table__body">
         @foreach (var setting in Model.Settings)
         {
-            var inputId = $"setting-{setting.Key.Replace(':', '-').ToLowerInvariant()}";
+            var inputId = InputId(setting.Key);
+            var fieldError = settingsErrorKey == setting.Key ? settingsError : null;
             <tr class="govuk-table__row">
                 <td class="govuk-table__cell">
                     <code class="govuk-!-font-weight-bold">@setting.Key</code>
@@ -86,12 +102,19 @@
                         }
                         else
                         {
-                            <div class="govuk-form-group govuk-!-margin-bottom-0">
+                            <div class="govuk-form-group govuk-!-margin-bottom-0 @(fieldError is not null ? "govuk-form-group--error" : null)">
                                 <label class="govuk-label govuk-visually-hidden" for="@inputId">
                                     Value for @setting.Key
                                 </label>
-                                <input class="govuk-input govuk-input--width-10" id="@inputId"
-                                       name="value" type="text" value="@setting.Value" />
+                                @if (fieldError is not null)
+                                {
+                                    <p class="govuk-error-message" id="@(inputId)-error">
+                                        <span class="govuk-visually-hidden">Error:</span> @fieldError
+                                    </p>
+                                }
+                                <input class="govuk-input govuk-input--width-10@(fieldError is not null ? " govuk-input--error" : null)" id="@inputId"
+                                       name="value" type="text" value="@setting.Value"
+                                       aria-describedby="@(fieldError is not null ? inputId + "-error" : null)" />
                             </div>
                         }
                         <button type="submit" class="govuk-button govuk-!-margin-bottom-0"

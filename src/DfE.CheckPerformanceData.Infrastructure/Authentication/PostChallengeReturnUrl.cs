@@ -14,6 +14,10 @@ public static class PostChallengeReturnUrl
 {
     private const string Fallback = "/LandingPage";
 
+    // Pages under here are sent Referrer-Policy: no-referrer, so a form posted from one has no
+    // Referer to return to. Their own preferences page is the place to go back to.
+    private const string NotificationsRoot = "/notifications";
+
     // Null for anything but a POST: the handler's default already returns to a URL that can be
     // fetched again. For a POST, the Referer's path and query when it is this site (same scheme,
     // host and port — never an open redirect), otherwise the landing page. Referrer-Policy is
@@ -23,11 +27,16 @@ public static class PostChallengeReturnUrl
         if (!HttpMethods.IsPost(request.Method)) return null;
 
         var referer = request.Headers.Referer.ToString();
-        if (!Uri.TryCreate(referer, UriKind.Absolute, out var uri)) return Fallback;
+        if (!Uri.TryCreate(referer, UriKind.Absolute, out var uri)) return NoRefererFallback(request);
 
         var sameSite = string.Equals(uri.Scheme, request.Scheme, StringComparison.OrdinalIgnoreCase)
                        && string.Equals(uri.Authority, request.Host.Value, StringComparison.OrdinalIgnoreCase);
 
-        return sameSite ? uri.PathAndQuery : Fallback;
+        return sameSite ? uri.PathAndQuery : NoRefererFallback(request);
     }
+
+    private static string NoRefererFallback(HttpRequest request) =>
+        request.Path.StartsWithSegments(NotificationsRoot, StringComparison.OrdinalIgnoreCase)
+            ? NotificationsRoot
+            : Fallback;
 }

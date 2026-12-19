@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Web.Controllers;
 using Microsoft.AspNetCore.Authentication;
 
@@ -9,9 +10,28 @@ namespace DfE.CheckPerformanceData.Web.Authentication;
 // the IOptionsMonitor + ILoggerFactory plumbing the handler base class requires.
 public static class DevImpersonationTicketBuilder
 {
-    private const string SyntheticNameIdentifier = "00000000-0000-0000-0000-000000000001";
     private const string SyntheticName = "Dev impersonation user";
-    private const string SyntheticEmail = "dev-impersonation-user@education.gov.uk";
+
+    // Each role is its own person: the notification service keys subscribers on the name
+    // identifier and the email, so one shared pair made an admin and an editor following the same
+    // page count as one follower. The editor keeps the id every role used to share, because journey
+    // E2E tests seed data against it. User is the default address.
+    private static readonly Dictionary<string, (string Id, string Email)> RoleIdentities = new()
+    {
+        [DevImpersonationConstants.EditorValue] = ("00000000-0000-0000-0000-000000000001", "dev-impersonation-editor@dev.test"),
+        [DevImpersonationConstants.UserValue] = ("00000000-0000-0000-0000-000000000002", "dev-impersonation-user@dev.test"),
+        [DevImpersonationConstants.AdminValue] = ("00000000-0000-0000-0000-000000000003", "dev-impersonation-admin@dev.test"),
+        [DevImpersonationConstants.IndependentUserValue] = ("00000000-0000-0000-0000-000000000004", "dev-impersonation-independent@dev.test")
+    };
+
+    /// <summary>The "user" role's address, and the fallback when the role is unknown.</summary>
+    public const string SyntheticEmail = "dev-impersonation-user@dev.test";
+
+    /// <summary>The address the given impersonation cookie value is known by when no override is set.</summary>
+    public static string SyntheticEmailFor(string? cookieValue) =>
+        cookieValue is not null && RoleIdentities.TryGetValue(cookieValue, out var identity)
+            ? identity.Email
+            : SyntheticEmail;
 
     // Synthetic org claims matching seeded dev data so the LandingPage does not
     // challenge through real DfE Sign-In. These match Kingsmead School (one of the
@@ -35,23 +55,26 @@ public static class DevImpersonationTicketBuilder
     private const string AbingdonOrganisationUrn = "123312";
     private const string AbingdonOrganisationLaestab = "931/6095";
 
-    public static AuthenticationTicket? TryBuild(string cookieValue)
+    // emailOverride is the address a developer chose on the Email settings page, so that the
+    // emails this synthetic user is sent reach a real inbox. It arrives in a cookie, so anything
+    // that is not a bare address is ignored and the synthetic one kept.
+    public static AuthenticationTicket? TryBuild(string cookieValue, string? emailOverride = null)
     {
-        if (cookieValue != DevImpersonationConstants.EditorValue
-            && cookieValue != DevImpersonationConstants.UserValue
-            && cookieValue != DevImpersonationConstants.AdminValue
-            && cookieValue != DevImpersonationConstants.IndependentUserValue)
+        if (!RoleIdentities.TryGetValue(cookieValue, out var identityForRole))
         {
             return null;
         }
 
         var isIndependent = cookieValue == DevImpersonationConstants.IndependentUserValue;
+        var email = EmailAddressNormaliser.TryNormalise(emailOverride, out var normalised)
+            ? normalised
+            : identityForRole.Email;
 
         var claims = new List<Claim>
         {
-            new(ClaimTypes.NameIdentifier, SyntheticNameIdentifier),
+            new(ClaimTypes.NameIdentifier, identityForRole.Id),
             new(ClaimTypes.Name, SyntheticName),
-            new(ClaimTypes.Email, SyntheticEmail),
+            new(ClaimTypes.Email, email),
             new("organisation_id", SyntheticOrganisationId),
             new("organisation_name", isIndependent ? AbingdonOrganisationName : SyntheticOrganisationName),
             new("organisation_urn", isIndependent ? AbingdonOrganisationUrn : SyntheticOrganisationUrn),

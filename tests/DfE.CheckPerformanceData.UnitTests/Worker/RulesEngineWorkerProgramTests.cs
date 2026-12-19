@@ -24,6 +24,18 @@ public sealed class RulesEngineWorkerProgramTests
         Assert.DoesNotContain("IsDevelopment()", src);
     }
 
+    [Fact]
+    public void Program_LeavesMailerRegistrationToAddNotifyService()
+    {
+        var src = ReadCompositionSource();
+
+        // INotificationMailer must be registered exactly where its INotifyEmailClient is — inside
+        // AddNotifyService — so the worker can never resolve one without the other, which is the
+        // bug this pins against regressing.
+        Assert.DoesNotContain("AddScoped<INotificationMailer", src);
+        Assert.Contains("AddNotifyService", src);
+    }
+
     // The worker's composition is Program.cs plus the service graph it hands off to
     // WorkerServiceExtensions, so both are read: a check on Program.cs alone would pass vacuously
     // for anything that moved into the extension.

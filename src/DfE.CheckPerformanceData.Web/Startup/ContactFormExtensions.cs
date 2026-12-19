@@ -1,3 +1,4 @@
+using DfE.CheckPerformanceData.Web.Analytics;
 using System.Threading.RateLimiting;
 using DfE.CheckPerformanceData.Application.ContactForm;
 using DfE.CheckPerformanceData.Infrastructure;
@@ -53,7 +54,7 @@ public static class ContactFormExtensions
                     "Security: rate limit refused a request. Policy={Policy} ClientIp={ClientIp} Path={Path}",
                     ContactFormSettings.RateLimitPolicy,
                     ClientIp(context.HttpContext),
-                    context.HttpContext.Request.Path.Value);
+                    QueryRedaction.RedactPath(context.HttpContext.Request.Path.Value));
                 return ValueTask.CompletedTask;
             };
         });

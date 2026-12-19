@@ -248,7 +248,7 @@ public class PageNodeContentEditorTests
     // plain-text body as a widget edit. The old action wrote an empty body, and the published
     // page then lost its body from site search.
 
-    private static readonly string[] TypesWithText = ["heading", "richtext", "card", "published", "image"];
+    private static readonly string[] TypesWithText = ["heading", "richtext", "card", "published", "subscribe", "image"];
     private static readonly string[] TypesWithNoText = ["divider", "summarylist", "search", "results", "pagenav"];
 
     private PageNodeContentEditor SutWithRealRenderer() => new(_service, new HtmlRenderingService());
@@ -298,6 +298,7 @@ public class PageNodeContentEditorTests
     [InlineData("richtext", """{"html":"<p>Bravo <strong>paragraph</strong></p>"}""", "Bravo paragraph")]
     [InlineData("card", """{"title":"Charlie title","body":"Charlie body","href":"/x"}""", "Charlie title Charlie body")]
     [InlineData("published", """{"text":"Delta callout"}""", "Delta callout")]
+    [InlineData("subscribe", """{"listKey":"echo-list","text":"Echo join","textSubscribed":"Echo leave"}""", "Echo join Echo leave")]
     [InlineData("image", """{"mediaId":"","alt":"Echo pupils reading","caption":"Echo caption","credit":"Echo credit"}""", "Echo pupils reading Echo caption")]
     public async Task SaveDraft_IndexesTheTextOfEachWidgetTypeThatHasText(
         string type, string propsJson, string expectedBody)
@@ -398,6 +399,60 @@ public class PageNodeContentEditorTests
     // GetWorkingOrLatestContentAsync. Simulates both "has working draft" and
     // "published-only, no draft" states: in both cases the fake returns whatever was last
     // stored, mirroring the real service's draft-or-latest fallback.
+    // ── SaveDraft ────────────────────────────────────────────────────────────
+    //
+    // The "Save" button on the content editor persists the working draft without changing it.
+    // It must still re-derive the plain-text body, because that column feeds the page's FTS
+    // SearchVector: saving with an empty body silently makes the page unfindable by its own text.
+
+    [Fact]
+    public async Task SaveDraft_DerivesPlainTextFromTheExistingTree()
+    {
+        await Sut().AddWidgetAsync(_nodeId, [new TreeStep(0, 0)], "heading", null);
+        await Sut().UpdateWidgetAsync(
+            _nodeId, [new TreeStep(0, 0)],
+            new JsonObject { ["level"] = 2, ["text"] = "Exclusions guidance" }, null);
+
+        await Sut().SaveDraftAsync(_nodeId, null);
+
+        Assert.Equal("Exclusions guidance", _service.ReadBody(_nodeId));
+    }
+
+    [Fact]
+    public async Task SaveDraft_OnAnEmptyPage_SavesAnEmptyBodyRatherThanFailing()
+    {
+        await Sut().SaveDraftAsync(_nodeId, null);
+
+        Assert.Equal(string.Empty, _service.ReadBody(_nodeId));
+    }
+
+    [Fact]
+    public async Task SaveDraft_LeavesTheWidgetTreeUnchanged()
+    {
+        await Sut().AddWidgetAsync(_nodeId, [new TreeStep(0, 0)], "heading", null);
+        await Sut().AddWidgetAsync(_nodeId, [new TreeStep(0, 1)], "divider", null);
+        var before = _service.ReadContent(_nodeId);
+
+        await Sut().SaveDraftAsync(_nodeId, null);
+
+        Assert.Equal(before, _service.ReadContent(_nodeId));
+    }
+
+    [Fact]
+    public async Task SaveDraft_AnchorizesAHeadingImportedWithoutAnAnchor()
+    {
+        // A tree that arrived from an import or a hand-edited bundle can carry a heading with no
+        // anchor. Save is the cheapest moment to repair it, and MutateAsync already does.
+        _service.Seed(_nodeId, """
+            [{"kind":"widget","type":"heading","props":{"text":"Appeals","level":2}}]
+            """);
+
+        await Sut().SaveDraftAsync(_nodeId, null);
+
+        var widget = Assert.IsType<WidgetNode>(Assert.Single(CurrentTree()));
+        Assert.False(string.IsNullOrWhiteSpace(widget.Anchor));
+    }
+
     private sealed class FakePageNodeService : IPageNodeService
     {
         private readonly Dictionary<Guid, string> _content = new();
@@ -439,7 +494,8 @@ public class PageNodeContentEditorTests
         public Task<PageNodeDto?> GetNodeByPathAsync(string path) => throw new NotSupportedException();
         public Task<LivePageResult?> GetLivePageAsync(string path, DateTime nowUtc) => throw new NotSupportedException();
         public Task PublishAsync(Guid nodeId, int versionId, DateTime? from, DateTime? to, string? userId) => throw new NotSupportedException();
-        public Task PublishDraftAsync(Guid nodeId, string? userId) => throw new NotSupportedException();
+        public Task<Guid?> PublishDraftAsync(Guid nodeId, string? userId) => throw new NotSupportedException();
+        public Task<PageNodeVersionDto?> GetPublishTargetAsync(Guid nodeId) => throw new NotSupportedException();
         public Task UnpublishAsync(Guid nodeId, string? userId) => throw new NotSupportedException();
         public Task<bool> IsPublishedAsync(Guid nodeId) => throw new NotSupportedException();
         public Task DeleteAsync(Guid nodeId, string? userId) => throw new NotSupportedException();

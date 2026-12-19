@@ -56,6 +56,16 @@ public sealed class WorkerMaintenanceJobsTests(PostgresFixture fixture)
         AppLogRetentionJob j => j.RunOnceAsync,
         SearchAnalyticsRetentionJob j => j.RunOnceAsync,
         ContentStagingSessionRetentionJob j => j.RunOnceAsync,
+        EmailLogRetentionJob j => j.RunOnceAsync,
+        UnconfirmedSignupPurgeJob j => j.RunOnceAsync,
+        RateLimitPurgeJob j => j.RunOnceAsync,
+        SubscriberTokenPurgeJob j => j.RunOnceAsync,
+        SendRecipientPurgeJob j => j.RunOnceAsync,
+        NotificationHistoryPurgeJob j => j.RunOnceAsync,
+        LapsedSubscriberPurgeJob j => j.RunOnceAsync,
+        NotificationOutboxJob => (services, ct) => NotificationOutboxJob.RunOnceAsync(services, ct),
+        NotificationStatusReconcileJob => (services, ct) => NotificationStatusReconcileJob.RunOnceAsync(services, ct),
+        NotificationDigestJob => async (services, ct) => await NotificationDigestJob.RunOnceAsync(services, ct),
         _ => null,
     };
 
@@ -69,14 +79,25 @@ public sealed class WorkerMaintenanceJobsTests(PostgresFixture fixture)
             .ToList();
 
         Assert.NotEmpty(jobs);
-        foreach (var job in jobs)
+        // The summary tick runs on the real clock and records a run for today. The database is
+        // shared, so the test removes the runs it wrote.
+        var startedAtUtc = DateTime.UtcNow.AddMinutes(-1);
+        try
         {
-            // A new job needs a case in TickOf; failing here is what makes sure it gets one.
-            var tick = TickOf(job);
-            Assert.True(tick is not null, $"{job.GetType().Name} has no tick wired into this test.");
+            foreach (var job in jobs)
+            {
+                // A new job needs a case in TickOf; failing here is what makes sure it gets one.
+                var tick = TickOf(job);
+                Assert.True(tick is not null, $"{job.GetType().Name} has no tick wired into this test.");
 
-            await using var scope = provider.CreateAsyncScope();
-            await tick!(scope.ServiceProvider, CancellationToken.None);
+                await using var scope = provider.CreateAsyncScope();
+                await tick!(scope.ServiceProvider, CancellationToken.None);
+            }
+        }
+        finally
+        {
+            await using var ctx = _fixture.CreateContext();
+            await ctx.NotificationDigestRuns.Where(r => r.CreatedAtUtc >= startedAtUtc).ExecuteDeleteAsync();
         }
     }
 

@@ -69,6 +69,16 @@ public static class AdminNavServiceCollectionExtensions
         services.AddSingleton<IAdminNavEntry, ReplaySubmissionsNavEntry>();
         services.AddSingleton<IAdminNavEntry, DangerZoneGroupNavEntry>();
         services.AddSingleton<IAdminNavEntry, StorageBrowserNavEntry>();
+        services.AddSingleton<IAdminNavEntry, NotificationsGroupNavEntry>();
+        services.AddSingleton<IAdminNavEntry, EmailTemplatesNavEntry>();
+        services.AddSingleton<IAdminNavEntry, MailingListsNavEntry>();
+        services.AddSingleton<IAdminNavEntry, SubscribersNavEntry>();
+        services.AddSingleton<IAdminNavEntry, PageFollowersNavEntry>();
+        services.AddSingleton<IAdminNavEntry, NotificationRulesNavEntry>();
+        services.AddSingleton<IAdminNavEntry, NotificationStatsNavEntry>();
+        services.AddSingleton<IAdminNavEntry, NotificationSendsNavEntry>();
+        services.AddSingleton<IAdminNavEntry, EmailLogNavEntry>();
+        services.AddSingleton<IAdminNavEntry, NotifySettingsNavEntry>();
 
         if (includeSampleSearchData)
         {

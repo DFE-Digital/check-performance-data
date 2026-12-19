@@ -1,0 +1,38 @@
+@using DfE.CheckPerformanceData.Web.Models.Notifications
+@model MailingListDeleteViewModel
+@{
+    ViewData["Title"] = $"Delete '{Model.Name}'?";
+}
+
+@section BackLink {
+    <a href="/admin/notifications/lists/@Model.Key" class="govuk-back-link">@Model.Name</a>
+}
+
+<h1 class="govuk-heading-l">Delete '@Model.Name'?</h1>
+
+<p class="govuk-body">
+    The list will disappear from the admin pages, from sign-up buttons on pages and from
+    people's notification settings. Nobody can join it or export it.
+</p>
+<p class="govuk-body">
+    The @Model.TotalMembers people on this list stay on record, but they are no longer shown anywhere.
+</p>
+<p class="govuk-body">
+    The key '@Model.Key' cannot be reused for a new list.
+</p>
+
+<div class="govuk-warning-text">
+    <span class="govuk-warning-text__icon" aria-hidden="true">!</span>
+    <strong class="govuk-warning-text__text">
+        <span class="govuk-visually-hidden">Warning</span>
+        This cannot be undone from the admin pages.
+    </strong>
+</div>
+
+<form method="post" action="/admin/notifications/lists/@Model.Key/delete">
+    @Html.AntiForgeryToken()
+    <div class="govuk-button-group">
+        <button class="govuk-button govuk-button--warning" data-module="govuk-button" type="submit">Delete list</button>
+        <a class="govuk-link" href="/admin/notifications/lists/@Model.Key">Cancel</a>
+    </div>
+</form>

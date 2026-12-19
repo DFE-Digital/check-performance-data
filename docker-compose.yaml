@@ -19,16 +19,31 @@ services:
       # here. Deployed DEV/QA/Preproduction never set this; Production is hard-guarded.
       - Dev__ToolsEnabled=${DEV_TOOLS_ENABLED:-true}
       - ASPNETCORE_URLS=http://+:8080
-      # Local dev has no GOV.UK Notify secret, so use the console fake (logs emails
-      # instead of sending). To send real emails locally, set NOTIFY_USEFAKE=false,
-      # NOTIFY_APIKEY and the template id for the email type under test in .env (for
-      # example NOTIFY_BULK_TEMPLATE_ID for the bulk submission email). Deployed
-      # environments set the same Notify keys in their own configuration.
+      # GOV.UK Notify. With nothing set, the console fake is used and every notification surface
+      # works; emails are logged, not sent. To send through your own Notify service set
+      # NOTIFY_USEFAKE=false and the four values below in .env (see docs/technical/local-development/notify-configuration.md).
+      # These are only the fallback: the admin area's Email settings page can set the key,
+      # template id, reply-to id and the sending switch itself, taking effect immediately.
       - Notify__UseFake=${NOTIFY_USEFAKE:-true}
-      - Notify__ApiKey=${NOTIFY_APIKEY:-}
-      # Section 12 template ids. A type with no id configured logs one warning and
+      - Notify__ApiKey=${NOTIFY_API_KEY:-${NOTIFY_APIKEY:-}}
+      - Notify__GenericEmailTemplateId=${NOTIFY_GENERIC_EMAIL_TEMPLATE_ID:-}
+      - Notify__ReplyToId=${NOTIFY_REPLY_TO_ID:-}
+      - Notify__ServiceLabel=${NOTIFY_SERVICE_LABEL:-}
+      # Template ids for the journey emails. A type with no id configured logs one warning and
       # sends nothing, so only the types under test need a value here.
       - Notify__BulkSubmissionNotificationTemplateId=${NOTIFY_BULK_TEMPLATE_ID:-}
+      # Deployed environments set this in terraform/application/config/<env>.yml. Local compose
+      # has no equivalent, so without this a real Notify key entered locally could never build a
+      # working link (mode NoLinkBase) — localhost:8080 is where the compose stack actually
+      # publishes the web app.
+      - Notify__LinkBaseUrl=${NOTIFY_LINK_BASE_URL:-http://localhost:8080}
+      # The console fake logs its summary at Information and the personalisation values
+      # (confirmation tokens, unsubscribe links) at Debug, so a confirmation or unsubscribe
+      # link can still be followed locally without those values shipping at a deployed
+      # environment's default Information level. Both hosts log through Serilog
+      # (ReadFrom.Configuration), which ignores Logging:LogLevel entirely — this has to be a
+      # Serilog minimum-level override or the fake never logs the personalisation at all.
+      - Serilog__MinimumLevel__Override__DfE.CheckPerformanceData.Infrastructure.Notify=Debug
       # AB#294553 review B1: the code/appsettings default is now the real Zendesk client (matching
       # the worker), so the local/E2E stack must opt in to the dev outbox fake explicitly here.
       # This flag drives the WORKER's ticket write: true = worker writes DevZendeskTickets.
@@ -89,6 +104,21 @@ services:
     image: cypd_rules_engine:latest
     environment:
       - ASPNETCORE_ENVIRONMENT=${ASPNETCORE_ENVIRONMENT:-Development}
+      # Must follow the web app. With the console fake, it turns on the development capture of
+      # the page-change emails this worker sends, which /dev/notify/emails on the web app reads.
+      - Dev__ToolsEnabled=${DEV_TOOLS_ENABLED:-true}
+      # Must follow the same flag as the web app: the outbox drain here resolves a Notify channel
+      # per send exactly as the web app's request handlers do (see docs/technical/local-development/notify-configuration.md).
+      - Notify__UseFake=${NOTIFY_USEFAKE:-true}
+      - Notify__ApiKey=${NOTIFY_API_KEY:-${NOTIFY_APIKEY:-}}
+      - Notify__GenericEmailTemplateId=${NOTIFY_GENERIC_EMAIL_TEMPLATE_ID:-}
+      - Notify__ReplyToId=${NOTIFY_REPLY_TO_ID:-}
+      - Notify__ServiceLabel=${NOTIFY_SERVICE_LABEL:-}
+      - Notify__LinkBaseUrl=${NOTIFY_LINK_BASE_URL:-http://localhost:8080}
+      # See the matching comment on the web service: keeps personalisation values (tokens,
+      # unsubscribe links) followable locally without shipping at Information level. This has
+      # to be a Serilog override, not Logging:LogLevel, for the same reason.
+      - Serilog__MinimumLevel__Override__DfE.CheckPerformanceData.Infrastructure.Notify=Debug
       - ConnectionStrings__Postgres=${POSTGRES_CONNECTION_STRING:-Host=db;Database=cypd;Username=postgres;Password=postgres}
       - ConnectionStrings__AzureStorage=${AZURE_STORAGE_CONNECTION_STRING:-DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://azurite:10000/devstoreaccount1;QueueEndpoint=http://azurite:10001/devstoreaccount1;}
       - DfeSignIn__BaseUrl=${DFESIGNIN_BASEURL:-https://test-api.signin.education.gov.uk/}

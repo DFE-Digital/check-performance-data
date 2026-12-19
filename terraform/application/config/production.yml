@@ -27,6 +27,10 @@ Notify__UtmMedium: email
 Notify__UtmCampaigns__submission-confirm: prod-submission-confirm
 Notify__UtmCampaigns__withdraw-confirm: prod-withdraw-confirm
 Notify__UtmCampaigns__pupil-data-check: prod-pupil-data-check
+Notify__ServiceLabel: Production
+# The real GOV.UK Notify client. The API key is optional: it comes from the environment's secrets
+# (Notify__ApiKey) or an admin enters it on the Email settings page.
+Notify__UseFake: false
 
 
 # Rules Engine Worker configuration

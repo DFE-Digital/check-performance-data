@@ -17,6 +17,8 @@
     body = await MediaResolver.RenderRichTextImagesAsync(body, MediaUrls, Model.MediaPageVersionId, Model.IsPreview);
 }
 
+<partial name="_NotificationBanner" />
+
 @if (Model.IsPreview)
 {
     <div class="govuk-notification-banner govuk-notification-banner--important" role="region" aria-labelledby="preview-notice-title" data-module="govuk-notification-banner">

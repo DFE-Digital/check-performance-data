@@ -102,6 +102,7 @@ public sealed class DevImpersonationController(IConfiguration configuration, IHo
     {
         if (!IsAllowed) return NotFound();
         Response.Cookies.Delete(DevImpersonationConstants.CookieName);
+        DfE.CheckPerformanceData.Infrastructure.Authentication.SubscriberClaimNotice.Forget(HttpContext);
         return returnUrl is not null && Url.IsLocalUrl(returnUrl)
             ? Redirect(returnUrl)
             : RedirectToReferrer();

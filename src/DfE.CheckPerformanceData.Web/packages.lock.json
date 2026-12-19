@@ -2,16 +2,6 @@
   "version": 2,
   "dependencies": {
     "net10.0": {
-      "Azure.Extensions.AspNetCore.DataProtection.Blobs": {
-        "type": "Direct",
-        "requested": "[1.5.5, )",
-        "resolved": "1.5.5",
-        "contentHash": "pefN8zv9YivaXRkJZKk4rd1jnyVryjLvLfdHrzUy1OWZ8sHr4YZPoRBVbksF1PBbsuDhBzkMQmHcgz2cfQzKZw==",
-        "dependencies": {
-          "Azure.Core": "1.63.0",
-          "Azure.Storage.Blobs": "12.26.0"
-        }
-      },
       "Community.Microsoft.Extensions.Caching.PostgreSql": {
         "type": "Direct",
         "requested": "[6.0.2, )",
@@ -697,6 +687,7 @@
       "dfe.checkperformancedata.infrastructure": {
         "type": "Project",
         "dependencies": {
+          "Azure.Extensions.AspNetCore.DataProtection.Blobs": "[1.5.5, )",
           "Azure.Storage.Blobs": "[12.30.2, )",
           "CsvHelper": "[33.1.0, )",
           "DfE.CheckPerformanceData.Application": "[1.0.0, )",
@@ -738,6 +729,16 @@
         "requested": "[1.11.1, )",
         "resolved": "1.11.1",
         "contentHash": "BskcFc5NYE33WUoUQyL3xOimeaWRlkV7pSdEfgVal20l9qoS/L1dwDBxug9nGVzWk7FF68HPtHWD6XgjrK1x3w=="
+      },
+      "Azure.Extensions.AspNetCore.DataProtection.Blobs": {
+        "type": "CentralTransitive",
+        "requested": "[1.5.5, )",
+        "resolved": "1.5.5",
+        "contentHash": "pefN8zv9YivaXRkJZKk4rd1jnyVryjLvLfdHrzUy1OWZ8sHr4YZPoRBVbksF1PBbsuDhBzkMQmHcgz2cfQzKZw==",
+        "dependencies": {
+          "Azure.Core": "1.63.0",
+          "Azure.Storage.Blobs": "12.26.0"
+        }
       },
       "Azure.Storage.Blobs": {
         "type": "CentralTransitive",

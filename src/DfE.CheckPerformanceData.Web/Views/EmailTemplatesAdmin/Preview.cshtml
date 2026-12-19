@@ -1,0 +1,86 @@
+@using DfE.CheckPerformanceData.Web.Models.EmailTemplates
+@model EmailTemplatePreviewViewModel
+@{
+    var heading = $"Preview version {Model.VersionId}{(Model.IsDraft ? " (draft)" : "")}";
+    ViewData["Title"] = heading;
+}
+
+@section BackLink {
+    <a href="/admin/notifications/templates/@Model.Id" class="govuk-back-link">Back</a>
+}
+
+<span class="govuk-caption-l">@Model.Name</span>
+<h1 class="govuk-heading-l">@heading</h1>
+
+@if (Model.IsArchived)
+{
+    <partial name="_ArchivedTemplateNotice" model="new ArchivedNoticeModel(Model.ArchivedAtUtc, Model.ArchivedBy)" />
+}
+
+<div class="govuk-inset-text">
+    This preview uses sample details, for example a page called 'Key stage 4 performance tables: what has changed'.
+</div>
+
+<partial name="_TemplateMarkdownWarnings" model="Model.MarkdownWarnings" />
+
+@if (Model.Preview.Composed.RejectedLinks.Count > 0)
+{
+    <div class="govuk-warning-text">
+        <span class="govuk-warning-text__icon" aria-hidden="true">!</span>
+        <strong class="govuk-warning-text__text">
+            <span class="govuk-visually-hidden">Warning</span>
+            Some links could not be checked and have been left out: @string.Join(", ", Model.Preview.Composed.RejectedLinks.Select(n => $"{{{{{n}}}}}")).
+            Check the service's link address setting.
+        </strong>
+    </div>
+}
+
+<dl class="govuk-summary-list">
+    <div class="govuk-summary-list__row">
+        <dt class="govuk-summary-list__key">Subject</dt>
+        <dd class="govuk-summary-list__value">@(Model.Preview.NotifySubject ?? Model.Preview.Composed.Subject)</dd>
+    </div>
+</dl>
+
+@if (Model.Preview.LiveAvailable && Model.Preview.NotifyHtml is not null)
+{
+    <h2 class="govuk-heading-m">How it will look</h2>
+    @* The GDS tabs component's markup is a list of anchor links to sections beneath it; with no
+       JS to hide anything, the two widths simply stack as ordinary sections one after the other. *@
+    <govuk-tabs>
+        <govuk-tabs-item id="preview-desktop" label="Desktop (680px)">
+            <iframe sandbox="" title="Email preview at 680 pixels wide" srcdoc="@Model.Preview.NotifyHtml"
+                    class="app-email-preview" style="width:680px; max-width:100%; min-height:30rem; border:1px solid #b1b4b6;"></iframe>
+        </govuk-tabs-item>
+        <govuk-tabs-item id="preview-mobile" label="Mobile (360px)">
+            <iframe sandbox="" title="Email preview at 360 pixels wide" srcdoc="@Model.Preview.NotifyHtml"
+                    class="app-email-preview" style="width:360px; max-width:100%; min-height:30rem; border:1px solid #b1b4b6;"></iframe>
+        </govuk-tabs-item>
+    </govuk-tabs>
+}
+else if (Model.Preview.LiveAvailable)
+{
+    <div class="govuk-inset-text">
+        GOV.UK Notify did not return a formatted version of this email, so this shows the email
+        before Notify formats it. Headings, links and other formatting will look different in the
+        real email.
+    </div>
+}
+else
+{
+    <div class="govuk-inset-text">
+        The preview from GOV.UK Notify is not available right now, so this shows the email before Notify
+        formats it. Headings, links and other formatting will look different in the real email.
+    </div>
+}
+
+<h2 class="govuk-heading-m">What is sent to GOV.UK Notify</h2>
+<pre class="govuk-body" style="white-space: pre-wrap;">@Model.Preview.Composed.Body</pre>
+
+@if (!Model.IsArchived)
+{
+    <p class="govuk-body">
+        <a class="govuk-button govuk-button--secondary" role="button" draggable="false" data-module="govuk-button"
+           href="/admin/notifications/templates/@Model.Id/versions/@Model.VersionId/test">Send a test email</a>
+    </p>
+}

@@ -15,6 +15,7 @@ using DfE.CheckPerformanceData.Application.Dashboard;
 using DfE.CheckPerformanceData.Infrastructure.Analytics;
 using DfE.CheckPerformanceData.Application.DfESignInApiClient;
 using DfE.CheckPerformanceData.Infrastructure.BlobStorage;
+using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Application.Notify;
 using DfE.CheckPerformanceData.Application.ResultsEnquiry;
 using DfE.CheckPerformanceData.Application.RulesConfig;
@@ -40,6 +41,7 @@ using Polly;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.IdentityModel.Tokens;
 using Notify.Client;
+using Notify.Interfaces;
 using Refit;
 using DfE.CheckPerformanceData.Infrastructure.Notify;
 
@@ -321,6 +323,44 @@ public static class DependencyManager
                         ctx.HttpContext.RequestServices.GetRequiredService<ILoggerFactory>()
                             .CreateLogger("DfeSignInEvents")
                             .LogWarning(ex, "Failed to record organisation login for dashboard metrics.");
+                    }
+
+                    // Fold together the two identities one person can have — a DfE Sign-in subject
+                    // and an address they typed into an open mailing-list form — so they do not end
+                    // up receiving two of everything. Creates nothing for the great majority who
+                    // have never subscribed to anything. Like the metrics above, a failure here must
+                    // never block a sign-in.
+                    try
+                    {
+                        var email = ctx.Principal!.FindFirst(ClaimTypes.Email)?.Value;
+                        var subject = ctx.Principal!.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+
+                        if (!string.IsNullOrWhiteSpace(email) && !string.IsNullOrWhiteSpace(subject))
+                        {
+                            var reconciler = ctx.HttpContext.RequestServices
+                                .GetRequiredService<ISubscriberReconciler>();
+
+                            var reconcileOutcome = await reconciler.ReconcileAsync(new SubscriberIdentity
+                            {
+                                UserSub = subject,
+                                Email = email,
+                                DisplayName = rolesIdentity.FindFirst(ClaimTypes.Name)?.Value,
+                                OrganisationName = rolesIdentity.FindFirst("organisation_name")?.Value,
+                                Ukprn = rolesIdentity.FindFirst("ukprn")?.Value,
+                                OrganisationUrn = rolesIdentity.FindFirst("organisation_urn")?.Value,
+                                OrganisationLaestab = rolesIdentity.FindFirst("organisation_laestab")?.Value,
+                                OrganisationTypeId = rolesIdentity.FindFirst("organisation_type_id")?.Value
+                            });
+
+                            // Tell the person, once, on the page they land on. Failing to store the
+                            // notice must not block the sign-in (the surrounding catch logs it).
+                            SubscriberClaimNotice.Remember(ctx.HttpContext, reconcileOutcome, email);
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        NotificationIdentityLog.ReconcileFailed(
+                            ctx.HttpContext.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("DfeSignInEvents"), ex);
                     }
 
                     // Clear any prior dev-impersonation marker on a fresh real sign-in so
@@ -615,36 +655,98 @@ public static class DependencyManager
 
     public static IServiceCollection AddNotifyService(this IServiceCollection services, IConfiguration config)
     {
-        if (NotifyServiceRegistration.ShouldUseFake(config))
-        {
-            services.AddSingleton<INotifyService, DevConsoleNotifyService>();
-            // Bind settings without validation so bulk-email threshold/config resolves in dev/fake mode.
-            services.AddOptions<NotifySettings>()
-                .Bind(config.GetSection(NotifySettings.SectionName));
-            return services;
-        }
-
+        // No [Required], no ValidateDataAnnotations, no ValidateOnStart on this binding: missing
+        // or malformed Notify configuration is a banner in the admin area (see NotifyModeResolver),
+        // never a reason either host refuses to start. The one exception is
+        // the journey path below, which still validates its own configured template id — but only
+        // when the real client is the one that will actually be used.
         services.AddOptions<NotifySettings>()
-            .Bind(config.GetSection(NotifySettings.SectionName))
-            .ValidateDataAnnotations()
-            .ValidateOnStart();
+            .Bind(config.GetSection(NotifySettings.SectionName));
+
+        // The runtime resolver's own dependencies. INotifyEmailClient is deliberately NOT
+        // registered here at all: the module's mail (direct sends, the outbox) resolves a channel
+        // per call from INotifyRuntime instead, so anything that still asks for a static
+        // INotifyEmailClient fails ValidateOnBuild rather than quietly getting the wrong client.
+        services.AddSingleton<INotifyClientFactory, DfE.CheckPerformanceData.Infrastructure.Notify.NotifyClientFactory>();
+        services.AddSingleton<DfE.CheckPerformanceData.Infrastructure.Notify.NotifyClientCache>();
+        services.AddSingleton(new DfE.CheckPerformanceData.Infrastructure.Notify.NotifyUseFakeSetting(
+            NotifyServiceRegistration.ShouldUseFake(config)));
+        services.AddScoped<INotifyRuntime, DfE.CheckPerformanceData.Infrastructure.Notify.NotifyRuntime>();
+        services.AddDevNotifyCapture(config);
+
+        services.AddScoped<INotificationMailer, DfE.CheckPerformanceData.Infrastructure.Notify.NotificationMailer>();
+
+        AddJourneyNotifyService(services, config);
+
+        return services;
+    }
+
+    /// <summary>
+    /// The development capture of the console fake's emails. It is on only where
+    /// <see cref="DfE.CheckPerformanceData.Infrastructure.Notify.DevNotifyCapture.IsAllowed"/> is
+    /// true and the host registers a shared distributed cache. Anything else gets the disabled
+    /// capture, so a host that cannot decide keeps nothing.
+    /// </summary>
+    public static IServiceCollection AddDevNotifyCapture(this IServiceCollection services, IConfiguration config)
+    {
+        services.AddSingleton<IDevNotifyCapture>(sp =>
+        {
+            // Decide first: building the PostgreSQL cache opens a connection, so a host with the
+            // capture off never builds it.
+            if (!DfE.CheckPerformanceData.Infrastructure.Notify.DevNotifyCapture.IsAllowed(
+                    config, sp.GetService<IHostEnvironment>()))
+            {
+                return DfE.CheckPerformanceData.Infrastructure.Notify.DevNotifyCapture.Disabled;
+            }
+
+            var cache = sp.GetService<Microsoft.Extensions.Caching.Distributed.IDistributedCache>();
+            return cache is not null
+                ? new DfE.CheckPerformanceData.Infrastructure.Notify.DevNotifyCapture(
+                    cache, sp.GetService<TimeProvider>() ?? TimeProvider.System)
+                : DfE.CheckPerformanceData.Infrastructure.Notify.DevNotifyCapture.Disabled;
+        });
+        return services;
+    }
+
+    // The six journey emails and the DLQ alert (INotifyService) belong to the Notify service this
+    // deployment's own configuration was issued for — an admin-entered key from a possibly
+    // different service must never be used for them, so they keep their own client built straight
+    // from configuration, independent of INotifyRuntime and the admin settings row entirely.
+    private static void AddJourneyNotifyService(IServiceCollection services, IConfiguration config)
+    {
+        var useFakeConfigured = NotifyServiceRegistration.ShouldUseFake(config);
+        var configuredKey = config[$"{NotifySettings.SectionName}:ApiKey"];
+        var journeyIsReal = !useFakeConfigured && NotifyApiKeyFormat.IsValid(configuredKey);
+
+        if (!journeyIsReal)
+        {
+            // The same NotifyService as the real path, over the console client and told it is
+            // mocked, so journey emails still reach the email log (as not sent, and why) with
+            // everything a resend needs.
+            var mode = useFakeConfigured
+                ? DfE.CheckPerformanceData.Infrastructure.Notify.JourneyNotifyMode.UseFakeIsOn
+                : DfE.CheckPerformanceData.Infrastructure.Notify.JourneyNotifyMode.NoUsableKey;
+            services.AddSingleton<INotifyService>(sp => new NotifyService(
+                new DfE.CheckPerformanceData.Infrastructure.Notify.DevConsoleNotifyEmailClient(
+                    sp.GetRequiredService<ILogger<DfE.CheckPerformanceData.Infrastructure.Notify.DevConsoleNotifyEmailClient>>()),
+                sp.GetRequiredService<IOptions<NotifySettings>>(),
+                sp.GetRequiredService<ILogger<NotifyService>>(),
+                sp.GetRequiredService<IEmailLog>(),
+                resiliencePipeline: null,
+                mode));
+            services.AddHostedService(sp => new DfE.CheckPerformanceData.Infrastructure.Notify.NotifyJourneyFallbackWarning(
+                useFakeConfigured, sp.GetRequiredService<ILogger<DfE.CheckPerformanceData.Infrastructure.Notify.NotifyJourneyFallbackWarning>>()));
+            return;
+        }
 
         services.AddOptions<PollySettings>()
             .Bind(config.GetSection("NotifyPollySettings"))
             .ValidateDataAnnotations()
             .ValidateOnStart();
 
-        services.AddSingleton<NotificationClient>(sp =>
-        {
-            var notifySettings = sp.GetRequiredService<IOptions<NotifySettings>>().Value;
-            return new NotificationClient(notifySettings.ApiKey);
-        });
-
-        services.AddSingleton<INotifyEmailClient>(sp =>
-        {
-            var client = sp.GetRequiredService<NotificationClient>();
-            return new NotifyEmailClient(client);
-        });
+        services.AddSingleton<IAsyncNotificationClient>(_ => new NotificationClient(configuredKey));
+        services.AddSingleton<DfE.CheckPerformanceData.Infrastructure.Notify.NotifyEmailClient>(sp =>
+            new DfE.CheckPerformanceData.Infrastructure.Notify.NotifyEmailClient(sp.GetRequiredService<IAsyncNotificationClient>()));
 
         services.AddSingleton<ResiliencePipeline>(sp =>
         {
@@ -653,8 +755,12 @@ public static class DependencyManager
             return ResiliencePipelineFactory.CreateNotifyRetryPipeline(settings, logger);
         });
 
-        services.AddSingleton<INotifyService, NotifyService>();
-
-        return services;
+        services.AddSingleton<INotifyService>(sp => new NotifyService(
+            sp.GetRequiredService<DfE.CheckPerformanceData.Infrastructure.Notify.NotifyEmailClient>(),
+            sp.GetRequiredService<IOptions<NotifySettings>>(),
+            sp.GetRequiredService<ILogger<NotifyService>>(),
+            sp.GetRequiredService<IEmailLog>(),
+            sp.GetRequiredService<ResiliencePipeline>(),
+            DfE.CheckPerformanceData.Infrastructure.Notify.JourneyNotifyMode.Real));
     }
 }

@@ -6,6 +6,7 @@ using DfE.CheckPerformanceData.Application.LandingPage;
 using DfE.CheckPerformanceData.Application.RequestSubmission;
 using DfE.CheckPerformanceData.Application.WindowManagement;
 using DfE.CheckPerformanceData.Persistence.Contexts;
+using DfE.CheckPerformanceData.Persistence.Notifications;
 using DfE.CheckPerformanceData.Persistence.Repositories;
 using DfE.CheckPerformanceData.Persistence.Seeding;
 using Microsoft.EntityFrameworkCore;
@@ -100,6 +101,78 @@ public static class DependencyManager
             Observability.DbMetricsSink>();
         services.AddScoped<Application.Observability.IShareTokenService,
             Observability.ShareTokenService>();
+
+        services.AddScoped<Application.Notifications.ISubscriptionReader,
+            Notifications.SubscriptionReader>();
+
+        services.AddScoped<Application.Notifications.ISubscriptionService,
+            Notifications.SubscriptionService>();
+
+        services.AddScoped<Application.Notifications.IPageFollowWelcomeService,
+            Notifications.PageFollowWelcomeService>();
+
+        services.AddScoped<Application.Notifications.ISubscriberTokenService,
+            Notifications.SubscriberTokenService>();
+
+        services.AddScoped<Application.Notifications.IRateLimiter,
+            Notifications.PostgresRateLimiter>();
+
+        services.AddScoped<Application.Notifications.IOpenSignupService,
+            Notifications.OpenSignupService>();
+        services.AddScoped<Application.Notifications.ISignupConfirmationGate,
+            Notifications.SignupConfirmationGate>();
+        services.AddScoped<Application.Notifications.ITokenPreferencesService,
+            Notifications.TokenPreferencesService>();
+
+        services.AddScoped<Application.Notifications.ISubscriberReconciler,
+            Notifications.SubscriberReconciler>();
+
+        services.AddScoped<Application.Notifications.IEmailTemplateService,
+            Notifications.EmailTemplateService>();
+
+        services.AddScoped<Application.Notifications.INotificationOutbox,
+            Notifications.NotificationOutbox>();
+
+        services.AddScoped<Application.Notifications.INotificationDigestGatherer,
+            Notifications.NotificationDigestGatherer>();
+
+        services.AddScoped<Application.Notifications.IPagePublishNotifier,
+            Notifications.PagePublishNotifier>();
+
+        services.AddScoped<Application.Notifications.IListWelcomeDetailsReader,
+            Notifications.ListWelcomeDetailsReader>();
+        services.AddScoped<Application.Notifications.INotificationRuleService,
+            Notifications.NotificationRuleService>();
+
+        services.AddScoped<Application.Notifications.IMailingListAdminService,
+            Notifications.MailingListAdminService>();
+
+        services.AddScoped<Application.Notifications.ISuppressionService,
+            Notifications.SuppressionService>();
+
+        services.AddScoped<Application.Notifications.IPageFollowerAdminService,
+            Notifications.PageFollowerAdminService>();
+        services.AddScoped<Application.Notifications.IMailingListMembershipAdminService,
+            Notifications.MailingListMembershipAdminService>();
+        services.AddScoped<Application.Notifications.ISubscriberDirectory,
+            Notifications.SubscriberDirectory>();
+
+        services.AddScoped<Application.Notifications.ISubscriberErasureService,
+            Notifications.SubscriberErasureService>();
+        services.AddScoped<Application.Notifications.IUnconfirmedSignupPurgeService,
+            Notifications.UnconfirmedSignupPurgeService>();
+
+        services.AddScoped<Application.Notifications.Statistics.INotificationStatsService,
+            Notifications.NotificationStatsService>();
+
+        services.AddScoped<Application.Notifications.Statistics.INotificationHealthService,
+            Notifications.NotificationHealthService>();
+
+        services.AddScoped<Application.Notifications.INotificationSendHistory,
+            Notifications.NotificationSendHistory>();
+
+        services.AddEmailLog();
+
         services.AddScoped<Application.Analytics.ISearchAnalyticsSink,
             Analytics.DbSearchAnalyticsSink>();
         services.AddScoped<Application.Analytics.ISearchMessageService,

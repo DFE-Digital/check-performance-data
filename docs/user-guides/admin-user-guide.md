@@ -166,7 +166,7 @@ Use *Pages* to find, create, edit, move, copy and delete pages.
 ![The Pages screen, showing the top-level pages of the site with a row of icon buttons on each row](admin/images/cms-pages.png)
 *The Pages screen, showing the top level of the site.*
 
-The screen lists the pages at one level of the site tree. Each row shows the page title, its path and the type of page: content, wiki or folder. Select a page title to open the pages below it.
+The screen lists the pages at one level of the site tree. Each row shows the page title, its path, the type of page (content, wiki or folder) and the number of followers. The Followers column shows 0 for a page nobody follows. Select a page title to open the pages below it.
 
 Each row has icon buttons. Their names are:
 
@@ -196,7 +196,7 @@ The service creates the page as a draft and opens it in the page editor. A new p
 
 #### Editing a page
 
-Select **Edit** on a page to open the page editor. It has 3 tabs: Content, Properties and Versions. Above the tabs, a tag shows whether the page is published or a draft, and which version.
+Select **Edit** on a page to open the page editor. It has 3 tabs: Content, Properties and Versions. Above the tabs, a tag shows whether the page is published or a draft, and which version. When people follow the page, a blue tag beside them shows how many, for example "12 people are watching this page". The tag is not shown when nobody follows the page.
 
 ![The page editor for the Page not found page, showing a Rich text widget on the Content tab and the Save, Publish draft and Unpublish buttons](admin/images/cms-page-edit.png)
 *The page editor. This page has one Rich text widget on the Content tab.*
@@ -371,6 +371,19 @@ A session screen shows every search one visitor made, with the time, query, scop
 
 > **Warning** Select **Delete this session's data** to permanently delete every search event and support message from that session. The service asks you to confirm with *Delete this session's data?* This cannot be undone. The deletion is recorded in the audit log.
 
+
+### Email rules
+
+An email rule says when the service sends an email, to whom, and with which email template. Open *Email rules* under the notifications section to see them. Each rule shows a sentence that says what it does, and whether it is *On*, *Off* or *Not sending*. A rule says *Not sending* when its template is missing, has no version in use, or belongs to another kind of rule. The number of rules on a page follows the *CMS:PageLength* system setting, like the other lists in the notifications section. This includes the versions and the history of an email template, and the mailing lists and followed pages of one subscriber.
+
+To add a rule, select **Add an email rule**. Enter a rule name, then answer **When should this rule send?**
+
+- **Page published**: when an editor publishes a page and chooses to notify, everyone who follows that page gets the email. Enter the path of the pages that the rule covers. Leave it blank to cover every page.
+- **Someone joins a mailing list**: when a person joins a list, only that person gets the email, once. Choose one list in **Which mailing list**, or choose *Any mailing list*. A rule for one list is used instead of the rule for any list. A person who is already a member, and a person added by an admin, get no email. If the list of a rule is deleted, the rule's edit page shows the list as *(deleted list)*. Choose another list, or *Any mailing list*, before you save.
+
+Choose an email template. The list shows published templates only, grouped by kind. A template of the wrong kind is refused when you save. You cannot change when a rule sends after you save it. To change it, delete the rule and add a new one.
+
+The service ships a *List welcome* rule for any mailing list. It is off. Select **Turn on** when you want new members to get a welcome email.
 
 ## 5. System administration
 
@@ -609,7 +622,7 @@ To change the CSS or JavaScript:
 2. Tick or clear **Apply the custom CSS to the site** or **Apply the custom JavaScript to the site**.
 3. Select **Save**. The service confirms with *Site CSS and JavaScript saved.*
 
-The CSS is added after the service's own styles, so its rules can override them. The JavaScript runs once each page has loaded.
+The CSS is added after the service's own styles, so its rules can override them. The JavaScript runs once each page has loaded. Custom JavaScript does not run on the notification pages (the ones under `/admin/notifications`), because they show subscribers' personal data; the CSS still applies there.
 
 > **Warning** JavaScript added here runs for every user, administrators included. Test it carefully before you switch it on.
 
@@ -1577,7 +1590,7 @@ This appendix explains every setting on the *System settings* screen. The settin
 
 | Setting | What it does | Default |
 |---|---|---|
-| `CMS:PageLength` | The number of rows shown on each page of a list. | 20 |
+| `CMS:PageLength` | The number of rows shown on each page of a list. A page with two lists, such as the version history of an email template or the page of one subscriber, pages each list separately. | 20 |
 | `CMS:SearchDebugOn` | When on, the service records why each page did or did not appear in a search, for people fixing search problems. | Off |
 | `CMS:ShowDeleteAllButton` | When on, the Content staging screen offers the Clear all CMS content button. It never appears in production, QA or preproduction, whatever this says. | Off |
 
@@ -1622,6 +1635,20 @@ These settings decide when the health strip on the Pipeline dashboard changes co
 | Setting | What it does | Default |
 |---|---|---|
 | `Notify:UseFake` | When on, the service does not send real emails. It writes them to a log instead. Turn this off in an environment where emails need to go out, such as the dead-letter queue alerts. | On |
+| `Notifications:DigestHour` | The hour of the day, in UK time, at which the service queues the daily and weekly summary emails. Use a whole number from 0 to 23. The settings page refuses any other value. | 8 |
+| `Notifications:DigestWeekday` | The day of the week on which the service queues the weekly summary emails: 1 is Monday and 7 is Sunday. The settings page refuses any other value. | 1 |
+
+The service queues each summary in the first five minutes after its due time. To test a summary by hand, set `Notifications:DigestHour` to the current hour in UK time. The service queues the summary within five minutes, once for each day. A weekly summary also needs `Notifications:DigestWeekday` to be today. If no version of the summary template is live and changes wait, the service waits and tries again. A change of the hour or the day does not send an extra summary. The next summary goes out at the next due time of the new schedule.
+
+The email rule *List welcome* sends one email to a person when they join a mailing list. It is off until an admin turns it on. The service sends the email only when a person's own new membership starts. It does not send it to someone who already belongs to the list, or to an address that is blocked. The email goes through the same queue as page emails, so the sending switch and the delay for failed emails apply to it. It uses the published version of the *List welcome* email template.
+
+The send history and the statistics page list every email send. Each row names its kind: *Page changed*, *List welcome*, *Daily summary* or *Weekly summary*. A summary send is not about one page, so its Page column says *Not about one page*, and the page filter does not list it. A list welcome row names the mailing list. A person who chose a daily or weekly summary does not get an email for each page change. The service holds that change for their summary. The send shows these held emails as *in a summary email*. They are not counted as *not sent*, and the *Not sent* filter does not show them. A summary send that had nothing to say for a person shows *Nothing was waiting for this summary email*.
+
+An email can show as *Sending* for a few minutes. This happens when the service cannot record that GOV.UK Notify took the email. The service then checks with GOV.UK Notify before it sends the email again, so the person does not get it twice.
+
+A held change waits until the next summary takes it. Until then, the send is not *Finished*, and you can stop it. This is also true when every follower chose a summary. The stop page shows these changes as *Waiting for a summary email*. Stopping the send removes the held changes that no summary has taken yet. A change that is already in a summary is not removed.
+
+A person who leaves a mailing list and joins it again within 24 hours does not get a second welcome email. The send history shows that welcome as not sent, with the reason *The person had a welcome to this list in the last 24 hours*. A list welcome send shows the subject of its template with the list name. A name in the subject shows the template's fallback text, not the person's name.
 
 ### Search analytics
 

@@ -28,6 +28,15 @@ public sealed class AdminAccessibilityTests(PlaywrightFixture fixture) : Seeding
     [InlineData("/admin/Search/ZeroResults")]
     [InlineData("/admin/messages")]
     [InlineData("/admin/storage/app/rules-config")]
+    [InlineData("/admin/notifications/templates")]
+    [InlineData("/admin/notifications/stats")]
+    [InlineData("/admin/notifications/settings")]
+    [InlineData("/admin/notifications/settings/impersonation-email")]
+    [InlineData("/admin/notifications/email-log")]
+    [InlineData("/admin/notifications/lists")]
+    [InlineData("/admin/notifications/rules")]
+    [InlineData("/admin/notifications/sends")]
+    [InlineData("/admin/notifications/suppressions")]
     [InlineData("/admin/media")]
     [InlineData("/admin/media/move-embedded")]
     [InlineData("/admin/media/reports/alt-text")]
@@ -55,6 +64,194 @@ public sealed class AdminAccessibilityTests(PlaywrightFixture fixture) : Seeding
         {
             await AuthHelpers.ImpersonateAsEditorAsync(Fixture);
         }
+    }
+
+    // The Schedule page's radios and start-date field only render for a version that is not
+    // currently live, so scanning it needs a real draft rather than a fixed path. This creates a
+    // throwaway draft on the seeded mailing-list confirmation template, scans its Schedule page,
+    // then deletes the draft again so no other test is left with an extra version.
+    [SkippableFact]
+    public async Task SchedulePage_ForADraftVersion_HasNoWcagViolations()
+    {
+        Skip.IfNot(RuntimeInformation.IsOSPlatform(OSPlatform.Linux),
+            "Playwright browser test Linux-only");
+
+        string? templateId = null;
+        try
+        {
+            var adminCookie = await AuthHelpers.ImpersonateAsAdminAsync(Fixture);
+            AttachCookieToContext(adminCookie);
+
+            templateId = await FindMailingListConfirmationTemplateIdAsync();
+            await Page.GotoAsync($"{Fixture.BaseUrl}/admin/notifications/templates/{templateId}");
+            var bodyField = Page.Locator("#Body");
+            var original = await bodyField.InputValueAsync();
+            await bodyField.FillAsync(original + $"\n\ne2e-{Guid.NewGuid():N}");
+            await Page.Locator("form[action$='/save'] button[formaction$='/save-and-schedule']").ClickAsync();
+            await Page.WaitForURLAsync("**/schedule");
+
+            await Page.Locator("#main-content").First.WaitForAsync(
+                new LocatorWaitForOptions { State = WaitForSelectorState.Visible });
+
+            await AxeChecks.ExpectNoViolationsAsync(Page, $"/admin/notifications/templates/{templateId}/versions/.../schedule");
+        }
+        finally
+        {
+            // In finally rather than only on the success path — a failed axe assertion above must
+            // not leave a stray draft on the seeded template for the next test to trip over.
+            if (templateId is not null)
+            {
+                await DeleteDraftVersionAsync(templateId);
+            }
+            await AuthHelpers.ImpersonateAsEditorAsync(Fixture);
+        }
+    }
+
+    // The delete-confirmation page's refused-GET rendering (an inset only, no error summary) is
+    // exercised here against the seeded live version, which every fresh stack has without needing
+    // any state this test would have to clean up afterwards.
+    [SkippableFact]
+    public async Task ConfirmDeletePage_ForTheLiveVersion_HasNoWcagViolations()
+    {
+        Skip.IfNot(RuntimeInformation.IsOSPlatform(OSPlatform.Linux),
+            "Playwright browser test Linux-only");
+
+        try
+        {
+            var adminCookie = await AuthHelpers.ImpersonateAsAdminAsync(Fixture);
+            AttachCookieToContext(adminCookie);
+
+            var templateId = await FindMailingListConfirmationTemplateIdAsync();
+            var path = $"/admin/notifications/templates/{templateId}/versions/1/delete";
+            var response = await Page.GotoAsync($"{Fixture.BaseUrl}{path}");
+            Assert.NotNull(response);
+            Assert.Equal(200, response!.Status);
+
+            await Page.Locator("#main-content").First.WaitForAsync(
+                new LocatorWaitForOptions { State = WaitForSelectorState.Visible });
+
+            await AxeChecks.ExpectNoViolationsAsync(Page, path);
+        }
+        finally
+        {
+            await AuthHelpers.ImpersonateAsEditorAsync(Fixture);
+        }
+    }
+
+    // The same pages in the states the clean scans above do not reach. A draft's Schedule page with
+    // nothing chosen shows the field-level error markup; its delete confirmation is the deletable
+    // state with the warning and the submit button; and a delete POST for the live version is
+    // refused, which renders the error summary. Each scan runs on a throwaway draft that is removed
+    // again in the finally block.
+    [SkippableFact]
+    public async Task SchedulePage_WithNothingChosen_HasNoWcagViolations()
+    {
+        Skip.IfNot(RuntimeInformation.IsOSPlatform(OSPlatform.Linux),
+            "Playwright browser test Linux-only");
+
+        string? templateId = null;
+        try
+        {
+            var adminCookie = await AuthHelpers.ImpersonateAsAdminAsync(Fixture);
+            AttachCookieToContext(adminCookie);
+
+            templateId = await FindMailingListConfirmationTemplateIdAsync();
+            await CreateDraftAndOpenItsSchedulePageAsync(templateId);
+
+            await Page.Locator("form button[type=submit]:has-text('Save dates')").ClickAsync();
+            await Page.Locator(".govuk-error-summary").WaitForAsync(
+                new LocatorWaitForOptions { State = WaitForSelectorState.Visible });
+
+            await AxeChecks.ExpectNoViolationsAsync(Page, "the schedule page with nothing chosen");
+        }
+        finally
+        {
+            if (templateId is not null)
+            {
+                await DeleteDraftVersionAsync(templateId);
+            }
+            await AuthHelpers.ImpersonateAsEditorAsync(Fixture);
+        }
+    }
+
+    [SkippableFact]
+    public async Task ConfirmDeletePage_ForADraftVersion_AndItsRefusedPost_HaveNoWcagViolations()
+    {
+        Skip.IfNot(RuntimeInformation.IsOSPlatform(OSPlatform.Linux),
+            "Playwright browser test Linux-only");
+
+        string? templateId = null;
+        try
+        {
+            var adminCookie = await AuthHelpers.ImpersonateAsAdminAsync(Fixture);
+            AttachCookieToContext(adminCookie);
+
+            templateId = await FindMailingListConfirmationTemplateIdAsync();
+            var draftVersion = await CreateDraftAndOpenItsSchedulePageAsync(templateId);
+
+            await Page.GotoAsync(
+                $"{Fixture.BaseUrl}/admin/notifications/templates/{templateId}/versions/{draftVersion}/delete");
+            await Page.Locator("button:has-text('Yes, delete')").WaitForAsync(
+                new LocatorWaitForOptions { State = WaitForSelectorState.Visible });
+            await AxeChecks.ExpectNoViolationsAsync(Page, "the delete confirmation for a draft version");
+
+            // Re-aim the form at the live version so the POST is refused and the page comes back
+            // with the error summary, which is the state worth scanning.
+            await Page.Locator("form[action$='/delete']").EvaluateAsync(
+                $"form => form.setAttribute('action', '/admin/notifications/templates/{templateId}/versions/1/delete')");
+            await Page.Locator("button:has-text('Yes, delete')").ClickAsync();
+            await Page.Locator(".govuk-error-summary").WaitForAsync(
+                new LocatorWaitForOptions { State = WaitForSelectorState.Visible });
+
+            await AxeChecks.ExpectNoViolationsAsync(Page, "the refused delete confirmation");
+        }
+        finally
+        {
+            if (templateId is not null)
+            {
+                await DeleteDraftVersionAsync(templateId);
+            }
+            await AuthHelpers.ImpersonateAsEditorAsync(Fixture);
+        }
+    }
+
+    // Saves a throwaway draft on the template through the edit form's save-and-schedule button and
+    // returns its version number, read from the schedule page URL it lands on.
+    private async Task<string> CreateDraftAndOpenItsSchedulePageAsync(string templateId)
+    {
+        await Page.GotoAsync($"{Fixture.BaseUrl}/admin/notifications/templates/{templateId}");
+        var bodyField = Page.Locator("#Body");
+        var original = await bodyField.InputValueAsync();
+        await bodyField.FillAsync(original + $"\n\ne2e-{Guid.NewGuid():N}");
+        await Page.Locator("form[action$='/save'] button[formaction$='/save-and-schedule']").ClickAsync();
+        await Page.WaitForURLAsync("**/schedule");
+        await Page.Locator("#main-content").First.WaitForAsync(
+            new LocatorWaitForOptions { State = WaitForSelectorState.Visible });
+
+        var segments = new Uri(Page.Url).AbsolutePath.TrimEnd('/').Split('/');
+        return segments[^2];
+    }
+
+    private async Task<string> FindMailingListConfirmationTemplateIdAsync()
+    {
+        // The index is paged, so the link is not always on page one.
+        var link = Page.GetByRole(AriaRole.Link, new() { Name = "Mailing list confirmation", Exact = true });
+        await AdminListPager.GotoPageWithAsync(
+            Page, $"{Fixture.BaseUrl}/admin/notifications/templates", link, "the Mailing list confirmation template");
+        var href = await link.GetAttributeAsync("href");
+        Assert.NotNull(href);
+        return href!.TrimEnd('/').Split('/').Last();
+    }
+
+    private async Task DeleteDraftVersionAsync(string templateId)
+    {
+        await Page.GotoAsync($"{Fixture.BaseUrl}/admin/notifications/templates/{templateId}/versions");
+        var draftRow = Page.Locator("tr", new PageLocatorOptions { HasTextString = "Draft" }).First;
+        if (await draftRow.CountAsync() == 0) return;
+
+        await draftRow.Locator("a:has-text('Delete')").ClickAsync();
+        await Page.Locator("button:has-text('Yes, delete')").ClickAsync();
+        await Page.WaitForURLAsync("**/versions");
     }
 
     private void AttachCookieToContext(string? cookieHeader)

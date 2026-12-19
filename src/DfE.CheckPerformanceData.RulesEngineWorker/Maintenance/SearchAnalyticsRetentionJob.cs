@@ -111,6 +111,10 @@ public sealed class SearchAnalyticsRetentionJob : BackgroundService
                 eventsPurged, eventsDays);
         }
 
+        // A stop that arrives between the two purges ends the run here, so the second purge does not
+        // start. Its rows stay for the next run.
+        cancellationToken.ThrowIfCancellationRequested();
+
         var messagesDays = SearchAnalyticsRetention.ClampMessageDays(
             await settings.GetIntAsync(SettingKeys.SearchAnalyticsMessageRetentionDays));
         var messagesPurged = await messageService.PurgeExpiredMessagesAsync(

@@ -25,12 +25,14 @@ public sealed class AdminNavRegistryGroupingTests
 
 		var groups = entries.Where(e => e.ParentKey is null).ToList();
 
-		// Eight: the Amendment requests group was retired (its per-window requests page is reached
+		// Nine: the Amendment requests group was retired (its per-window requests page is reached
 		// from the windows table now) and the Storage administration group went with the blob
 		// browser moving under Danger zone, which is itself a root group registered everywhere;
 		// plus the Data egress group (AB#294553); plus the Audit log root tile (AB#294592), a root
-		// Current branch's newer admin tiles plus impersonation.
-		Assert.Equal(9, groups.Count);
+		// with a URL and no children like Dashboard. Manage windows is a top-level link: the Window
+		// administration group went when it held that one tile only. Plus the Notifications group
+		// and the View as an establishment root tile.
+		Assert.Equal(10, groups.Count);
 		var groupKeys = groups.Select(g => g.Key).ToHashSet();
 		Assert.Contains("dashboard", groupKeys);
 		Assert.Contains("cms-admin", groupKeys);
@@ -42,6 +44,7 @@ public sealed class AdminNavRegistryGroupingTests
 		Assert.Contains("messages-group", groupKeys);
 		Assert.Contains("egress-group", groupKeys);
 		Assert.Contains("audit-log", groupKeys);
+		Assert.Contains("notifications-group", groupKeys);
 	}
 
 	// --- Tiles_Have_NonNull_ParentKey_Matching_An_Existing_Entry ---
@@ -72,12 +75,19 @@ public sealed class AdminNavRegistryGroupingTests
 
 		var keys = entries.Select(e => e.Key).ToList();
 
-		// 31: the Amendment requests group and its Uncommitted requests tile were retired
+		// 43: the Amendment requests group and its Uncommitted requests tile were retired
 		// together and the Storage administration group went when the blob browser moved under
 		// Danger zone, which this overload registers along with the browser but without the
 		// gated Reset seed data tile — plus the Data egress group and its Start a new egress
-		// The Media library tile adds one more, giving 36. The Contact us messages tile gives 37.
-		Assert.Equal(37, keys.Count);
+		// tile (AB#294553) and its Egress runs tile (AB#294590) and the Audit log root tile (AB#294592),
+		// and the Home page banners CMS tile (#566).
+		// The Site assets tile (#429) is new. The Create new window tile went: a new window starts from the button on Manage windows.
+		// That left Manage windows alone in Window administration, so the group went as well.
+		// Plus the Notifications group, its Email templates tile, its Mailing lists tile, its
+		// Subscribers tile, its Pages tile, its Email rules tile, its Statistics tile, its Send history tile, its
+		// Email log tile and its Email settings tile. Plus the View as an establishment tile.
+		// Plus the Media library tile and the Contact us messages tile.
+		Assert.Equal(47, keys.Count);
 		Assert.Equal(keys.Count, keys.Distinct().Count());
 	}
 

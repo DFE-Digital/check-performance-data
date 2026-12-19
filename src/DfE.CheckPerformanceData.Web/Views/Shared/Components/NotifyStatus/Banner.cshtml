@@ -1,0 +1,51 @@
+@using DfE.CheckPerformanceData.Application.Notify
+@model DfE.CheckPerformanceData.Web.Controllers.ViewModels.NotifyStatusViewModel
+@*
+    GDS "important" notification banner, rendered by _NotificationsAdminLayout on every
+    notifications admin page straight after the page's own back link and any flash banner. Renders
+    nothing while the mode is Live. With one reason it's a heading and a body; with several it's a
+    fixed heading and a bulleted list, because the resolver only ever names one winning reason
+    but several can be true at once (e.g. "no key" and "sending off" together).
+*@
+@if (!Model.IsLive && Model.Reasons.Count > 0)
+{
+    var copy = DfE.CheckPerformanceData.Web.ViewComponents.NotifyStatusReasonCopyTable.Entries;
+
+    <div class="govuk-notification-banner" role="region"
+         aria-labelledby="notify-status-banner-title" data-module="govuk-notification-banner">
+        <div class="govuk-notification-banner__header">
+            <h2 class="govuk-notification-banner__title" id="notify-status-banner-title">Important</h2>
+        </div>
+        <div class="govuk-notification-banner__content">
+            @if (Model.Reasons.Count == 1)
+            {
+                var reason = copy[Model.Reasons[0]];
+                <p class="govuk-notification-banner__heading">@reason.Heading</p>
+                <p class="govuk-body">
+                    @reason.Body
+                    @if (Model.CanManageSettings && reason.LinkText is not null)
+                    {
+                        <text> </text><a class="govuk-notification-banner__link" href="@reason.LinkHref">@reason.LinkText</a>
+                    }
+                </p>
+            }
+            else
+            {
+                <p class="govuk-notification-banner__heading">Emails are not being sent</p>
+                <ul class="govuk-list govuk-list--bullet">
+                    @foreach (var reasonKey in Model.Reasons)
+                    {
+                        var reason = copy[reasonKey];
+                        <li>
+                            @reason.Heading. @reason.Body
+                            @if (Model.CanManageSettings && reason.LinkText is not null)
+                            {
+                                <text> </text><a class="govuk-notification-banner__link" href="@reason.LinkHref">@reason.LinkText</a>
+                            }
+                        </li>
+                    }
+                </ul>
+            }
+        </div>
+    </div>
+}

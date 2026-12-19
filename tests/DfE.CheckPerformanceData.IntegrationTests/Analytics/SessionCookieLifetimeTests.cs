@@ -85,6 +85,18 @@ public sealed class SessionCookieLifetimeTests
         }
     }
 
+    // The sign-in callback is a cross-site form post, so the browser withholds a Lax session cookie
+    // from it. The callback does not write the session: the notice shown after sign-in is in its own
+    // short-lived cookie (SubscriberClaimNotice). The person's session cookie still reaches the page
+    // after the sign-in redirect only because Lax cookies go with a top-level GET; Strict would drop
+    // it, so Strict must never be set here.
+    [Fact]
+    public void SessionCookie_IsLax_SoTheSignInRedirectCarriesIt()
+    {
+        var options = BuildSessionOptions(new Dictionary<string, string?>());
+        Assert.Equal(SameSiteMode.Lax, options.Cookie.SameSite);
+    }
+
     private static SessionOptions BuildSessionOptions(
         IDictionary<string, string?> settings,
         string environmentName = "Production")

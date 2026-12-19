@@ -1,0 +1,191 @@
+@using DfE.CheckPerformanceData.Web.Controllers
+@using DfE.CheckPerformanceData.Web.Common
+@using DfE.CheckPerformanceData.Web.Models.Notifications
+@model PageFollowersPartialModel
+@{
+    // Shared by the Pages screen and the page editor's Subscribers tab. The list name form (POST),
+    // the filter form (GET) and the unsubscribe form (POST) sit side by side, never nested. The
+    // messages come from the list name and unsubscribe actions through TempData.
+    var done = TempData[PageFollowerAdminController.ResultBannerKey] as string;
+    var problem = TempData[PageFollowerAdminController.ErrorKey] as string;
+    var problemField = TempData[PageFollowerAdminController.ErrorFieldKey] as string;
+    var attemptedName = TempData[PageFollowerAdminController.ListNameAttemptKey] as string;
+    var nameField = PageFollowerAdminController.ListNameFieldId;
+    var nameProblem = problemField == nameField ? problem : null;
+    var filtering = !string.IsNullOrWhiteSpace(Model.Filter);
+    var label = filtering ? "Followers matching your filter" : "Followers of this page";
+    var totalPages = Model.TotalPages;
+}
+
+@if (!string.IsNullOrEmpty(done))
+{
+    <div class="govuk-notification-banner govuk-notification-banner--success" role="alert"
+         aria-labelledby="page-followers-flash-title" data-module="govuk-notification-banner">
+        <div class="govuk-notification-banner__header">
+            <h2 class="govuk-notification-banner__title" id="page-followers-flash-title">Success</h2>
+        </div>
+        <div class="govuk-notification-banner__content">
+            <p class="govuk-notification-banner__heading">@done</p>
+        </div>
+    </div>
+}
+
+@if (!string.IsNullOrEmpty(problem))
+{
+    <div class="govuk-error-summary" data-module="govuk-error-summary">
+        <div role="alert">
+            <h2 class="govuk-error-summary__title">There is a problem</h2>
+            <div class="govuk-error-summary__body">
+                <ul class="govuk-list govuk-error-summary__list">
+                    <li><a href="#@(problemField ?? (Model.Rows.Count > 0 ? "follower-0" : "page-followers-filter"))">@problem</a></li>
+                </ul>
+            </div>
+        </div>
+    </div>
+}
+
+@if (Model.ListName is not null)
+{
+    <p class="govuk-body">
+        <strong>List name:</strong> @Model.ListName.Name
+        @if (!Model.ListName.IsCustom)
+        {
+            <span class="govuk-hint govuk-!-display-inline">(default)</span>
+        }
+    </p>
+}
+
+@if (Model.CanRenameList)
+{
+    <form method="post" action="/admin/notifications/pages/@Model.PageId/list-name" novalidate>
+        @Html.AntiForgeryToken()
+        <input type="hidden" name="listVersion" value="@Model.ListVersion" />
+        <input type="hidden" name="returnUrl" value="@Model.ReturnUrl" />
+        <div class="govuk-form-group@(nameProblem is null ? "" : " govuk-form-group--error")">
+            <label class="govuk-label" for="@PageFollowerAdminController.ListNameFieldId">Change list name</label>
+            <div class="govuk-hint" id="page-list-name-hint">
+                Leave blank to use the default name. Two lists cannot have the same name.
+            </div>
+            @if (nameProblem is not null)
+            {
+                <p class="govuk-error-message" id="page-list-name-error">
+                    <span class="govuk-visually-hidden">Error:</span> @nameProblem
+                </p>
+            }
+            <input class="govuk-input govuk-!-width-two-thirds@(nameProblem is null ? "" : " govuk-input--error")"
+                   id="@nameField" name="listName" type="text" maxlength="200" autocomplete="off"
+                   aria-describedby="page-list-name-hint@(nameProblem is null ? "" : " page-list-name-error")"
+                   value="@(attemptedName ?? (Model.ListName is { IsCustom: true } ? Model.ListName.Name : ""))" />
+        </div>
+        <button class="govuk-button govuk-button--secondary" data-module="govuk-button" type="submit">Save list name</button>
+    </form>
+}
+
+<form method="get" action="@Model.BaseUrl@Model.Fragment">
+    <div class="govuk-form-group">
+        <label class="govuk-label" for="page-followers-filter">Filter by email address or name</label>
+        <input class="govuk-input govuk-!-width-two-thirds" id="page-followers-filter" name="@Model.FilterParam" type="text"
+               value="@Model.Filter" maxlength="200" autocomplete="off" />
+    </div>
+    <button class="govuk-button govuk-button--secondary" data-module="govuk-button" type="submit">Filter</button>
+</form>
+
+@if (Model.Total == 0)
+{
+    <p class="govuk-body">
+        @(filtering ? "No followers match your filter." : "Nobody follows this page.")
+    </p>
+}
+else
+{
+    <h2 class="govuk-heading-m">@(Model.Total == 1 ? "1 follower" : $"{Model.Total} followers")</h2>
+
+    <form method="post" action="/admin/notifications/pages/@Model.PageId/unsubscribe">
+        @Html.AntiForgeryToken()
+        <input type="hidden" name="returnUrl" value="@Model.ReturnUrl" />
+        <div class="app-table-scroll" role="region" tabindex="0" aria-label="@label">
+            <table class="govuk-table">
+                <caption class="govuk-table__caption govuk-visually-hidden">@label</caption>
+                <thead class="govuk-table__head">
+                    <tr class="govuk-table__row">
+                        <th scope="col" class="govuk-table__header"><span class="govuk-visually-hidden">Select</span></th>
+                        <th scope="col" class="govuk-table__header">Email address</th>
+                        <th scope="col" class="govuk-table__header">Name</th>
+                        <th scope="col" class="govuk-table__header">Following since (UTC)</th>
+                    </tr>
+                </thead>
+                <tbody class="govuk-table__body">
+                    @for (var i = 0; i < Model.Rows.Count; i++)
+                    {
+                        var row = Model.Rows[i];
+                        <tr class="govuk-table__row">
+                            <td class="govuk-table__cell">
+                                <div class="govuk-checkboxes govuk-checkboxes--small" data-module="govuk-checkboxes">
+                                    <div class="govuk-checkboxes__item">
+                                        <input class="govuk-checkboxes__input" id="follower-@i" name="subscriberIds"
+                                               type="checkbox" value="@row.SubscriberId" />
+                                        <label class="govuk-label govuk-checkboxes__label" for="follower-@i">
+                                            <span class="govuk-visually-hidden">Select @row.Email</span>
+                                        </label>
+                                    </div>
+                                </div>
+                            </td>
+                            <td class="govuk-table__cell">
+                                @if (Model.CanOpenSubscribers)
+                                {
+                                    <a class="govuk-link" href="/admin/notifications/subscribers/@row.SubscriberId">@row.Email</a>
+                                }
+                                else
+                                {
+                                    @row.Email
+                                }
+                            </td>
+                            <td class="govuk-table__cell">
+                                @if (!string.IsNullOrWhiteSpace(row.DisplayName))
+                                {
+                                    @row.DisplayName
+                                }
+                                else
+                                {
+                                    <span class="govuk-hint govuk-!-margin-0">Not given</span>
+                                }
+                                @if (!row.SignedIn)
+                                {
+                                    <span class="govuk-hint govuk-!-margin-0 govuk-!-display-block">Not signed in, confirmed by email</span>
+                                }
+                            </td>
+                            <td class="govuk-table__cell">@row.FollowedSinceUtc.ToString("d MMMM yyyy HH:mm")</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+        <button class="govuk-button govuk-button--warning" data-module="govuk-button" type="submit">Unsubscribe selected</button>
+    </form>
+
+    @if (totalPages > 1)
+    {
+        <govuk-pagination>
+            @if (Model.Page > 1)
+            {
+                <govuk-pagination-previous href="@Model.PageUrl(Model.Page - 1)" />
+            }
+            @foreach (var entry in PaginationWindow.Build(Model.Page - 1, totalPages))
+            {
+                if (entry is null)
+                {
+                    <govuk-pagination-ellipsis />
+                }
+                else
+                {
+                    var number = entry.Value + 1;
+                    <govuk-pagination-item href="@Model.PageUrl(number)" current="@(number == Model.Page)">@number</govuk-pagination-item>
+                }
+            }
+            @if (Model.Page < totalPages)
+            {
+                <govuk-pagination-next href="@Model.PageUrl(Model.Page + 1)" />
+            }
+        </govuk-pagination>
+    }
+}

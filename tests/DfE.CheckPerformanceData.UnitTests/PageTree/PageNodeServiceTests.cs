@@ -377,6 +377,25 @@ public class PageNodeServiceTests
     }
 
     [Fact]
+    public async Task PublishDraft_ReturnsTheIdOfTheVersionItPublished()
+    {
+        var node = await Sut().CreatePageAsync(null, "page", "Page", "content", "u1");
+
+        var published = await Sut().PublishDraftAsync(node.Id, "publisher");
+
+        Assert.NotEqual(Guid.Empty, published);
+        Assert.Equal(_repo.GetVersionsSync(node.Id)[0].Id, published);
+    }
+
+    [Fact]
+    public async Task PublishDraft_WithNoVersions_ReturnsNull()
+    {
+        var node = await Sut().CreatePageAsync(null, "folder", "Folder", "folder", "u1");
+
+        Assert.Null(await Sut().PublishDraftAsync(node.Id, "u1"));
+    }
+
+    [Fact]
     public async Task PublishDraft_ThreadsUserIdToRepository()
     {
         var node = await Sut().CreatePageAsync(null, "page", "Page", "content", "u1");

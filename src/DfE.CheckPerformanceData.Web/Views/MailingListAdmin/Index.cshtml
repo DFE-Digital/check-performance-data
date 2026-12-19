@@ -1,0 +1,122 @@
+@using DfE.CheckPerformanceData.Application.Notifications
+@using DfE.CheckPerformanceData.Web.Models.Notifications
+@model MailingListIndexViewModel
+@{
+    ViewData["Title"] = "Mailing lists";
+    var flash = TempData["MailingListsResult"] as string;
+}
+
+@section BackLink {
+    <a href="/admin" class="govuk-back-link">Back to administration</a>
+}
+
+@section PageBanner {
+    @if (!string.IsNullOrEmpty(flash))
+    {
+        <div class="govuk-notification-banner govuk-notification-banner--success" role="alert"
+             aria-labelledby="mailing-lists-flash-title" data-module="govuk-notification-banner">
+            <div class="govuk-notification-banner__header">
+                <h2 class="govuk-notification-banner__title" id="mailing-lists-flash-title">Success</h2>
+            </div>
+            <div class="govuk-notification-banner__content">
+                <p class="govuk-notification-banner__heading">@flash</p>
+            </div>
+        </div>
+    }
+}
+
+<h1 class="govuk-heading-xl">Mailing lists</h1>
+
+<p class="govuk-body">
+    People join these from sign-up buttons on pages. Lists are collected here and sent from
+    elsewhere; export a list to use it.
+</p>
+
+<a class="govuk-button" role="button" draggable="false" data-module="govuk-button" href="/admin/notifications/lists/new">Create a mailing list</a>
+
+<p class="govuk-body">
+    <a class="govuk-link" href="/admin/notifications/suppressions">Suppressed addresses (@Model.SuppressedCount)</a>
+</p>
+
+<form method="get" action="/admin/notifications/lists" role="search" class="govuk-!-margin-bottom-6">
+    <div class="govuk-form-group">
+        <label class="govuk-label govuk-label--s" for="q">Search by name</label>
+        <input class="govuk-input govuk-!-width-one-half" id="q" name="q" type="search" value="@Model.Query" autocomplete="off">
+    </div>
+    <div class="govuk-form-group">
+        <div class="govuk-checkboxes govuk-checkboxes--small" data-module="govuk-checkboxes">
+            <div class="govuk-checkboxes__item">
+                <input class="govuk-checkboxes__input" id="closed" name="closed" type="checkbox" value="true" @(Model.ShowClosed ? "checked" : null)>
+                <label class="govuk-label govuk-checkboxes__label" for="closed">Show closed lists</label>
+            </div>
+        </div>
+    </div>
+    <div class="govuk-button-group">
+        <button type="submit" class="govuk-button govuk-button--secondary" data-module="govuk-button">Filter</button>
+        <a class="govuk-link" href="/admin/notifications/lists">Clear</a>
+    </div>
+</form>
+
+@if (Model.Lists.Total == 0)
+{
+    <p class="govuk-body">@(Model.AllListsCount == 0 ? "There are no mailing lists yet." : "No mailing lists match your search.")</p>
+}
+else
+{
+    <table class="govuk-table">
+        <caption class="govuk-table__caption govuk-visually-hidden">Mailing lists</caption>
+        <thead class="govuk-table__head">
+            <tr class="govuk-table__row">
+                <th scope="col" class="govuk-table__header">List</th>
+                <th scope="col" class="govuk-table__header govuk-table__header--numeric">Members</th>
+                <th scope="col" class="govuk-table__header govuk-table__header--numeric">Can be emailed</th>
+                <th scope="col" class="govuk-table__header govuk-table__header--numeric">Unconfirmed</th>
+                <th scope="col" class="govuk-table__header govuk-table__header--numeric">Joined in last 7 days</th>
+                <th scope="col" class="govuk-table__header govuk-table__header--numeric">Joined in last 30 days</th>
+                <th scope="col" class="govuk-table__header">Asks for names</th>
+                <th scope="col" class="govuk-table__header">Status</th>
+            </tr>
+        </thead>
+        <tbody class="govuk-table__body">
+            @foreach (var list in Model.Lists.Items)
+            {
+                <tr class="govuk-table__row">
+                    <td class="govuk-table__cell">
+                        <a class="govuk-link" href="/admin/notifications/lists/@list.Key">@list.Name</a>
+                        <div><code class="govuk-!-font-size-16">@list.Key</code></div>
+                    </td>
+                    <td class="govuk-table__cell govuk-table__cell--numeric"><strong>@list.TotalMembers</strong></td>
+                    <td class="govuk-table__cell govuk-table__cell--numeric">@list.ActiveMembers</td>
+                    <td class="govuk-table__cell govuk-table__cell--numeric">@list.UnconfirmedMembers</td>
+                    <td class="govuk-table__cell govuk-table__cell--numeric">@list.JoinedLast7Days</td>
+                    <td class="govuk-table__cell govuk-table__cell--numeric">@list.JoinedLast30Days</td>
+                    <td class="govuk-table__cell">
+                        @(list.NameCollection switch
+                        {
+                            NameCollection.Required => "Required",
+                            NameCollection.Optional => "Optional",
+                            _ => "No"
+                        })
+                    </td>
+                    <td class="govuk-table__cell">
+                        @if (list.IsActive)
+                        {
+                            <strong class="govuk-tag govuk-tag--green">Open</strong>
+                        }
+                        else
+                        {
+                            <strong class="govuk-tag govuk-tag--grey">Closed</strong>
+                        }
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+
+    @await Component.InvokeAsync("Pager", new
+    {
+        currentPage = Model.Lists.Page,
+        totalPages = Model.Lists.TotalPages,
+        urlBuilder = (Func<int, string>)Model.PageUrl
+    })
+}

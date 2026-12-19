@@ -11,6 +11,11 @@ public sealed class StubSettingService : ISettingService
 {
     private readonly Dictionary<string, string> _values = new(StringComparer.Ordinal);
 
+    // Every setting resolves to its code-declared default.
+    public StubSettingService()
+    {
+    }
+
     public StubSettingService(string key, object value)
     {
         Set(key, value);
@@ -47,6 +52,18 @@ public sealed class StubSettingService : ISettingService
     {
         foreach (var (key, value) in values)
             await SaveAsync(key, value);
+    }
+
+    public async Task<bool> SaveManyIfUnchangedAsync(
+        IReadOnlyDictionary<string, string?> expected, IReadOnlyDictionary<string, string?> values)
+    {
+        foreach (var (key, want) in expected)
+        {
+            if (!string.Equals(await GetValueAsync(key), want, StringComparison.OrdinalIgnoreCase)) return false;
+        }
+
+        await SaveManyAsync(values);
+        return true;
     }
 
     private string Resolve(string key) =>

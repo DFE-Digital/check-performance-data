@@ -1,4 +1,8 @@
 using DfE.CheckPerformanceData.Application.Common;
+using DfE.CheckPerformanceData.Application.Admin;
+using DfE.CheckPerformanceData.Application.CurrentUser;
+using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.Application.Notify;
 using DfE.CheckPerformanceData.Application.ContentPages;
 using DfE.CheckPerformanceData.Application.ContentStaging;
 using DfE.CheckPerformanceData.Application.Search;
@@ -6,7 +10,9 @@ using DfE.CheckPerformanceData.Application.PageTree;
 using DfE.CheckPerformanceData.Application.Settings;
 using DfE.CheckPerformanceData.Web.Admin;
 using DfE.CheckPerformanceData.Web.Admin.Nav;
+using DfE.CheckPerformanceData.Web.Extensions;
 using DfE.CheckPerformanceData.Web.Models.Guidance;
+using DfE.CheckPerformanceData.Web.Models.Notifications;
 using DfE.CheckPerformanceData.Web.Models.PageTree;
 using DfE.CheckPerformanceData.Web.PageTree;
 using Microsoft.AspNetCore.Mvc;
@@ -24,11 +30,26 @@ public sealed class PageTreeAdminController(
     IHtmlRenderingService htmlRenderingService,
     IPageNodeContentEditor nodeContentEditor,
     ISettingService settingService,
+    IPagePublishNotifier publishNotifier,
+    IAdminAccessPolicy adminAccess,
+    ICurrentUserService currentUser,
     SamplePageNodeSeeder samplePageSeeder,
     ManifestContentImporter contentImporter,
-    IHostEnvironment hostEnvironment) : Controller
+    IHostEnvironment hostEnvironment,
+    INotifyRuntime notifyRuntime,
+    IPageFollowerAdminService pageFollowers,
+    ISubscriptionReader subscriptions) : Controller
 {
+    /// <summary>The TempData key for the "send me a copy" result. Only the confirm page reads it.
+    /// Public pages read the subscriber banner key, so the editor's address must not go there.</summary>
+    public const string PreviewCopyBannerKey = "PublishNotifyPreviewResult";
+
     private const int DefaultPageLength = 20;
+    private const int MaxFollowerFilterLength = 200;
+
+    // The Subscribers tab keeps its own query names so they never clash with another part of the editor.
+    private const string SubscribersFilterParam = "fq";
+    private const string SubscribersPageParam = "fpage";
 
     [HttpGet("/admin/pages")]
     [HttpGet("/admin/pages/{id:guid}")]
@@ -66,9 +87,16 @@ public sealed class PageTreeAdminController(
         var safePage = page < 1 ? 1 : page;
         var totalPages = totalCount == 0 ? 1 : (int)Math.Ceiling((double)totalCount / pageSize);
 
-        var pageRows = filtered
+        var pageItems = filtered
             .Skip((safePage - 1) * pageSize)
             .Take(pageSize)
+            .ToList();
+
+        // One grouped query for the rows on this page, not one per row.
+        var followerCounts = await subscriptions.CountPageFollowersAsync(
+            pageItems.Select(n => n.Id).ToList(), HttpContext.RequestAborted);
+
+        var pageRows = pageItems
             .Select(n => new PageTreeGridRowViewModel
             {
                 Id             = n.Id,
@@ -76,7 +104,8 @@ public sealed class PageTreeAdminController(
                 Segment        = n.Segment,
                 Path           = n.Path,
                 PageType       = n.PageType,
-                HasLiveVersion = n.HasLiveVersion
+                HasLiveVersion = n.HasLiveVersion,
+                FollowerCount  = followerCounts.GetValueOrDefault(n.Id)
             })
             .ToList();
 
@@ -213,6 +242,150 @@ public sealed class PageTreeAdminController(
         return Redirect($"/admin/pages/{id}/edit#versions");
     }
 
+    // ── Publish and notify ────────────────────────────────────────────────────
+    //
+    // A separate action from PublishDraft above, and deliberately so: publishing never notifies
+    // implicitly. An editor fixing a typo must not have to remember to opt out of emailing four
+    // thousand schools.
+    //
+    // The confirmation is an interstitial page rather than this project's <govuk-confirm-modal>.
+    // That component's own rationale rests on bulk operations being common and on keeping context
+    // beside the row, and both invert here — this is a rare, irreversible, outbound action where
+    // interrupting is the entire point. It also needs a page's worth of content (the count again,
+    // the page, the subject, the rendered body, a send-me-a-copy control) against the modal's
+    // contract of one warning sentence, and confirm-modal.js is a hard JavaScript dependency with
+    // no fallback, which is a fair trade for deleting a page and not for a send to a thousand
+    // inboxes.
+
+    [HttpGet("/admin/pages/{id:guid}/publish-and-notify")]
+    [RequireAdminSection(AdminNavKeys.NotificationSend)]
+    [RequiresNoStore]
+    public async Task<IActionResult> ConfirmPublishAndNotify(Guid id, CancellationToken cancellationToken)
+    {
+        // The page shows the editor's own address and the live recipient figures.
+        Response.NoStore();
+
+        var preview = await publishNotifier.PreviewAsync(id, cancellationToken);
+        if (preview is null) return NotFound();
+
+        var notifyState = await notifyRuntime.GetStateAsync(cancellationToken);
+        var canManageNotifySettings = User is not null
+            && await adminAccess.CanAccessAsync(User, AdminNavKeys.NotificationSettings);
+        return View("~/Views/PageTreeAdmin/PublishAndNotify.cshtml", new PublishAndNotifyViewModel
+        {
+            Preview = preview,
+            YourEmail = currentUser.Email,
+            // A direct GET on a page no rule covers explains itself immediately rather than
+            // showing a confirm button that can only ever fail.
+            Failure = preview.RuleKey is null ? PublishAndNotifyResult.NoRule : null,
+            SendingHeld = notifyState.Outbox == OutboxBehaviour.Hold,
+            CanManageNotifySettings = canManageNotifySettings
+        });
+    }
+
+    [HttpPost("/admin/pages/{id:guid}/publish-and-notify")]
+    [ValidateAntiForgeryToken]
+    [RequireAdminSection(AdminNavKeys.NotificationSend)]
+    [RequiresNoStore]
+    public async Task<IActionResult> PublishAndNotify(
+        Guid id, int approvedCount, string? approvedRuleKey, Guid? approvedTemplateVersionId,
+        int? approvedTargetVersion, int? approvedTargetMinorVersion, bool overrideCeiling,
+        CancellationToken cancellationToken)
+    {
+        // A refusal re-renders the interstitial with the editor's address and the live figures.
+        Response.NoStore();
+
+        var user = User;
+        var outcome = await publishNotifier.PublishAndNotifyAsync(
+            id,
+            new PublishAndNotifyApproval(
+                approvedCount, approvedRuleKey, approvedTemplateVersionId, approvedTargetVersion, overrideCeiling,
+                approvedTargetMinorVersion, ApprovedBy: currentUser.UserId),
+            user?.Identity?.Name, cancellationToken);
+        var result = outcome.Result;
+
+        if (result is PublishAndNotifyResult.NoSuchPage) return NotFound();
+
+        if (result is PublishAndNotifyResult.AlreadyAnnounced)
+        {
+            // Usually a double click: the first request published the page and queued the emails.
+            // The editor goes to the same place as after a success, and learns that nobody got a
+            // second email.
+            TempData["PublishNotifyResult"] =
+                "This version of the page is already published and announced. Nothing was sent again.";
+            TempData["PublishNotifyShowHistory"] = user is not null
+                && await adminAccess.CanAccessAsync(user, AdminNavKeys.NotificationSends);
+            return Redirect($"/admin/pages/{id}/edit");
+        }
+
+        if (result is PublishAndNotifyResult.PublishedNobodyToNotify)
+        {
+            // The page went live, but nobody follows it now, so nothing was queued.
+            TempData["PublishNotifyResult"] = "Page published. Nobody follows this page now, so no email was sent.";
+            return Redirect($"/admin/pages/{id}/edit");
+        }
+
+        if (result is not PublishAndNotifyResult.Published)
+        {
+            // Nothing published and nothing queued. Re-render with the live figures so the editor
+            // is deciding against what is true now rather than what was true when the page loaded.
+            var preview = await publishNotifier.PreviewAsync(id, cancellationToken);
+            if (preview is null) return NotFound();
+
+            var notifyState = await notifyRuntime.GetStateAsync(cancellationToken);
+            var canManageNotifySettings = user is not null
+                && await adminAccess.CanAccessAsync(user, AdminNavKeys.NotificationSettings);
+            return View("~/Views/PageTreeAdmin/PublishAndNotify.cshtml", new PublishAndNotifyViewModel
+            {
+                Preview = preview,
+                YourEmail = currentUser.Email,
+                Failure = result,
+                SendingHeld = notifyState.Outbox == OutboxBehaviour.Hold,
+                CanManageNotifySettings = canManageNotifySettings
+            });
+        }
+
+        // The editor's own banner, not the subscriber-facing "NotificationBanner" key: that one is
+        // read by the /notifications preferences page, and a page never redirects there, so
+        // writing to it here only ever leaked the message forward to whoever read that key next.
+        // The count is the people who follow the page. Some of them get the change in a summary.
+        TempData["PublishNotifyResult"] =
+            $"Page published. {PreviewCount(outcome.QueuedCount)} {(outcome.QueuedCount == 1 ? "follows" : "follow")} this page. " +
+            "Each gets an email now or in their next summary email.";
+        TempData["PublishNotifyShowHistory"] = user is not null
+            && await adminAccess.CanAccessAsync(user, AdminNavKeys.NotificationSends);
+        return Redirect($"/admin/pages/{id}/edit");
+
+        static string PreviewCount(int count) =>
+            count == 1 ? "1 person" : $"{count:N0} people";
+    }
+
+    [HttpPost("/admin/pages/{id:guid}/publish-and-notify/preview")]
+    [ValidateAntiForgeryToken]
+    [RequireAdminSection(AdminNavKeys.NotificationSend)]
+    public async Task<IActionResult> SendMeACopy(Guid id, CancellationToken cancellationToken)
+    {
+        // Publishes nothing and queues nothing: exactly one email, to the person about to authorise
+        // the real one. The cheapest possible moment to notice a broken template.
+        var result = await publishNotifier.SendMeACopyAsync(
+            id, currentUser.Email, new TemplateTestSender(currentUser.UserId, null, currentUser.Email).SentBy,
+            currentUser.UserId, cancellationToken);
+
+        TempData[PreviewCopyBannerKey] = result switch
+        {
+            PreviewCopyResult.Sent => $"A preview has been sent to {currentUser.Email}. Nothing has been published.",
+            PreviewCopyResult.Mocked =>
+                "The preview was not sent. GOV.UK Notify is not sending emails, so it was written to the application log instead. Nothing has been published.",
+            PreviewCopyResult.Suppressed =>
+                $"The preview was not sent. {currentUser.Email} is blocked because earlier emails to it bounced or an administrator blocked it. Nothing has been published.",
+            PreviewCopyResult.RateLimited =>
+                "The preview was not sent. You have used your allowance of test emails for now. Try again later. Nothing has been published.",
+            _ => "The preview could not be sent. Nothing has been published."
+        };
+
+        return RedirectToAction(nameof(ConfirmPublishAndNotify), new { id });
+    }
+
     // ── Publish draft / Unpublish ─────────────────────────────────────────────
 
     [HttpPost("/admin/pages/{id:guid}/publish-draft")]
@@ -253,7 +426,10 @@ public sealed class PageTreeAdminController(
     {
         // Only a content page holds a widget tree. Refuse an unknown node and any other page type.
         if (await pageNodeService.GetNodeByIdAsync(id) is not { PageType: "content" }) return NotFound();
-        // #475: the editor derives the plain-text search body. This action must not write the draft itself.
+
+        // Goes through the content editor rather than straight to the service: the editor derives
+        // the plain-text search body from the widget tree. Saving the JSON directly wrote an empty
+        // body, which blanked the page's FTS SearchVector until the next widget mutation.
         await nodeContentEditor.SaveDraftAsync(id, User?.Identity?.Name);
         return Redirect($"/admin/pages/{id}/edit");
     }
@@ -283,7 +459,9 @@ public sealed class PageTreeAdminController(
     // ── Edit / Save ───────────────────────────────────────────────────────────
 
     [HttpGet("/admin/pages/{id:guid}/edit")]
-    public async Task<IActionResult> Edit(Guid id)
+    public async Task<IActionResult> Edit(
+        Guid id, [FromQuery(Name = SubscribersFilterParam)] string? fq = null,
+        [FromQuery(Name = SubscribersPageParam)] int fpage = 1)
     {
         var node = await pageNodeService.GetNodeByIdAsync(id);
         if (node is null) return NotFound();
@@ -291,7 +469,7 @@ public sealed class PageTreeAdminController(
         return node.PageType switch
         {
             "wiki"    => await WikiEditViewAsync(id, node),
-            "content" => await ContentEditViewAsync(id, node),
+            "content" => await ContentEditViewAsync(id, node, fq, fpage),
             _         => Redirect("/admin/pages")
         };
     }
@@ -658,14 +836,69 @@ public sealed class PageTreeAdminController(
         return View("WikiEdit", vm);
     }
 
-    private async Task<IActionResult> ContentEditViewAsync(Guid id, PageNodeDto node)
+    // The count is shown to every editor. The list of people (email addresses) is personal data, so it is
+    // loaded only for a user who holds both the page-followers and the subscribers sections, the same
+    // pair the unsubscribe action demands. The view only renders what this puts in the model.
+    private async Task<PageFollowersTabModel> BuildSubscribersTabAsync(Guid id, string? fq, int fpage)
+    {
+        var count = await subscriptions.CountPageFollowersAsync(id);
+        var listName = await pageFollowers.GetPageListNameAsync(id);
+        var canSee = await adminAccess.CanAccessAsync(User, AdminNavKeys.PageFollowers)
+            && await adminAccess.CanAccessAsync(User, AdminNavKeys.Subscribers);
+        if (!canSee) return new PageFollowersTabModel { PageId = id, Count = count, ListName = listName };
+
+        var filter = fq?.Trim();
+        if (string.IsNullOrEmpty(filter)) filter = null;
+        else if (filter.Length > MaxFollowerFilterLength) filter = filter[..MaxFollowerFilterLength];
+        var rawSize = await settingService.GetIntAsync(SettingKeys.CmsPageLength);
+        var pageSize = rawSize > 0 ? rawSize : DefaultPageLength;
+
+        // The service keeps the page between 1 and the last page.
+        var result = await pageFollowers.GetFollowersAsync(id, filter, fpage, pageSize);
+
+        // Email addresses must not be cached or kept in the history.
+        Response.NoStore();
+
+        var baseUrl = $"/admin/pages/{id}/edit";
+        const string fragment = "#subscribers";
+        return new PageFollowersTabModel
+        {
+            PageId = id, Count = count, CanSeeFollowers = true, ListName = listName,
+            Followers = new PageFollowersPartialModel
+            {
+                ListName = listName, CanRenameList = true, CanOpenSubscribers = true,
+                ListVersion = await pageFollowers.GetPageListVersionAsync(id),
+                PageId = id, Rows = result.Items, Total = result.Total, Page = result.Page,
+                PageSize = result.PageSize, Filter = filter, BaseUrl = baseUrl, Fragment = fragment,
+                FilterParam = SubscribersFilterParam, PageParam = SubscribersPageParam,
+                ReturnUrl = baseUrl + PageFollowerUrls.Query(filter, result.Page, SubscribersFilterParam, SubscribersPageParam) + fragment
+            }
+        };
+    }
+
+    private async Task<IActionResult> ContentEditViewAsync(Guid id, PageNodeDto node, string? fq, int fpage)
     {
         var json = await pageNodeService.GetWorkingOrLatestContentAsync(id) ?? "[]";
         var tree = ContentPageJson.Deserialize(json) ?? [];
         var isPublished = await pageNodeService.IsPublishedAsync(id);
         var versions = await pageNodeService.GetVersionsAsync(id);
+
+        // Zero when the editor has no send grant, or when no email rule covers this page, so the
+        // notify button is simply absent rather than shown and then refused — the page editor
+        // never offers what the rules forbid. Uses the notifier's own recipient count, not
+        // ISubscriptionReader.CountPageFollowersAsync (which deliberately counts suppressed
+        // followers for a different purpose) — the button must show the same figure the
+        // confirmation page and the actual send will use.
+        var canNotify = await adminAccess.CanAccessAsync(User, AdminNavKeys.NotificationSend)
+            && await publishNotifier.CanNotifyAsync(id);
+        var watchers = canNotify ? await publishNotifier.CountRecipientsAsync(id) : 0;
+
         // Every widget's editor can offer the site's pages, e.g. to limit a search to some of them.
         ViewData[PageScopePickerModel.ViewDataKey] = PageScopePickerModel.From(await pageNodeService.GetTreeAsync());
+
+        // A subscribe widget's editor shows the name of the list it feeds. Read once for every widget.
+        var subscribersTab = await BuildSubscribersTabAsync(id, fq, fpage);
+        ViewData[PageFollowersTabModel.ListNameViewDataKey] = subscribersTab.ListName;
         return View("~/Views/ContentPage/Edit.cshtml", new ContentPageEditViewModel
         {
             ActionBase        = $"/admin/pages/{id}/content",
@@ -681,7 +914,10 @@ public sealed class PageTreeAdminController(
             PagePath          = node.Path,
             ShowInlinePublish = false,
             IsPublished       = isPublished,
-            Versions          = versions
+            Versions          = versions,
+            WatcherCount      = watchers,
+            FollowerCount     = subscribersTab.Count,
+            Subscribers       = subscribersTab
         });
     }
 

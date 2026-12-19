@@ -1,14 +1,17 @@
 @using System.Text.Json.Nodes
 @using DfE.CheckPerformanceData.Application.ContentPages
+@using DfE.CheckPerformanceData.Application.Notifications
+@using DfE.CheckPerformanceData.Web.Models.Guidance
+@using DfE.CheckPerformanceData.Web.Models.Notifications
 @using DfE.CheckPerformanceData.Application.Media.Widget
 @using DfE.CheckPerformanceData.Web.PageTree
-@using DfE.CheckPerformanceData.Web.Models.Guidance
 @using DfE.CheckPerformanceData.Application.Media.Serving
 @using DfE.CheckPerformanceData.Web.Controllers.ViewModels.Media
 @inject IMediaVersionResolver MediaResolver
 @inject IMediaUrlBuilder MediaUrls
 @inject DfE.CheckPerformanceData.Application.Admin.IAdminAccessPolicy AdminAccess
 @model EditWidgetModel
+@inject ISubscriptionReader SubscriptionReader
 @{
     var w = Model.Widget;
     var label = WidgetRegistry.Get(w.Type)?.PaletteLabel ?? w.Type;
@@ -124,6 +127,146 @@
                                 <label class="govuk-label" for="pt-@Model.Path">Message</label>
                                 <input class="govuk-input" id="pt-@Model.Path" name="props[text]" value="@w.GetString("text")" />
                             </div>
+                            break;
+
+                        case "subscribe":
+                            {
+                                var subMode = w.GetString("mode") ?? "page";
+                                var currentListKey = w.GetString("listKey");
+                                var openLists = await SubscriptionReader.GetListsForEditorAsync();
+                                var currentIsOpen = !string.IsNullOrEmpty(currentListKey) &&
+                                    openLists.Any(l => string.Equals(l.Key, currentListKey, StringComparison.OrdinalIgnoreCase));
+                                string? staleLabel = null;
+                                if (!string.IsNullOrEmpty(currentListKey) && !currentIsOpen)
+                                {
+                                    var stale = await SubscriptionReader.GetListByKeyAsync(currentListKey);
+                                    staleLabel = $"{currentListKey} ({(stale is null ? "no longer exists" : "closed")})";
+                                }
+                                // The page editor reads the page's list name once and passes it in ViewData.
+                                var pageListName = ViewData[PageFollowersTabModel.ListNameViewDataKey] as PageListName;
+                                var pageListText = pageListName?.Name ?? "Followers of this page";
+                                const string noListText = "Choose a mailing list";
+                                var selectedListText = openLists
+                                    .FirstOrDefault(l => string.Equals(l.Key, currentListKey, StringComparison.OrdinalIgnoreCase))?.Name
+                                    ?? staleLabel ?? noListText;
+                                @* The script keeps this line in step with the two selects below. *@
+                                <p class="govuk-body cpb-subscribe__list-name" data-cpb-subscribe-listname
+                                   data-page-list-name="@pageListText" data-no-list-name="@noListText">
+                                    <strong>List name:</strong>
+                                    <span data-cpb-subscribe-listname-value>@(subMode == "list" ? selectedListText : pageListText)</span>
+                                </p>
+                                @if (pageListName is not null)
+                                {
+                                    <div data-cpb-subscribe-pagelink @(subMode == "list" ? Html.Raw("hidden") : null)>
+                                        <p class="govuk-body-s">
+                                            <a class="govuk-link" href="#subscribers">Change the list name on the Subscribers tab</a>
+                                        </p>
+                                    </div>
+                                }
+                                <div class="govuk-form-group">
+                                    <label class="govuk-label" for="sub-mode-@Model.Path">Sign people up to</label>
+                                    <select class="govuk-select cpb-subscribe__mode" id="sub-mode-@Model.Path"
+                                            name="props[mode]" data-cpb-subscribe-mode>
+                                        <option value="page" selected="@(subMode == "page" ? "selected" : null)">Changes to this page</option>
+                                        <option value="list" selected="@(subMode == "list" ? "selected" : null)">A mailing list</option>
+                                    </select>
+                                    <div class="govuk-hint">
+                                        Page updates go to people who are signed in, or who confirm their
+                                        email address when "Only people signed in" is not ticked.
+                                    </div>
+                                </div>
+                                @* Only meaningful in list mode, and hidden in page mode for the same
+                                   reason pagenav hides its heading levels: an inert field that still
+                                   saves a value is how a page ends up carrying a stale list key. *@
+                                <div class="govuk-form-group cpb-subscribe__list-fields" data-cpb-subscribe-list
+                                     @(subMode == "list" ? null : Html.Raw("hidden"))>
+                                    <label class="govuk-label" for="sub-list-@Model.Path">Mailing list</label>
+                                    <div class="govuk-hint">
+                                        Lists are created under Notifications, Mailing lists in the admin area.
+                                    </div>
+                                    @if (openLists.Count == 0 && staleLabel is null)
+                                    {
+                                        <p class="govuk-body">
+                                            No mailing lists exist yet. An administrator can create one under
+                                            Notifications, Mailing lists.
+                                        </p>
+                                    }
+                                    <select class="govuk-select" id="sub-list-@Model.Path" name="props[listKey]" data-cpb-subscribe-listselect>
+                                        <option value="">@noListText</option>
+                                        @foreach (var list in openLists)
+                                        {
+                                            <option data-list-name="@list.Name" value="@list.Key" selected="@(string.Equals(list.Key, currentListKey, StringComparison.OrdinalIgnoreCase) ? "selected" : null)">@list.Name</option>
+                                        }
+                                        @if (staleLabel is not null)
+                                        {
+                                            <option data-list-name="@staleLabel" value="@currentListKey" selected="selected">@staleLabel</option>
+                                        }
+                                    </select>
+                                </div>
+                                var requireSignIn = SubscribeWidgetSettings.RequiresSignIn(w);
+                                <div class="govuk-form-group">
+                                    <div class="govuk-checkboxes govuk-checkboxes--small" data-module="govuk-checkboxes">
+                                        <div class="govuk-checkboxes__item">
+                                            <input class="govuk-checkboxes__input" id="sub-signin-@Model.Path"
+                                                   name="props[requireSignIn]" type="checkbox" value="true"
+                                                   aria-describedby="sub-signin-hint-@Model.Path"
+                                                   @(requireSignIn ? "checked" : null) />
+                                            <label class="govuk-label govuk-checkboxes__label" for="sub-signin-@Model.Path">
+                                                Only people signed in with DfE Sign-in can sign up
+                                            </label>
+                                            @* An unticked box posts nothing, so this hidden "false" turns the
+                                               setting off. It goes after the label for the reason given at
+                                               the pagenav heading levels below. *@
+                                            <input type="hidden" name="props[requireSignIn]" value="false" />
+                                            <div id="sub-signin-hint-@Model.Path" class="govuk-hint govuk-checkboxes__hint">
+                                                Untick to let people sign up with an email address. They must
+                                                confirm the address from an email first.
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                                @* Page mode only: a mailing list has its own name setting. Hidden in
+                                   list mode by cms-subscribe-widget-editor.js. *@
+                                var askName = SubscribeWidgetSettings.AsksName(w);
+                                <div class="govuk-form-group" data-cpb-subscribe-page
+                                     @(subMode == "list" ? Html.Raw("hidden") : null)>
+                                    <div class="govuk-checkboxes govuk-checkboxes--small" data-module="govuk-checkboxes">
+                                        <div class="govuk-checkboxes__item">
+                                            <input class="govuk-checkboxes__input" id="sub-askname-@Model.Path"
+                                                   name="props[askName]" type="checkbox" value="true"
+                                                   aria-describedby="sub-askname-hint-@Model.Path"
+                                                   @(askName ? "checked" : null) />
+                                            <label class="govuk-label govuk-checkboxes__label" for="sub-askname-@Model.Path">
+                                                Ask for a name
+                                            </label>
+                                            <input type="hidden" name="props[askName]" value="false" />
+                                            <div id="sub-askname-hint-@Model.Path" class="govuk-hint govuk-checkboxes__hint">
+                                                For people who are not signed in. The first and last name
+                                                fields are optional.
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                                <div class="govuk-form-group">
+                                    <label class="govuk-label" for="sub-text-@Model.Path">Label</label>
+                                    <div class="govuk-hint">Leave blank for the standard wording.</div>
+                                    <input class="govuk-input" id="sub-text-@Model.Path" name="props[text]"
+                                           value="@w.GetString("text")" />
+                                </div>
+                                <div class="govuk-form-group">
+                                    <label class="govuk-label" for="sub-text-sub-@Model.Path">Label once signed up</label>
+                                    <div class="govuk-hint">Leave blank for the standard wording.</div>
+                                    <input class="govuk-input" id="sub-text-sub-@Model.Path" name="props[textSubscribed]"
+                                           value="@w.GetString("textSubscribed")" />
+                                </div>
+                                <div class="govuk-form-group">
+                                    <label class="govuk-label" for="sub-icon-@Model.Path">Bell icon</label>
+                                    <select class="govuk-select" id="sub-icon-@Model.Path" name="props[icon]">
+                                        <option value="bell" selected="@(w.GetString("icon") != "none" ? "selected" : null)">Show</option>
+                                        <option value="none" selected="@(w.GetString("icon") == "none" ? "selected" : null)">Hide</option>
+                                    </select>
+                                </div>
+                            }
                             break;
 
                         case "pagenav":

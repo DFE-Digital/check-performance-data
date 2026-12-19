@@ -1,0 +1,47 @@
+@model DfE.CheckPerformanceData.Web.Models.Notifications.UnsubscribeViewModel
+@{
+    ViewData["Title"] = Model.Target is null ? "This link has already been used or is no longer valid"
+        : "Stop these emails";
+}
+@*
+    Reached from the unsubscribe link in an email, by a person. The action itself is a POST: a GET
+    must not mutate when a human is driving, and mail clients and security scanners routinely
+    prefetch links in messages.
+*@
+<div class="govuk-grid-row">
+    <div class="govuk-grid-column-two-thirds">
+        @if (Model.Target is null)
+        {
+            @* One page for used, unknown, revoked and expired alike. Telling them apart would make this
+               endpoint an oracle for guessing valid tokens. *@
+            <h1 class="govuk-heading-xl">This link has already been used or is no longer valid</h1>
+            <p class="govuk-body">
+                If you used this link to unsubscribe, you do not need to do anything else. If not, the link has expired or is not recognised, and no changes have been made.
+            </p>
+            <p class="govuk-body">To manage your emails:</p>
+            <ul class="govuk-list govuk-list--bullet">
+                <li>
+                    <a class="govuk-link" href="/notifications">sign in to manage your email notifications</a>
+                </li>
+                <li>or use the link in a newer email from Check performance data</li>
+            </ul>
+            <p class="govuk-body">Every email has an unsubscribe link at the bottom.</p>
+        }
+        else
+        {
+            <h1 class="govuk-heading-xl">Stop these emails</h1>
+            <p class="govuk-body">
+                You will stop getting emails about <strong>@Model.Target.Description</strong>.
+            </p>
+            <form method="post" action="/notifications/unsubscribe/@Model.Token">
+                @* No antiforgery token by design, and no [ValidateAntiForgeryToken] on the action: see
+                   NotificationLinksController. The same URL has to accept a POST from a mail provider
+                   that holds no session. A forged POST gains nothing: the token in the URL is the only
+                   input, it cannot be guessed, and the only action is to remove that subscription. *@
+                <button type="submit" class="govuk-button govuk-button--warning" data-module="govuk-button">
+                    Unsubscribe
+                </button>
+            </form>
+        }
+    </div>
+</div>

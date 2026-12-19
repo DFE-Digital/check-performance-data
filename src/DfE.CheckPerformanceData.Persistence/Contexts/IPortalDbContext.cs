@@ -50,6 +50,25 @@ public interface IPortalDbContext
     DbSet<SearchEvent> SearchEvents { get; }
     DbSet<SearchEventResult> SearchEventResults { get; }
     DbSet<SearchMessage> SearchMessages { get; }
+    DbSet<Subscriber> Subscribers { get; }
+    DbSet<PageSubscription> PageSubscriptions { get; }
+    DbSet<PageFollowerList> PageFollowerLists { get; }
+    DbSet<MailingList> MailingLists { get; }
+    DbSet<ListSubscription> ListSubscriptions { get; }
+    DbSet<SubscriberToken> SubscriberTokens { get; }
+    DbSet<NotificationRateLimit> NotificationRateLimits { get; }
+    DbSet<EmailTemplate> EmailTemplates { get; }
+    DbSet<EmailTemplateVersion> EmailTemplateVersions { get; }
+    DbSet<EmailTemplateEvent> EmailTemplateEvents { get; }
+    DbSet<NotificationSend> NotificationSends { get; }
+    DbSet<NotificationSendRecipient> NotificationSendRecipients { get; }
+    DbSet<NotificationDigestItem> NotificationDigestItems { get; }
+    DbSet<NotificationDigestRun> NotificationDigestRuns { get; }
+    DbSet<NotificationRule> NotificationRules { get; }
+    DbSet<SubscriptionEvent> SubscriptionEvents { get; }
+    DbSet<ProtectedKey> ProtectedKeys { get; }
+    DbSet<NotifyServiceSettingsRow> NotifyServiceSettings { get; }
+    DbSet<EmailLogEntry> EmailLogEntries { get; }
 
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
     Task ExecuteInTransactionAsync(Func<Task> work, CancellationToken cancellationToken = default);

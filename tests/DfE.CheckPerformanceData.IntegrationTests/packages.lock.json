@@ -939,6 +939,7 @@
       "dfe.checkperformancedata.infrastructure": {
         "type": "Project",
         "dependencies": {
+          "Azure.Extensions.AspNetCore.DataProtection.Blobs": "[1.5.5, )",
           "Azure.Storage.Blobs": "[12.30.2, )",
           "CsvHelper": "[33.1.0, )",
           "DfE.CheckPerformanceData.Application": "[1.0.0, )",
@@ -980,6 +981,7 @@
         "dependencies": {
           "Azure.Storage.Blobs": "[12.30.2, )",
           "Azure.Storage.Common": "[12.29.1, )",
+          "Community.Microsoft.Extensions.Caching.PostgreSql": "[6.0.2, )",
           "DfE.CheckPerformanceData.Application": "[1.0.0, )",
           "DfE.CheckPerformanceData.Domain": "[1.0.0, )",
           "DfE.CheckPerformanceData.Infrastructure": "[1.0.0, )",
@@ -994,7 +996,6 @@
       "dfe.checkperformancedata.web": {
         "type": "Project",
         "dependencies": {
-          "Azure.Extensions.AspNetCore.DataProtection.Blobs": "[1.5.5, )",
           "Community.Microsoft.Extensions.Caching.PostgreSql": "[6.0.2, )",
           "DfE.CheckPerformanceData.Application": "[1.0.0, )",
           "DfE.CheckPerformanceData.Infrastructure": "[1.0.0, )",

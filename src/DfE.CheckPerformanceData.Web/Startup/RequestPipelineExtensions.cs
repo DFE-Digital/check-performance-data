@@ -1,3 +1,4 @@
+using DfE.CheckPerformanceData.Web.Analytics;
 using DfE.CheckPerformanceData.Web.Diagnostics;
 using DfE.CheckPerformanceData.Web.Middleware;
 using GovUk.Frontend.AspNetCore;
@@ -6,6 +7,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Serilog;
+using Serilog.Events;
 
 namespace DfE.CheckPerformanceData.Web.Startup;
 
@@ -34,32 +36,48 @@ public static class RequestPipelineExtensions
         || path.Equals("/cms/custom.js", StringComparison.OrdinalIgnoreCase)
         || MediaFilePaths.IsMediaFile(path);
 
+    // The options for the one-line-per-request log. Public so a test can run them in a test host
+    // and check the event that the middleware writes.
+    public static void ConfigureRequestLogging(Serilog.AspNetCore.RequestLoggingOptions options)
+    {
+        // The middleware adds RequestMethod, RequestPath, StatusCode and Elapsed after the
+        // diagnostic context, so these values are the ones in the log. Token paths (confirm,
+        // preferences, unsubscribe) are masked here: the token is a credential.
+        options.GetMessageTemplateProperties = (httpContext, requestPath, elapsedMs, statusCode) =>
+        [
+            new LogEventProperty("RequestMethod", new ScalarValue(httpContext.Request.Method)),
+            new LogEventProperty("RequestPath", new ScalarValue(QueryRedaction.RedactPath(requestPath))),
+            new LogEventProperty("StatusCode", new ScalarValue(statusCode)),
+            new LogEventProperty("Elapsed", new ScalarValue(elapsedMs)),
+        ];
+
+        options.EnrichDiagnosticContext = (diagnosticContext, httpContext) =>
+        {
+            diagnosticContext.Set("UserAgent", httpContext.Request.Headers.UserAgent.ToString());
+            diagnosticContext.Set("IsImpersonating",
+                RequestLogEnrichment.IsImpersonating(httpContext));
+            // Runs once the response is complete, so HttpContext.User is whatever
+            // authentication decided. IsAuthenticated false on a 302 marks a sign-in challenge.
+            diagnosticContext.Set("IsAuthenticated", httpContext.User.Identity?.IsAuthenticated == true);
+            if (RequestLogEnrichment.UserId(httpContext) is { } userId)
+                diagnosticContext.Set("UserId", userId);
+            if (RequestLogEnrichment.RedirectTarget(httpContext.Response) is { } redirect)
+                diagnosticContext.Set("RedirectTarget", redirect);
+        };
+    }
+
     // ORDER IS LOAD-BEARING throughout this method — every placement comment moved from
     // Program.cs documents a real constraint. Do not reorder without reading them.
     public static WebApplication UseCpdRequestPipeline(this WebApplication app)
     {
         app.UseForwardedHeaders();
 
+        // The level comes from RequestLogOptions, so health checks and static files log quietly.
         var requestLog = app.Services.GetRequiredService<IOptions<RequestLogOptions>>().Value;
         app.UseSerilogRequestLogging(options =>
         {
+            ConfigureRequestLogging(options);
             options.GetLevel = (httpContext, _, exception) => RequestLogLevel.For(httpContext, exception, requestLog);
-            options.EnrichDiagnosticContext = (diagnosticContext, httpContext) =>
-            {
-                diagnosticContext.Set("RequestPath", httpContext.Request.Path);
-                diagnosticContext.Set("StatusCode", httpContext.Response.StatusCode);
-                diagnosticContext.Set("RequestMethod", httpContext.Request.Method);
-                diagnosticContext.Set("UserAgent", httpContext.Request.Headers.UserAgent.ToString());
-            diagnosticContext.Set("IsImpersonating",
-                DfE.CheckPerformanceData.Web.Diagnostics.RequestLogEnrichment.IsImpersonating(httpContext));
-                // Runs once the response is complete, so HttpContext.User is whatever
-                // authentication decided. IsAuthenticated false on a 302 marks a sign-in challenge.
-                diagnosticContext.Set("IsAuthenticated", httpContext.User.Identity?.IsAuthenticated == true);
-                if (RequestLogEnrichment.UserId(httpContext) is { } userId)
-                    diagnosticContext.Set("UserId", userId);
-                if (RequestLogEnrichment.RedirectTarget(httpContext.Response) is { } redirect)
-                    diagnosticContext.Set("RedirectTarget", redirect);
-            };
         });
 
         app.UseGovUkFrontend();
@@ -94,6 +112,7 @@ public static class RequestPipelineExtensions
         app.UseRateLimiter();
 
         app.UseAuthentication();
+        app.UseMiddleware<DfE.CheckPerformanceData.Infrastructure.Authentication.SubscriberClaimNoticeMiddleware>();
         app.UseAuthorization();
         app.UseMiddleware<ImpersonationContextMiddleware>();
 

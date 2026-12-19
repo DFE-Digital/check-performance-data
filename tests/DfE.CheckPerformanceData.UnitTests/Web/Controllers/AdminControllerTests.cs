@@ -158,6 +158,44 @@ public sealed class AdminControllerTests
 		Assert.Equal("new-window", tile.Entry.Key);
 	}
 
+	// --- EmailTemplates_AppearsOnlyForAGrantedRole ---
+
+	[Fact]
+	public async Task EmailTemplates_AppearsOnlyForAGrantedRole()
+	{
+		var group = StubEntry(key: "notifications-group", parentKey: null, order: 15, title: "Notifications");
+		var templates = StubEntry(key: "notification-templates", parentKey: "notifications-group", order: 20,
+			title: "Email templates", url: "/admin/notifications/templates", enabled: true);
+
+		var granted = Substitute.For<IAdminAccessPolicy>();
+		granted.CanAccessAsync(Arg.Any<ClaimsPrincipal>(), "notification-templates").Returns(true);
+		var grantedSut = new AdminController(new List<IAdminNavEntry> { group, templates }, granted)
+		{
+			ControllerContext = new ControllerContext
+			{
+				HttpContext = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity()) }
+			}
+		};
+		var grantedModel = Assert.IsType<AdminLandingViewModel>(
+			Assert.IsType<ViewResult>(await grantedSut.Index()).Model);
+		var grantedRoot = Assert.Single(grantedModel.Roots);
+		Assert.Equal("notifications-group", grantedRoot.Entry.Key);
+		Assert.Single(grantedRoot.Children);
+
+		var denied = Substitute.For<IAdminAccessPolicy>();
+		denied.CanAccessAsync(Arg.Any<ClaimsPrincipal>(), "notification-templates").Returns(false);
+		var deniedSut = new AdminController(new List<IAdminNavEntry> { group, templates }, denied)
+		{
+			ControllerContext = new ControllerContext
+			{
+				HttpContext = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity()) }
+			}
+		};
+		var deniedModel = Assert.IsType<AdminLandingViewModel>(
+			Assert.IsType<ViewResult>(await deniedSut.Index()).Model);
+		Assert.Empty(deniedModel.Roots);
+	}
+
 	private static AdminController AllowAll(IEnumerable<IAdminNavEntry> entries)
 	{
 		var policy = Substitute.For<IAdminAccessPolicy>();

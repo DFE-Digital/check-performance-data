@@ -17,14 +17,20 @@ public sealed class AdminNavRegistryTests
 		using var provider = services.BuildServiceProvider();
 		var entries = provider.GetServices<IAdminNavEntry>().ToList();
 
-		// 31: the Amendment requests group and its single Uncommitted requests tile were retired
+		// 43: the Amendment requests group and its single Uncommitted requests tile were retired
 		// (the requests page is per window now, reached from the windows table) and the Storage
 		// administration group went when the blob browser moved under Danger zone; the Danger
 		// zone group and that browser are registered unconditionally, Reset seed data is not
 		// (includeResetSeedData defaults to false) — plus the Data egress group and its
 		// Start a new egress tile (AB#294553) and its Egress runs tile (AB#294590) — plus the
-		// The Media library tile adds one more, giving 36. The Contact us messages tile gives 37.
-		Assert.Equal(37, entries.Count);
+		// Audit log root tile (AB#294592), the Site assets tile (#429) and the Home page banners CMS
+		// tile (#566); plus the Notifications group, its Email templates tile, its Mailing lists
+		// tile, its Subscribers tile, its Pages tile, its Email rules tile, its Statistics tile, its Send history
+		// tile, its Email log tile and its Email settings tile. The Create new window tile went: a new window starts
+		// from the button on Manage windows. That left Manage windows alone in Window
+		// administration, so the group went as well. Plus the View as an establishment tile.
+		// Plus the Media library tile and the Contact us messages tile.
+		Assert.Equal(47, entries.Count);
 
 		var titles = entries.Select(e => e.Title).ToList();
 		Assert.Contains("Dashboard", titles);
@@ -66,6 +72,155 @@ public sealed class AdminNavRegistryTests
 		Assert.Contains("Replay", titles);
 		Assert.Contains("Manage windows", titles);
 		Assert.Contains("View logs", titles);
+		// A new window is started from the button on Manage windows, not from the nav. The
+		// new-window section key still gates the create steps.
+		Assert.DoesNotContain("Create new window", titles);
+		Assert.Contains("Notifications", titles);
+		Assert.Contains("Email templates", titles);
+		Assert.Contains("Mailing lists", titles);
+		Assert.Contains("Email rules", titles);
+		Assert.Contains("Statistics", titles);
+		Assert.Contains("Send history", titles);
+	}
+
+	// --- SendHistoryTile_SitsUnderNotifications_AndLinksToTheSendHistory ---
+
+	[Fact]
+	public void SendHistoryTile_SitsUnderNotifications_AndLinksToTheSendHistory()
+	{
+		var services = new ServiceCollection();
+		services.AddAdminNavEntries(includeSampleSearchData: true);
+
+		using var provider = services.BuildServiceProvider();
+		var entry = provider.GetServices<IAdminNavEntry>().Single(e => e.Key == AdminNavKeys.NotificationSends);
+
+		Assert.Equal(AdminNavKeys.NotificationsGroup, entry.ParentKey);
+		Assert.Equal("/admin/notifications/sends", entry.Url);
+		Assert.Equal(50, entry.Order);
+		Assert.True(entry.Enabled);
+	}
+
+	// --- EmailLogTile_SitsUnderNotifications_AndLinksToTheEmailLog ---
+
+	[Fact]
+	public void EmailLogTile_SitsUnderNotifications_AndLinksToTheEmailLog()
+	{
+		var services = new ServiceCollection();
+		services.AddAdminNavEntries(includeSampleSearchData: true);
+
+		using var provider = services.BuildServiceProvider();
+		var entry = provider.GetServices<IAdminNavEntry>().Single(e => e.Key == AdminNavKeys.EmailLog);
+
+		Assert.Equal(AdminNavKeys.NotificationsGroup, entry.ParentKey);
+		Assert.Equal("Email log", entry.Title);
+		Assert.Equal("/admin/notifications/email-log", entry.Url);
+		Assert.Equal(60, entry.Order);
+		Assert.True(entry.Enabled);
+	}
+
+	// --- NotificationsGroup_ChildrenAreInTheirIntendedOrder ---
+
+	[Fact]
+	public void NotificationsGroup_ChildrenAreInTheirIntendedOrder()
+	{
+		var services = new ServiceCollection();
+		services.AddAdminNavEntries(includeSampleSearchData: true);
+
+		using var provider = services.BuildServiceProvider();
+		var children = provider.GetServices<IAdminNavEntry>()
+			.Where(e => e.ParentKey == AdminNavKeys.NotificationsGroup)
+			.OrderBy(e => e.Order)
+			.Select(e => e.Title)
+			.ToList();
+
+		Assert.Equal(
+			["Statistics", "Mailing lists", "Subscribers", "Pages", "Send history", "Email log", "Email templates", "Email rules", "Email settings"],
+			children);
+	}
+
+	// --- NotificationsGroup_IsATopLevelContainer ---
+
+	[Fact]
+	public void NotificationsGroup_IsATopLevelContainer()
+	{
+		var services = new ServiceCollection();
+		services.AddAdminNavEntries(includeSampleSearchData: true);
+
+		using var provider = services.BuildServiceProvider();
+		var entry = provider.GetServices<IAdminNavEntry>().Single(e => e.Key == AdminNavKeys.NotificationsGroup);
+
+		Assert.Null(entry.ParentKey);
+		Assert.Equal(string.Empty, entry.Url);
+		Assert.Equal(15, entry.Order);
+		Assert.True(entry.Enabled);
+	}
+
+	// --- EmailTemplatesEntry_SitsUnderNotifications ---
+
+	[Fact]
+	public void EmailTemplatesEntry_SitsUnderNotifications()
+	{
+		var services = new ServiceCollection();
+		services.AddAdminNavEntries(includeSampleSearchData: true);
+
+		using var provider = services.BuildServiceProvider();
+		var entry = provider.GetServices<IAdminNavEntry>().Single(e => e.Key == AdminNavKeys.NotificationTemplates);
+
+		Assert.Equal(AdminNavKeys.NotificationsGroup, entry.ParentKey);
+		Assert.Equal("/admin/notifications/templates", entry.Url);
+		Assert.Equal(70, entry.Order);
+		Assert.True(entry.Enabled);
+	}
+
+	// --- MailingListsTile_SitsUnderNotifications_AndLinksToTheListIndex ---
+
+	[Fact]
+	public void MailingListsTile_SitsUnderNotifications_AndLinksToTheListIndex()
+	{
+		var services = new ServiceCollection();
+		services.AddAdminNavEntries(includeSampleSearchData: true);
+
+		using var provider = services.BuildServiceProvider();
+		var entry = provider.GetServices<IAdminNavEntry>().Single(e => e.Key == AdminNavKeys.MailingLists);
+
+		Assert.Equal(AdminNavKeys.NotificationsGroup, entry.ParentKey);
+		Assert.Equal("/admin/notifications/lists", entry.Url);
+		Assert.Equal(20, entry.Order);
+		Assert.True(entry.Enabled);
+	}
+
+	// --- SubscribersTile_SitsUnderNotifications_AndLinksToTheSearch ---
+
+	[Fact]
+	public void SubscribersTile_SitsUnderNotifications_AndLinksToTheSearch()
+	{
+		var services = new ServiceCollection();
+		services.AddAdminNavEntries(includeSampleSearchData: true);
+
+		using var provider = services.BuildServiceProvider();
+		var entry = provider.GetServices<IAdminNavEntry>().Single(e => e.Key == AdminNavKeys.Subscribers);
+
+		Assert.Equal(AdminNavKeys.NotificationsGroup, entry.ParentKey);
+		Assert.Equal("/admin/notifications/subscribers", entry.Url);
+		Assert.Equal(30, entry.Order);
+		Assert.True(entry.Enabled);
+	}
+
+	// --- EmailRulesTile_SitsUnderNotifications_AndLinksToTheRulesIndex ---
+
+	[Fact]
+	public void EmailRulesTile_SitsUnderNotifications_AndLinksToTheRulesIndex()
+	{
+		var services = new ServiceCollection();
+		services.AddAdminNavEntries(includeSampleSearchData: true);
+
+		using var provider = services.BuildServiceProvider();
+		var entry = provider.GetServices<IAdminNavEntry>().Single(e => e.Key == AdminNavKeys.NotificationRules);
+
+		Assert.Equal(AdminNavKeys.NotificationsGroup, entry.ParentKey);
+		Assert.Equal("/admin/notifications/rules", entry.Url);
+		Assert.Equal(80, entry.Order);
+		Assert.True(entry.Enabled);
 	}
 
 	// --- Tiles_Within_Each_Group_Have_Distinct_Orders_Per_UI_Spec ---
@@ -127,6 +282,16 @@ public sealed class AdminNavRegistryTests
 			.OrderBy(o => o)
 			.ToArray();
 		Assert.Equal(new[] { 5, 10, 20 }, messagesOrders);
+
+		// Notifications group has nine children: Statistics (10), Mailing lists (20), Subscribers (30),
+		// Pages (40), Send history (50), Email log (60), Email templates (70), Email rules (80) and
+		// Email settings (90).
+		var notificationsOrders = entries
+			.Where(e => e.ParentKey == AdminNavKeys.NotificationsGroup)
+			.Select(e => e.Order)
+			.OrderBy(o => o)
+			.ToArray();
+		Assert.Equal(new[] { 10, 20, 30, 40, 50, 60, 70, 80, 90 }, notificationsOrders);
 	}
 
 	// --- DeletedPages_Tile_Links_To_Admin_Route ---

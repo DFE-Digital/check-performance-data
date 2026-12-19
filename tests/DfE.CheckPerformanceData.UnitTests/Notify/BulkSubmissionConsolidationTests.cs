@@ -96,7 +96,8 @@ public sealed class BulkSubmissionConsolidationTests
                 ApiKey = "x",
                 BulkSubmissionNotificationTemplateId = "bulk-template-id"
             }),
-            Substitute.For<ILogger<NotifyService>>());
+            Substitute.For<ILogger<NotifyService>>(),
+            Substitute.For<DfE.CheckPerformanceData.Application.Notifications.IEmailLog>());
 
         await sut.SendNotificationsAsync(
             referenceNumber: "",

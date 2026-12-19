@@ -1,0 +1,185 @@
+@using DfE.CheckPerformanceData.Web.Extensions
+@using DfE.CheckPerformanceData.Web.Models.EmailTemplates
+@model EmailTemplateScheduleViewModel
+@{
+    ViewData["Title"] = $"When to send version {Model.VersionId}";
+    ViewData["HasError"] = Model.Errors.Count > 0;
+    var startOptionError = Model.Errors.FirstOrDefault(e => e.Field == "StartOption");
+    var startAtError = Model.Errors.FirstOrDefault(e => e.Field == "StartAt");
+    var endError = Model.Errors.FirstOrDefault(e => e.Field == "EndAt");
+}
+
+@section BackLink {
+    <a href="/admin/notifications/templates/@Model.Id/versions" class="govuk-back-link">Version history</a>
+}
+
+@section PageBanner {
+    @if (TempData["EmailTemplateResult"] is string banner)
+    {
+        <div class="govuk-notification-banner govuk-notification-banner--success" role="alert"
+             aria-labelledby="govuk-notification-banner-title" data-module="govuk-notification-banner">
+            <div class="govuk-notification-banner__header">
+                <h2 class="govuk-notification-banner__title" id="govuk-notification-banner-title">Success</h2>
+            </div>
+            <div class="govuk-notification-banner__content">
+                <p class="govuk-notification-banner__heading">@banner</p>
+            </div>
+        </div>
+    }
+}
+
+@if (Model.Errors.Count > 0)
+{
+    <div class="govuk-error-summary" data-module="govuk-error-summary">
+        <div role="alert">
+            <h2 class="govuk-error-summary__title">There is a problem</h2>
+            <div class="govuk-error-summary__body">
+                <ul class="govuk-list govuk-error-summary__list">
+                    @foreach (var error in Model.Errors)
+                    {
+                        <li><a href="#@error.Field">@error.Message</a></li>
+                    }
+                </ul>
+            </div>
+        </div>
+    </div>
+}
+
+<span class="govuk-caption-l">@Model.Name</span>
+<h1 class="govuk-heading-l">When to send version @Model.VersionId</h1>
+
+<dl class="govuk-summary-list">
+    <div class="govuk-summary-list__row">
+        <dt class="govuk-summary-list__key">Status</dt>
+        <dd class="govuk-summary-list__value"><strong class="govuk-tag">@Model.StatusLabel</strong></dd>
+    </div>
+    <div class="govuk-summary-list__row">
+        <dt class="govuk-summary-list__key">Currently</dt>
+        <dd class="govuk-summary-list__value">
+            @if (Model.CurrentFromUtc is null)
+            {
+                <text>Not in use</text>
+            }
+            else if (Model.IsLive)
+            {
+                @if (Model.CurrentToUtc is null)
+                {
+                    @($"In use from {Model.CurrentFromUtc.ToUtcString()}, with no end date")
+                }
+                else
+                {
+                    @($"In use from {Model.CurrentFromUtc.ToUtcString()}, until {Model.CurrentToUtc.ToUtcString()}")
+                }
+            }
+            else
+            {
+                @($"Scheduled from {Model.CurrentFromUtc.ToUtcString()}")
+            }
+        </dd>
+    </div>
+</dl>
+
+<form method="post" action="/admin/notifications/templates/@Model.Id/versions/@Model.VersionId/schedule">
+    @Html.AntiForgeryToken()
+
+    @if (!Model.IsLive)
+    {
+        <div class="govuk-form-group @(startOptionError is not null ? "govuk-form-group--error" : "")">
+            <fieldset class="govuk-fieldset" aria-describedby="@(startOptionError is not null ? "StartOption-error" : null)">
+                <legend class="govuk-fieldset__legend govuk-fieldset__legend--m">
+                    When should this version come into use?
+                </legend>
+                @if (startOptionError is not null)
+                {
+                    <p class="govuk-error-message" id="StartOption-error">
+                        <span class="govuk-visually-hidden">Error:</span> @startOptionError.Message
+                    </p>
+                }
+                <div class="govuk-radios">
+                    <div class="govuk-radios__item">
+                        <input class="govuk-radios__input" id="StartOption" name="StartOption" type="radio"
+                               aria-describedby="StartOption-item-hint"
+                               value="now" @(Model.Form.StartOption == "now" ? "checked" : "") />
+                        <label class="govuk-label govuk-radios__label" for="StartOption">Now</label>
+                        <div class="govuk-hint govuk-radios__hint" id="StartOption-item-hint">
+                            It replaces the version in use now, straight away.
+                        </div>
+                    </div>
+                    <div class="govuk-radios__item">
+                        <input class="govuk-radios__input" id="StartOption-2" name="StartOption" type="radio"
+                               aria-describedby="StartOption-2-item-hint"
+                               value="at" @(Model.Form.StartOption == "at" ? "checked" : "") />
+                        <label class="govuk-label govuk-radios__label" for="StartOption-2">At a date and time</label>
+                        <div class="govuk-hint govuk-radios__hint" id="StartOption-2-item-hint">Use UTC.</div>
+                    </div>
+                </div>
+            </fieldset>
+        </div>
+
+        <div class="govuk-form-group @(startAtError is not null ? "govuk-form-group--error" : "")">
+            <label class="govuk-label" for="StartAt">Start date and time</label>
+            <div class="govuk-hint" id="StartAt-hint">Only needed if you choose ‘At a date and time’. Use UTC.</div>
+            @if (startAtError is not null)
+            {
+                <p class="govuk-error-message" id="StartAt-error">
+                    <span class="govuk-visually-hidden">Error:</span> @startAtError.Message
+                </p>
+            }
+            <input class="govuk-input govuk-input--width-20 @(startAtError is not null ? "govuk-input--error" : "")"
+                   id="StartAt" name="StartAt" type="datetime-local"
+                   aria-describedby="StartAt-hint@(startAtError is not null ? " StartAt-error" : "")"
+                   value="@Model.Form.StartAt" />
+        </div>
+    }
+    else
+    {
+        <div class="govuk-inset-text">
+            Version @Model.VersionId is in use now. You can choose when it stops being used.
+        </div>
+    }
+
+    <div class="govuk-form-group @(endError is not null ? "govuk-form-group--error" : "")">
+        <label class="govuk-label" for="EndAt">Stop using it (optional)</label>
+        <div class="govuk-hint" id="EndAt-hint">
+            Use UTC. Leave this empty to keep using it until a newer version starts. If you set an
+            end, the version that was in use before it will be used again afterwards, if it has not ended.
+        </div>
+        @if (endError is not null)
+        {
+            <p class="govuk-error-message" id="EndAt-error"><span class="govuk-visually-hidden">Error:</span> @endError.Message</p>
+        }
+        <input class="govuk-input govuk-input--width-20 @(endError is not null ? "govuk-input--error" : "")" id="EndAt" name="EndAt" type="datetime-local"
+               aria-describedby="EndAt-hint@(endError is not null ? " EndAt-error" : "")" value="@Model.Form.EndAt" />
+    </div>
+
+    @if (Model.NoSuccessorWarning is not null)
+    {
+        <div class="govuk-warning-text">
+            <span class="govuk-warning-text__icon" aria-hidden="true">!</span>
+            <strong class="govuk-warning-text__text">
+                <span class="govuk-visually-hidden">Warning</span>
+                @Model.NoSuccessorWarning
+            </strong>
+        </div>
+    }
+
+    <div class="govuk-button-group">
+        <button type="submit" class="govuk-button" data-module="govuk-button" data-prevent-double-click="true">Save dates</button>
+        <a class="govuk-link" href="/admin/notifications/templates/@Model.Id/versions">Cancel</a>
+    </div>
+</form>
+
+@if (Model.CanCancel)
+{
+    <form method="post" action="/admin/notifications/templates/@Model.Id/versions/@Model.VersionId/schedule/cancel">
+        @Html.AntiForgeryToken()
+        <div class="govuk-button-group">
+            <button type="submit" class="govuk-button govuk-button--secondary govuk-button--warning" data-module="govuk-button">
+                Cancel the schedule
+            </button>
+        </div>
+        <p class="govuk-hint">
+            The version keeps its words but will not be sent. You can then edit or delete it.
+        </p>
+    </form>
+}

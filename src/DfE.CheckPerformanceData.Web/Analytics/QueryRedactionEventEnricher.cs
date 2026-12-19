@@ -3,8 +3,10 @@ using Dfe.Analytics.AspNetCore;
 namespace DfE.CheckPerformanceData.Web.Analytics;
 
 /// <summary>
-/// Masks pupil-name query-string values (AB#286387 R3) on the <c>web_request</c>
-/// event before it reaches BigQuery. <c>Event.RequestQuery</c> is populated by the
+/// Masks pupil-name query-string values and notification token
+/// path segments on the <c>web_request</c> event before it reaches BigQuery.
+/// <c>Event.RequestPath</c> and the path of <c>Event.RequestReferer</c> go through
+/// <see cref="QueryRedaction.RedactPath(string?)"/>. <c>Event.RequestQuery</c> is populated by the
 /// library as an <c>IDictionary&lt;string, string[]&gt;</c> (see
 /// <c>AspNetCoreEventSender.PopulateEventFromRequest</c>), not a raw query string,
 /// so matching entries are masked in place on the real dictionary rather than via
@@ -24,12 +26,16 @@ public sealed class QueryRedactionEventEnricher : IWebRequestEventEnricher
     {
         ArgumentNullException.ThrowIfNull(context);
 
+        context.Event.RequestPath = QueryRedaction.RedactPath(context.Event.RequestPath);
+
         var requestQuery = context.Event.RequestQuery;
         if (requestQuery is not null)
         {
+            var maskAll = QueryRedaction.IsFullyRedactedPath(context.Event.RequestPath);
+
             foreach (var key in requestQuery.Keys.ToList())
             {
-                if (!QueryRedaction.IsRedactedParam(key))
+                if (!maskAll && !QueryRedaction.IsRedactedParam(key))
                 {
                     continue;
                 }
@@ -50,9 +56,10 @@ public sealed class QueryRedactionEventEnricher : IWebRequestEventEnricher
     }
 
     /// <summary>
-    /// Scrubs denylisted query-string params from a raw Referer header value.
-    /// Returns <paramref name="referer"/> unchanged when it is null/empty, has no
-    /// query string, is not a well-formed absolute URI, or has nothing to redact
+    /// Scrubs denylisted query-string params and the token segment of notification
+    /// token paths from a raw Referer header value.
+    /// Returns <paramref name="referer"/> unchanged when it is null/empty,
+    /// is not a well-formed absolute URI, or has nothing to redact
     /// — the enricher must never throw on an attacker-controlled header.
     /// </summary>
     private static string? RedactReferer(string? referer)
@@ -62,17 +69,19 @@ public sealed class QueryRedactionEventEnricher : IWebRequestEventEnricher
             return referer;
         }
 
-        if (!Uri.TryCreate(referer, UriKind.Absolute, out var uri) || string.IsNullOrEmpty(uri.Query))
+        if (!Uri.TryCreate(referer, UriKind.Absolute, out var uri))
         {
             return referer;
         }
 
-        var redactedQuery = QueryRedaction.Redact(uri.Query);
-        if (redactedQuery == uri.Query)
+        var maskAll = QueryRedaction.IsFullyRedactedPath(uri.AbsolutePath);
+        var redactedQuery = QueryRedaction.Redact(uri.Query, maskAll);
+        var redactedPath = QueryRedaction.RedactPath(uri.AbsolutePath);
+        if (redactedQuery == uri.Query && redactedPath == uri.AbsolutePath)
         {
             return referer;
         }
 
-        return uri.GetLeftPart(UriPartial.Path) + redactedQuery + uri.Fragment;
+        return uri.GetLeftPart(UriPartial.Authority) + redactedPath + redactedQuery + uri.Fragment;
     }
 }

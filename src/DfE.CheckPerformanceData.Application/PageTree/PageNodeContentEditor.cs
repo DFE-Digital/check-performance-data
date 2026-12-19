@@ -65,10 +65,9 @@ public sealed class PageNodeContentEditor(
     public Task MoveToAsync(Guid nodeId, IReadOnlyList<TreeStep> fromPath, IReadOnlyList<TreeStep> toPath, string? userId) =>
         MutateAsync(nodeId, userId, tree => ContentTreeEditor.MoveTo(tree, fromPath, toPath));
 
-    // #475: the editor's Save button. A save with no edit runs the same path as an edit, so the
-    // draft gets the same heading anchors and the same plain-text body. Do not write the draft
-    // from a controller: the old action passed an empty body, and the published page then lost
-    // its body from site search.
+    // Persists the working draft without changing it. Routed through MutateAsync with a no-op edit
+    // deliberately: the plain-text body and the heading anchors are derived there, and a save that
+    // skipped that derivation would write an empty body over the page's search text.
     public Task SaveDraftAsync(Guid nodeId, string? userId) =>
         MutateAsync(nodeId, userId, _ => { });
 
@@ -83,44 +82,9 @@ public sealed class PageNodeContentEditor(
         HeadingAnchorizer.Apply(tree);
 
         var newJson = ContentPageJson.Serialize(tree);
-        var bodyPlainText = ExtractPlainText(tree);
+        var bodyPlainText = ContentPagePlainText.Extract(tree, htmlRenderer);
 
         await pageNodes.SaveWorkingContentAsync(nodeId, newJson, bodyPlainText, userId);
-    }
-
-    // Derives a searchable plain-text body from the widget tree for FTS indexing.
-    // No content-page → plain-text helper existed in the codebase; IHtmlRenderingService.StripTagsToPlainText
-    // is reused for richtext HTML. Concatenates heading text, stripped richtext HTML, card title+body,
-    // published callout text, and an image's alt text and caption. Dividers contribute nothing.
-    // Summary-list rows hold text, and they are not indexed today.
-    private string ExtractPlainText(IReadOnlyList<ContentNode> tree)
-    {
-        var parts = new List<string>();
-
-        foreach (var widget in ContentTreeWalker.AllWidgets(tree))
-        {
-            var text = widget.Type switch
-            {
-                "heading"   => widget.GetString("text"),
-                "richtext"  => htmlRenderer.StripTagsToPlainText(widget.GetString("html")),
-                "card"      => JoinNonEmpty(widget.GetString("title"), widget.GetString("body")),
-                "published" => widget.GetString("text"),
-                // The alt text and caption describe the image; the credit names who made it.
-                "image"     => JoinNonEmpty(widget.GetString("alt"), widget.GetString("caption")),
-                _           => null
-            };
-
-            if (!string.IsNullOrWhiteSpace(text))
-                parts.Add(text);
-        }
-
-        return string.Join(" ", parts);
-    }
-
-    private static string? JoinNonEmpty(params string?[] values)
-    {
-        var joined = string.Join(" ", values.Where(s => !string.IsNullOrWhiteSpace(s)));
-        return string.IsNullOrEmpty(joined) ? null : joined;
     }
 
     private static List<List<ContentNode>> EmptyColumns(RegionLayout layout) =>

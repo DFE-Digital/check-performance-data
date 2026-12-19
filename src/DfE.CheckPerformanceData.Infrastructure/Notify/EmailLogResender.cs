@@ -1,0 +1,200 @@
+using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.Application.Notify;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace DfE.CheckPerformanceData.Infrastructure.Notify;
+
+// Sends a row of the email log again through the sender that owns that kind of email, so the new
+// attempt uses today's channel and template ids and is recorded by the same code that records a
+// first send. Nothing here writes a log row itself: the senders do. Before anything is sent, the
+// guard checks suppression, that the person still wants the email (the page follow, the list
+// membership or the summary frequency) and the rate limits, and the original row is claimed, so a
+// double click sends one email.
+public sealed class EmailLogResender(
+    IEmailLog log, INotificationMailer mailer, INotifyService journey, IEmailResendGuard guard,
+    IEmailLinkRenewer links, ILogger<EmailLogResender>? logger = null) : IEmailLogResender
+{
+    // Who the original row says resent it when the caller could not say.
+    private const string UnknownResender = "Unknown user";
+
+    private const string CannotRebuildRefusal = "The log does not hold enough of this email to send it again.";
+
+    private readonly ILogger _logger = logger ?? NullLogger<EmailLogResender>.Instance;
+
+    public async Task<EmailLogResendResult> ResendAsync(Guid id, string? resentBy, CancellationToken ct = default)
+    {
+        var entry = await log.GetAsync(id, ct);
+        if (entry is null)
+        {
+            return new EmailLogResendResult(EmailLogResendStatus.NotFound, "There is no such email in the log.");
+        }
+
+        if (entry.Source == EmailLogSource.Journey && NotifyService.LogCannotRebuild(entry.TemplateKey))
+        {
+            return new EmailLogResendResult(
+                EmailLogResendStatus.NotResendable,
+                "This email listed pupil names, which the email log does not keep, so it cannot be sent again.");
+        }
+
+        if (!CanRebuild(entry))
+        {
+            return new EmailLogResendResult(EmailLogResendStatus.NotResendable, CannotRebuildRefusal);
+        }
+
+        // The log keeps no live token. Checked before the guard, so a row that cannot get fresh
+        // links spends none of the admin's allowance.
+        if (await links.RefuseAsync(entry, ct) is { } linkRefusal)
+        {
+            return new EmailLogResendResult(EmailLogResendStatus.NotResendable, linkRefusal);
+        }
+
+        // Claimed before the guard, so a second click finds the row taken and spends none of the
+        // admin's allowance. The row can be resent again once IEmailLog.ResendCooldown has passed.
+        var claimedBy = string.IsNullOrWhiteSpace(resentBy) ? UnknownResender : resentBy;
+        if (await log.TryClaimResendAsync(id, claimedBy, ct) is not { } claimedAt)
+        {
+            return new EmailLogResendResult(
+                EmailLogResendStatus.NotResendable,
+                "This email was resent a moment ago, so it was not sent again.");
+        }
+
+        // Nothing is sent on the paths below, so each one gives the claim back and no cooldown sticks.
+        if (await guard.RefuseAsync(entry, ct) is { } refusal)
+        {
+            await ReleaseAsync(entry, claimedBy, claimedAt, ct);
+            return new EmailLogResendResult(EmailLogResendStatus.NotResendable, refusal);
+        }
+
+        // Minted after the claim, so a double click makes no spare tokens. The last check stops a
+        // masked link going out whatever the renewer returned.
+        var renewed = await links.RenewAsync(entry, ct);
+        if (renewed is null || HoldsMaskedLink(renewed))
+        {
+            // A renewer that left one link masked may have made the others, and no email holds them.
+            if (renewed is not null) await links.RevokeUnsentAsync(entry, renewed, CancellationToken.None);
+            await ReleaseAsync(entry, claimedBy, claimedAt, ct);
+            return new EmailLogResendResult(
+                EmailLogResendStatus.NotResendable,
+                "The links in this email could not be made again, so it was not sent.");
+        }
+
+        // The senders write the new row, so the scope is how it learns which entry it repeats.
+        EmailResendResult? attempt;
+        using (EmailLogResendScope.Begin(id))
+        using (EmailLogSentByScope.Begin(resentBy))
+        {
+            attempt = await AttemptAsync(renewed, ct);
+        }
+
+        // CanRebuild passed for the stored row, but the renewed row is what is sent. When no sender
+        // can rebuild it, nothing was sent: the fresh links are revoked and the claim is given back.
+        if (attempt is null)
+        {
+            await links.RevokeUnsentAsync(entry, renewed, CancellationToken.None);
+            await ReleaseAsync(entry, claimedBy, claimedAt, CancellationToken.None);
+            return new EmailLogResendResult(EmailLogResendStatus.NotResendable, CannotRebuildRefusal);
+        }
+
+        // The outcome is known now, so it is recorded whatever the caller's token says. A failure
+        // here must not turn an email that went into an error for the admin.
+        try
+        {
+            // A confirm link that went is kept by a repeat sign-up request; one that did not is
+            // replaced.
+            await links.RecordResendOutcomeAsync(renewed, attempt.Outcome, CancellationToken.None);
+
+            // An email that went takes over a failed row of the send it came from, so "Retry
+            // failed" does not deliver it a second time.
+            if (attempt.Outcome == EmailLogOutcome.Sent && attempt.NotifyMessageId is { } messageId)
+            {
+                await guard.RecordResentAsync(entry, messageId, CancellationToken.None);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(
+                "Email log entry {EntryId} was resent, but its outcome could not be recorded: {ExceptionType}",
+                entry.Id, ex.GetType().Name);
+        }
+
+        return EmailLogResendResult.From(attempt);
+    }
+
+    private Task ReleaseAsync(EmailLogEntryView entry, string claimedBy, DateTime claimedAt, CancellationToken ct) =>
+        log.ReleaseResendClaimAsync(entry.Id, claimedBy, claimedAt, entry.ResentAtUtc, entry.ResentBy, ct);
+
+    private static bool HoldsMaskedLink(EmailLogEntryView entry) =>
+        EmailLinkRedaction.HoldsMaskedLink(entry.Subject)
+        || EmailLinkRedaction.HoldsMaskedLink(entry.UnsubscribeUrl)
+        || entry.Personalisation.Values.Any(EmailLinkRedaction.HoldsMaskedLink);
+
+    // The same decision AttemptAsync takes, without sending: true when the row holds enough to
+    // rebuild the email.
+    private static bool CanRebuild(EmailLogEntryView entry) =>
+        entry.Source == EmailLogSource.Journey || entry.TemplateKey switch
+        {
+            NotificationMailer.GenericTemplateKey => entry.Personalisation.GetValueOrDefault("body") is not null,
+            NotificationMailer.ListSignupConfirmationTemplateKey => true,
+            NotificationMailer.PageFollowConfirmationTemplateKey => true,
+            NotificationMailer.PageFollowWelcomeTemplateKey => true,
+            _ => false
+        };
+
+    // Null when the row cannot be rebuilt into an email, in which case nothing was attempted.
+    private async Task<EmailResendResult?> AttemptAsync(EmailLogEntryView entry, CancellationToken ct)
+    {
+        if (entry.Source == EmailLogSource.Journey)
+        {
+            return await journey.ResendAsync(entry.Recipient, entry.TemplateKey, entry.Personalisation, ct);
+        }
+
+        switch (entry.TemplateKey)
+        {
+            case NotificationMailer.GenericTemplateKey:
+                if (entry.Personalisation.GetValueOrDefault("body") is not { } body)
+                {
+                    return null;
+                }
+
+                var subject = entry.Personalisation.GetValueOrDefault("subject") ?? entry.Subject;
+                var outcome = await mailer.SendRenderedAsync(
+                    entry.Recipient, subject, body, entry.UnsubscribeUrl, entry.ClientReference, ct);
+                return FromMailer(outcome);
+
+            case NotificationMailer.ListSignupConfirmationTemplateKey:
+                return await mailer.ResendListConfirmationAsync(entry.Recipient, entry.Personalisation, ct);
+
+            case NotificationMailer.PageFollowConfirmationTemplateKey:
+                return await mailer.ResendPageFollowConfirmationAsync(entry.Recipient, entry.Personalisation, ct);
+
+            case NotificationMailer.PageFollowWelcomeTemplateKey:
+                return await mailer.ResendPageFollowWelcomeAsync(entry.Recipient, entry.Personalisation, ct);
+
+            default:
+                return null;
+        }
+    }
+
+    // A mocked send "succeeds" without anything leaving, so it is not sent, with the reason.
+    private static EmailResendResult FromMailer(NotifySendOutcome outcome)
+    {
+        if (!outcome.Succeeded)
+        {
+            return new EmailResendResult(
+                EmailLogOutcome.Failed,
+                outcome.Error is null ? null : EmailLogRecording.DescribeNotifyError(outcome.Error));
+        }
+
+        if (outcome.Mocked)
+        {
+            return new EmailResendResult(
+                EmailLogOutcome.NotSent,
+                outcome.MockReason is { } reason
+                    ? NotifyMockReasonSentence.For(reason)
+                    : "GOV.UK Notify is not set up to send emails.");
+        }
+
+        return new EmailResendResult(EmailLogOutcome.Sent, null, outcome.MessageId);
+    }
+}

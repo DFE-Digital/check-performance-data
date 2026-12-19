@@ -1,0 +1,45 @@
+@model DfE.CheckPerformanceData.Web.Models.Notifications.HowOftenViewModel
+@using DfE.CheckPerformanceData.Application.Notifications
+@{
+    // Changes held for a summary are never dropped. A person who changes back to Immediate still
+    // gets them, in one last summary email, so the choice says so.
+    var onASummary = Model.Cadence is DigestCadence.Daily or DigestCadence.Weekly;
+    var immediateHint = onASummary
+        ? "One email each time a page you follow changes. Changes that are already waiting for your summary still come in one last summary email."
+        : "One email each time a page you follow changes.";
+    var options = new[]
+    {
+        (Value: DigestCadence.Immediate, Id: "cadence-immediate", Label: "Immediately each time a page changes",
+            Hint: immediateHint),
+        (Value: DigestCadence.Daily, Id: "cadence-daily", Label: "Daily summary",
+            Hint: $"One email {Model.SendTime.Daily}, listing the pages that changed."),
+        (Value: DigestCadence.Weekly, Id: "cadence-weekly", Label: "Weekly summary",
+            Hint: $"One email {Model.SendTime.Weekly}, listing the pages that changed.")
+    };
+}
+<h2 class="govuk-heading-m">How often</h2>
+<form method="post" action="@Model.Action">
+    @Html.AntiForgeryToken()
+    <div class="govuk-form-group">
+        <fieldset class="govuk-fieldset">
+            <legend class="govuk-fieldset__legend govuk-fieldset__legend--s">How often do you want emails about pages?</legend>
+            <div class="govuk-hint">
+                This applies to emails about pages you follow. Times are London time. Your welcome and confirmation emails always go at once.
+            </div>
+            <div class="govuk-radios govuk-radios--small" data-module="govuk-radios">
+                @foreach (var option in options)
+                {
+                    var id = option.Id;
+                    var hintId = option.Id + "-hint";
+                    <div class="govuk-radios__item">
+                        <input class="govuk-radios__input" id="@id" name="cadence" type="radio" value="@option.Value"
+                               aria-describedby="@hintId" @(Model.Cadence == option.Value ? "checked" : null) />
+                        <label class="govuk-label govuk-radios__label" for="@id">@option.Label</label>
+                        <div id="@hintId" class="govuk-hint govuk-radios__hint">@option.Hint</div>
+                    </div>
+                }
+            </div>
+        </fieldset>
+    </div>
+    <button type="submit" class="govuk-button govuk-button--secondary" data-module="govuk-button">Save how often</button>
+</form>

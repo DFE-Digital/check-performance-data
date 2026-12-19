@@ -1,0 +1,14 @@
+@model IReadOnlyList<string>
+@* GOV.UK Notify renders these constructs literally rather than rejecting them, so this is a
+   warning shown wherever the words are edited or previewed — never something that blocks a save. *@
+@if (Model.Count > 0)
+{
+    <div class="govuk-warning-text">
+        <span class="govuk-warning-text__icon" aria-hidden="true">!</span>
+        <strong class="govuk-warning-text__text">
+            <span class="govuk-visually-hidden">Warning</span>
+            This template uses formatting that GOV.UK Notify does not support, so it will appear
+            exactly as typed (for example, with the asterisks showing): @string.Join(", ", Model).
+        </strong>
+    </div>
+}

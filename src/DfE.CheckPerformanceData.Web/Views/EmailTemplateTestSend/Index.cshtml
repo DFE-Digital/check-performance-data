@@ -1,0 +1,189 @@
+@using DfE.CheckPerformanceData.Web.Models.EmailTemplates
+@using DfE.CheckPerformanceData.Web.ViewComponents
+@model TemplateTestSendViewModel
+@{
+    ViewData["Title"] = "Send a test email";
+    ViewData["HasError"] = Model.AddressesError is not null || Model.SelfError is not null;
+}
+
+@section BackLink {
+    <a href="/admin/notifications/templates/@Model.TemplateId/versions/@Model.VersionNumber/preview" class="govuk-back-link">Back to version @Model.VersionNumber</a>
+}
+
+@section PageBanner {
+    @if (Model.BannerHeading is not null)
+    {
+        <div class="govuk-notification-banner @(Model.BannerIsSuccess ? "govuk-notification-banner--success" : "")" role="alert"
+             aria-labelledby="test-send-banner-title" data-module="govuk-notification-banner">
+            <div class="govuk-notification-banner__header">
+                <h2 class="govuk-notification-banner__title" id="test-send-banner-title">
+                    @(Model.BannerIsSuccess ? "Success" : "Important")
+                </h2>
+            </div>
+            <div class="govuk-notification-banner__content">
+                <p class="govuk-notification-banner__heading">@Model.BannerHeading</p>
+                @if (Model.BannerBody is not null)
+                {
+                    <p class="govuk-body">@Model.BannerBody</p>
+                }
+            </div>
+        </div>
+    }
+}
+
+@if (Model.AddressesError is not null || Model.SelfError is not null)
+{
+    <div class="govuk-error-summary" data-module="govuk-error-summary">
+        <div role="alert">
+            <h2 class="govuk-error-summary__title">There is a problem</h2>
+            <div class="govuk-error-summary__body">
+                <ul class="govuk-list govuk-error-summary__list">
+                    @if (Model.SelfError is not null)
+                    {
+                        <li><a href="#send-to-me">@Model.SelfError</a></li>
+                    }
+                    @if (Model.AddressesError is not null)
+                    {
+                        <li><a href="#test-addresses">@Model.AddressesError</a></li>
+                    }
+                </ul>
+            </div>
+        </div>
+    </div>
+}
+
+@if (Model.AddressesBannerHeading is not null)
+{
+    <div class="govuk-notification-banner @(Model.AddressesBannerIsSuccess ? "govuk-notification-banner--success" : "")" role="@(Model.AddressesBannerIsSuccess ? "alert" : "region")"
+         aria-labelledby="test-addresses-banner-title" data-module="govuk-notification-banner">
+        <div class="govuk-notification-banner__header">
+            <h2 class="govuk-notification-banner__title" id="test-addresses-banner-title">
+                @(Model.AddressesBannerIsSuccess ? "Success" : "Important")
+            </h2>
+        </div>
+        <div class="govuk-notification-banner__content">
+            <p class="govuk-notification-banner__heading">@Model.AddressesBannerHeading</p>
+            @if (Model.AddressesBannerBody is not null)
+            {
+                <p class="govuk-body">@Model.AddressesBannerBody</p>
+            }
+        </div>
+    </div>
+}
+
+<span class="govuk-caption-l">@Model.TemplateName</span>
+<h1 class="govuk-heading-l">Send a test email</h1>
+
+@if (Model.IsFakeNotify)
+{
+    <div class="govuk-inset-text">
+        Emails from this environment are written to the application log. They are not sent to anyone.
+    </div>
+}
+
+@await Component.InvokeAsync("NotifyStatus", new { display = NotifyStatusDisplay.ServiceLine })
+
+<dl class="govuk-summary-list">
+    <div class="govuk-summary-list__row">
+        <dt class="govuk-summary-list__key">Version</dt>
+        <dd class="govuk-summary-list__value">
+            @Model.VersionNumber
+            @if (Model.IsLive)
+            {
+                <strong class="govuk-tag govuk-tag--green">In use</strong>
+            }
+            else
+            {
+                <strong class="govuk-tag govuk-tag--grey">Not in use</strong>
+            }
+        </dd>
+    </div>
+    <div class="govuk-summary-list__row">
+        <dt class="govuk-summary-list__key">Subject</dt>
+        <dd class="govuk-summary-list__value">@Model.PreviewSubject</dd>
+    </div>
+</dl>
+
+<partial name="_TemplateMarkdownWarnings" model="Model.MarkdownWarnings" />
+
+<div class="govuk-inset-text">
+    Test emails use sample data, never a real subscriber's details. The subject starts with [TEST] and
+    the email begins with a line saying it is a test and who sent it.
+</div>
+
+<h2 class="govuk-heading-m">Send to yourself</h2>
+@if (Model.SelfError is not null)
+{
+    <p id="send-to-me-error" class="govuk-error-message">
+        <span class="govuk-visually-hidden">Error:</span> @Model.SelfError
+    </p>
+}
+<form method="post" action="/admin/notifications/templates/@Model.TemplateId/versions/@Model.VersionNumber/test/me">
+    @Html.AntiForgeryToken()
+    @if (string.IsNullOrWhiteSpace(Model.YourEmail))
+    {
+        <button type="submit" class="govuk-button" data-module="govuk-button" id="send-to-me" disabled aria-disabled="true"
+                aria-describedby="@(Model.SelfError is not null ? "send-to-me-error" : null)">
+            Send a test to me
+        </button>
+        <p class="govuk-hint">Your account has no email address, so a test cannot be sent to you.</p>
+    }
+    else
+    {
+        <button type="submit" class="govuk-button" data-module="govuk-button" data-prevent-double-click="true" id="send-to-me"
+                aria-describedby="@(Model.SelfError is not null ? "send-to-me-error" : null)">
+            Send a test to me
+        </button>
+        <p class="govuk-hint">Sends one email to @Model.YourEmail.</p>
+    }
+</form>
+
+@if (Model.CanSendToAddress)
+{
+    <h2 class="govuk-heading-m">Send to email addresses</h2>
+    <form method="post" action="/admin/notifications/templates/@Model.TemplateId/versions/@Model.VersionNumber/test/addresses">
+        @Html.AntiForgeryToken()
+        <div class="govuk-form-group @(Model.AddressesError is not null ? "govuk-form-group--error" : "")">
+            <label class="govuk-label" for="test-addresses">Email addresses</label>
+            <div id="test-addresses-hint" class="govuk-hint">
+                Enter up to 10 email addresses, separated by commas.
+            </div>
+            @if (Model.AddressesError is not null)
+            {
+                <p id="test-addresses-error" class="govuk-error-message">
+                    <span class="govuk-visually-hidden">Error:</span> @Model.AddressesError
+                </p>
+            }
+            <textarea class="govuk-textarea @(Model.AddressesError is not null ? "govuk-textarea--error" : "")" id="test-addresses" name="addresses" rows="2"
+                      aria-describedby="test-addresses-hint@(Model.AddressesError is not null ? " test-addresses-error" : "")">@Model.Addresses</textarea>
+        </div>
+        <button type="submit" class="govuk-button govuk-button--secondary" data-module="govuk-button" data-prevent-double-click="true">
+            Send a test to these addresses
+        </button>
+    </form>
+
+    @if (Model.AddressesResults.Count > 0)
+    {
+        <table class="govuk-table">
+            <caption class="govuk-table__caption govuk-table__caption--s">What happened</caption>
+            <thead class="govuk-table__head">
+                <tr class="govuk-table__row">
+                    <th scope="col" class="govuk-table__header">Email address</th>
+                    <th scope="col" class="govuk-table__header">Result</th>
+                </tr>
+            </thead>
+            <tbody class="govuk-table__body">
+                @foreach (var row in Model.AddressesResults)
+                {
+                    <tr class="govuk-table__row">
+                        <td class="govuk-table__cell">@row.MaskedAddress</td>
+                        <td class="govuk-table__cell">@row.Result</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+}
+
+<h2 class="govuk-heading-m">Recent test sends</h2>
+<partial name="_RecentTemplateTestSends" model="Model.Recent" />

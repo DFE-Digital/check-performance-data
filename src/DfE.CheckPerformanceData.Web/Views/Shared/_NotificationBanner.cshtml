@@ -1,0 +1,17 @@
+@* Success banner for the result of a notification action (follow, unfollow, join, leave, preferences).
+   The message waits in TempData, so it shows once, on the page the visitor lands on. *@
+@{
+    var notificationBanner = TempData["NotificationBanner"] as string;
+}
+@if (!string.IsNullOrEmpty(notificationBanner))
+{
+    <div class="govuk-notification-banner govuk-notification-banner--success" role="alert"
+         aria-labelledby="notification-banner-title" data-module="govuk-notification-banner">
+        <div class="govuk-notification-banner__header">
+            <h2 class="govuk-notification-banner__title" id="notification-banner-title">Success</h2>
+        </div>
+        <div class="govuk-notification-banner__content">
+            <p class="govuk-notification-banner__heading">@notificationBanner</p>
+        </div>
+    </div>
+}

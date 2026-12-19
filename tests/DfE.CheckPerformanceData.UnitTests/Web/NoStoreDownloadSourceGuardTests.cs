@@ -142,6 +142,10 @@ public sealed class NoStoreDownloadSourceGuardTests
         .OrderBy(type => type.Name, StringComparer.Ordinal)
         .ToList();
 
+    // An action names an HTTP method, or answers GET by naming none.
+    private static bool IsAction(MethodInfo method) =>
+        method.IsDefined(typeof(HttpMethodAttribute), inherit: true) || AnswersGet(method);
+
     // An action answers GET when it says so, or when it names no HTTP method at all.
     private static bool AnswersGet(MethodInfo method)
     {
@@ -170,18 +174,19 @@ public sealed class NoStoreDownloadSourceGuardTests
     }
 
     [Fact]
-    public void Every_get_action_of_a_notification_admin_controller_is_marked()
+    public void Every_action_of_a_notification_admin_controller_is_marked()
     {
+        // GET and POST alike: a POST that re-renders a form can show the same data as the GET.
         var unmarked = NotificationAdminControllers()
             .SelectMany(controller => controller
                 .GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
-                .Where(method => AnswersGet(method) && !IsMarked(method)))
+                .Where(method => IsAction(method) && !IsMarked(method)))
             .Select(Describe)
             .Order(StringComparer.Ordinal)
             .ToList();
 
         Assert.True(unmarked.Count == 0,
-            "Every GET action of a notification admin controller must carry [RequiresNoStore] and call "
+            "Every action of a notification admin controller must carry [RequiresNoStore] and call "
             + "Response.NoStore() once:"
             + Environment.NewLine + string.Join(Environment.NewLine, unmarked));
     }
@@ -270,30 +275,6 @@ public sealed class NoStoreDownloadSourceGuardTests
     // settings or templates, and pages of aggregate counts.
     private static readonly Dictionary<string, string> ActionsShowingNoPersonalData = new()
     {
-        [$"{typeof(EmailTemplatesAdminController).FullName}.ArchiveTemplate"] =
-            "edits template wording and placeholders; the preview uses made-up sample values",
-        [$"{typeof(EmailTemplatesAdminController).FullName}.CancelSchedule"] =
-            "edits template wording and placeholders; the preview uses made-up sample values",
-        [$"{typeof(EmailTemplatesAdminController).FullName}.Create"] =
-            "edits template wording and placeholders; the preview uses made-up sample values",
-        [$"{typeof(EmailTemplatesAdminController).FullName}.Delete"] =
-            "edits template wording and placeholders; the preview uses made-up sample values",
-        [$"{typeof(EmailTemplatesAdminController).FullName}.Publish"] =
-            "edits template wording and placeholders; the preview uses made-up sample values",
-        [$"{typeof(EmailTemplatesAdminController).FullName}.Save"] =
-            "edits template wording and placeholders; the preview uses made-up sample values",
-        [$"{typeof(EmailTemplatesAdminController).FullName}.SaveAndPreview"] =
-            "edits template wording and placeholders; the preview uses made-up sample values",
-        [$"{typeof(EmailTemplatesAdminController).FullName}.SaveAndSchedule"] =
-            "edits template wording and placeholders; the preview uses made-up sample values",
-        [$"{typeof(EmailTemplatesAdminController).FullName}.SaveDetails"] =
-            "edits template wording and placeholders; the preview uses made-up sample values",
-        [$"{typeof(EmailTemplatesAdminController).FullName}.SaveSchedule"] =
-            "edits template wording and placeholders; the preview uses made-up sample values",
-        [$"{typeof(MailingListAdminController).FullName}.Create"] =
-            "shows list names and settings only; the member page is marked",
-        [$"{typeof(MailingListAdminController).FullName}.Update"] =
-            "shows list names and settings only; the member page is marked",
         [$"{typeof(MessagesController).FullName}.Inbox"] =
             "shows message counts and a flag for whether an address exists, never the address",
         [$"{typeof(MessagesController).FullName}.Index"] =

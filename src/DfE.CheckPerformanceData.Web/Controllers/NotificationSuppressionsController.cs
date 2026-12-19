@@ -66,8 +66,11 @@ public sealed class NotificationSuppressionsController(
     [HttpPost("admin/notifications/suppressions/{subscriberId:guid}/lift")]
     [RequireAdminSection(AdminNavKeys.Subscribers)]
     [ValidateAntiForgeryToken]
+    [RequiresNoStore]
     public async Task<IActionResult> Lift(Guid subscriberId, CancellationToken cancellationToken)
     {
+        Response.NoStore();
+
         var result = await suppressions.UnsuppressAsync(
             subscriberId, currentUser.UserId, cancellationToken: cancellationToken);
 

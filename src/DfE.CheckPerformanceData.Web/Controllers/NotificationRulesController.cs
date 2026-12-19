@@ -140,8 +140,11 @@ public sealed class NotificationRulesController(
 
     [HttpPost("/admin/notifications/rules/{id:guid}/enable")]
     [ValidateAntiForgeryToken]
+    [RequiresNoStore]
     public async Task<IActionResult> Enable(Guid id, uint? version, CancellationToken cancellationToken)
     {
+        Response.NoStore();
+
         var rule = await rules.GetAsync(id, cancellationToken);
         if (rule is null) return NotFound();
 
@@ -162,8 +165,11 @@ public sealed class NotificationRulesController(
 
     [HttpPost("/admin/notifications/rules/{id:guid}/disable")]
     [ValidateAntiForgeryToken]
+    [RequiresNoStore]
     public async Task<IActionResult> Disable(Guid id, uint? version, CancellationToken cancellationToken)
     {
+        Response.NoStore();
+
         var rule = await rules.GetAsync(id, cancellationToken);
         if (rule is null) return NotFound();
 
@@ -181,8 +187,11 @@ public sealed class NotificationRulesController(
 
     [HttpPost("/admin/notifications/rules/{id:guid}/delete")]
     [ValidateAntiForgeryToken]
+    [RequiresNoStore]
     public async Task<IActionResult> Delete(Guid id, uint? version, CancellationToken cancellationToken)
     {
+        Response.NoStore();
+
         var rule = await rules.GetAsync(id, cancellationToken);
         if (rule is null) return NotFound();
 

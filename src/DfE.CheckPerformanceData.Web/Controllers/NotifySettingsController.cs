@@ -154,8 +154,11 @@ public sealed class NotifySettingsController(
 
     [HttpPost("/admin/notifications/settings/api-key/remove")]
     [ValidateAntiForgeryToken]
+    [RequiresNoStore]
     public async Task<IActionResult> RemoveApiKey(int version)
     {
+        Response.NoStore();
+
         var state = await notifyRuntime.GetStateAsync();
         var fallsBack = state.ConfiguredKeyFallback;
         var result = await settingsStore.RemoveApiKeyAsync(version, currentUser.UserId ?? "unknown", fallsBack);
@@ -400,8 +403,11 @@ public sealed class NotifySettingsController(
 
     [HttpPost("/admin/notifications/settings/verify")]
     [ValidateAntiForgeryToken]
+    [RequiresNoStore]
     public async Task<IActionResult> Verify(CancellationToken cancellationToken)
     {
+        Response.NoStore();
+
         var result = await keyVerifier.VerifyAsync(currentUser.UserId ?? "unknown", cancellationToken);
 
         var (heading, body, isSuccess) = result.Status switch

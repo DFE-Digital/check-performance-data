@@ -100,8 +100,11 @@ public sealed class EmailLogController(
     [HttpPost("/admin/notifications/email-log/{id:guid}/resend")]
     [RequireAdminSection(AdminNavKeys.EmailLogManage)]
     [ValidateAntiForgeryToken]
+    [RequiresNoStore]
     public async Task<IActionResult> Resend(Guid id, string? status, string? q, string? page, CancellationToken ct)
     {
+        Response.NoStore();
+
         var result = await resender.ResendAsync(id, User?.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value, ct);
 
         switch (result.Status)
@@ -153,8 +156,11 @@ public sealed class EmailLogController(
     [HttpPost("/admin/notifications/email-log/{id:guid}/delete")]
     [RequireAdminSection(AdminNavKeys.EmailLogManage)]
     [ValidateAntiForgeryToken]
+    [RequiresNoStore]
     public async Task<IActionResult> Delete(Guid id, string? status, string? q, string? page, CancellationToken ct)
     {
+        Response.NoStore();
+
         if (!await log.DeleteAsync(id, ct)) return NotFound();
 
         TempData[ResultBannerKey] = "Email log entry deleted";

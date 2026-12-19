@@ -47,8 +47,11 @@ public sealed class EmailTemplatesAdminController(
 
     [HttpPost("/admin/notifications/templates/new")]
     [ValidateAntiForgeryToken]
+    [RequiresNoStore]
     public async Task<IActionResult> Create(string? name, string? description, string? trigger, CancellationToken cancellationToken)
     {
+        Response.NoStore();
+
         var errors = templates.ValidateDetails(name, description).ToList();
         if (string.IsNullOrWhiteSpace(trigger) || EmailTemplateCatalogue.ForTrigger(trigger) is null)
         {
@@ -84,13 +87,20 @@ public sealed class EmailTemplatesAdminController(
 
     [HttpPost("/admin/notifications/templates/{id:guid}/save")]
     [ValidateAntiForgeryToken]
-    public async Task<IActionResult> Save(Guid id, EmailTemplateEditForm form, CancellationToken cancellationToken) =>
-        await SaveInternalAsync(id, form, cancellationToken, andThen: null);
+    [RequiresNoStore]
+    public async Task<IActionResult> Save(Guid id, EmailTemplateEditForm form, CancellationToken cancellationToken)
+    {
+        Response.NoStore();
+        return await SaveInternalAsync(id, form, cancellationToken, andThen: null);
+    }
 
     [HttpPost("/admin/notifications/templates/{id:guid}/save-and-preview")]
     [ValidateAntiForgeryToken]
-    public async Task<IActionResult> SaveAndPreview(Guid id, EmailTemplateEditForm form, CancellationToken cancellationToken) =>
-        await SaveInternalAsync(id, form, cancellationToken, andThen: async () =>
+    [RequiresNoStore]
+    public async Task<IActionResult> SaveAndPreview(Guid id, EmailTemplateEditForm form, CancellationToken cancellationToken)
+    {
+        Response.NoStore();
+        return await SaveInternalAsync(id, form, cancellationToken, andThen: async () =>
         {
             var detail = await templates.GetDetailAsync(id, cancellationToken);
             var draftVersion = detail?.Draft?.VersionId ?? detail?.Published?.VersionId;
@@ -98,12 +108,16 @@ public sealed class EmailTemplatesAdminController(
                 ? Redirect($"/admin/notifications/templates/{id}")
                 : Redirect($"/admin/notifications/templates/{id}/versions/{draftVersion}/preview");
         });
+    }
 
     [HttpPost("/admin/notifications/templates/{id:guid}/publish")]
     [ValidateAntiForgeryToken]
     [RequireAdminSection(AdminNavKeys.NotificationTemplatePublish)]
+    [RequiresNoStore]
     public async Task<IActionResult> Publish(Guid id, EmailTemplateEditForm form, CancellationToken cancellationToken)
     {
+        Response.NoStore();
+
         if (await RefuseIfArchivedAsync(id, cancellationToken) is { } archived) return archived;
         var detail = await templates.GetDetailAsync(id, cancellationToken);
         if (detail is null) return NotFound();
@@ -156,8 +170,11 @@ public sealed class EmailTemplatesAdminController(
     [HttpPost("/admin/notifications/templates/{id:guid}/save-and-schedule")]
     [ValidateAntiForgeryToken]
     [RequireAdminSection(AdminNavKeys.NotificationTemplatePublish)]
+    [RequiresNoStore]
     public async Task<IActionResult> SaveAndSchedule(Guid id, EmailTemplateEditForm form, CancellationToken cancellationToken)
     {
+        Response.NoStore();
+
         if (await RefuseIfArchivedAsync(id, cancellationToken) is { } archived) return archived;
         var detail = await templates.GetDetailAsync(id, cancellationToken);
         if (detail is null) return NotFound();
@@ -206,8 +223,11 @@ public sealed class EmailTemplatesAdminController(
 
     [HttpPost("/admin/notifications/templates/{id:guid}/details")]
     [ValidateAntiForgeryToken]
+    [RequiresNoStore]
     public async Task<IActionResult> SaveDetails(Guid id, string? name, string? description, uint? version, CancellationToken cancellationToken)
     {
+        Response.NoStore();
+
         if (await RefuseIfArchivedAsync(id, cancellationToken) is { } archived) return archived;
         var errors = templates.ValidateDetails(name, description).ToList();
         if (errors.Count > 0)
@@ -316,9 +336,12 @@ public sealed class EmailTemplatesAdminController(
     [HttpPost("/admin/notifications/templates/{id:guid}/versions/{version:int}/schedule")]
     [ValidateAntiForgeryToken]
     [RequireAdminSection(AdminNavKeys.NotificationTemplatePublish)]
+    [RequiresNoStore]
     public async Task<IActionResult> SaveSchedule(
         Guid id, int version, EmailTemplateScheduleForm form, CancellationToken cancellationToken)
     {
+        Response.NoStore();
+
         if (await RefuseIfArchivedAsync(id, cancellationToken) is { } archived) return archived;
         var detail = await templates.GetDetailAsync(id, cancellationToken);
         if (detail is null) return NotFound();
@@ -393,8 +416,11 @@ public sealed class EmailTemplatesAdminController(
     [HttpPost("/admin/notifications/templates/{id:guid}/versions/{version:int}/schedule/cancel")]
     [ValidateAntiForgeryToken]
     [RequireAdminSection(AdminNavKeys.NotificationTemplatePublish)]
+    [RequiresNoStore]
     public async Task<IActionResult> CancelSchedule(Guid id, int version, CancellationToken cancellationToken)
     {
+        Response.NoStore();
+
         if (await RefuseIfArchivedAsync(id, cancellationToken) is { } archived) return archived;
         var outcome = await templates.CancelScheduleAsync(id, version, currentUser.UserId, cancellationToken);
         if (outcome.Status != TemplateScheduleStatus.Scheduled)
@@ -435,8 +461,11 @@ public sealed class EmailTemplatesAdminController(
     [HttpPost("/admin/notifications/templates/{id:guid}/versions/{version:int}/delete")]
     [ValidateAntiForgeryToken]
     [RequireAdminSection(AdminNavKeys.NotificationTemplatePublish)]
+    [RequiresNoStore]
     public async Task<IActionResult> Delete(Guid id, int version, CancellationToken cancellationToken)
     {
+        Response.NoStore();
+
         if (await RefuseIfArchivedAsync(id, cancellationToken) is { } archived) return archived;
         var outcome = await templates.DeleteVersionAsync(id, version, currentUser.UserId, cancellationToken);
 
@@ -482,8 +511,11 @@ public sealed class EmailTemplatesAdminController(
     [HttpPost("/admin/notifications/templates/{id:guid}/archive")]
     [ValidateAntiForgeryToken]
     [RequireAdminSection(AdminNavKeys.NotificationTemplatePublish)]
+    [RequiresNoStore]
     public async Task<IActionResult> ArchiveTemplate(Guid id, CancellationToken cancellationToken)
     {
+        Response.NoStore();
+
         if (await RefuseIfArchivedAsync(id, cancellationToken) is { } archived) return archived;
         var detail = await templates.GetDetailAsync(id, cancellationToken);
         if (detail is null) return NotFound();
@@ -523,8 +555,11 @@ public sealed class EmailTemplatesAdminController(
     [HttpPost("/admin/notifications/templates/{id:guid}/restore")]
     [ValidateAntiForgeryToken]
     [RequireAdminSection(AdminNavKeys.NotificationTemplatePublish)]
+    [RequiresNoStore]
     public async Task<IActionResult> RestoreTemplate(Guid id, CancellationToken cancellationToken)
     {
+        Response.NoStore();
+
         var detail = await templates.GetDetailAsync(id, cancellationToken);
 
         var outcome = await templates.RestoreTemplateAsync(id, currentUser.UserId, cancellationToken);

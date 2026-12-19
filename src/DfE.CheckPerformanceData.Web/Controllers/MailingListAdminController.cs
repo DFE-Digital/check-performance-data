@@ -69,8 +69,11 @@ public sealed class MailingListAdminController(
 
     [HttpPost("/admin/notifications/lists/new")]
     [ValidateAntiForgeryToken]
+    [RequiresNoStore]
     public async Task<IActionResult> Create(MailingListFormViewModel form, CancellationToken cancellationToken)
     {
+        Response.NoStore();
+
         form.IsNew = true;
         ValidateKeyForCreate(form);
         ValidateNameAndDescription(form);
@@ -168,8 +171,11 @@ public sealed class MailingListAdminController(
 
     [HttpPost("/admin/notifications/lists/{key}/edit")]
     [ValidateAntiForgeryToken]
+    [RequiresNoStore]
     public async Task<IActionResult> Update([FromRoute] string key, MailingListFormViewModel form, CancellationToken cancellationToken)
     {
+        Response.NoStore();
+
         var summary = await lists.GetByKeyAsync(key, cancellationToken);
         if (summary is null) return NotFound();
 
@@ -245,8 +251,11 @@ public sealed class MailingListAdminController(
 
     [HttpPost("/admin/notifications/lists/{key}/close")]
     [ValidateAntiForgeryToken]
+    [RequiresNoStore]
     public async Task<IActionResult> Close([FromRoute] string key, CancellationToken cancellationToken)
     {
+        Response.NoStore();
+
         var summary = await lists.GetByKeyAsync(key, cancellationToken);
         if (summary is null) return NotFound();
 
@@ -257,8 +266,11 @@ public sealed class MailingListAdminController(
 
     [HttpPost("/admin/notifications/lists/{key}/reopen")]
     [ValidateAntiForgeryToken]
+    [RequiresNoStore]
     public async Task<IActionResult> Reopen([FromRoute] string key, CancellationToken cancellationToken)
     {
+        Response.NoStore();
+
         var summary = await lists.GetByKeyAsync(key, cancellationToken);
         if (summary is null) return NotFound();
 
@@ -284,8 +296,11 @@ public sealed class MailingListAdminController(
 
     [HttpPost("/admin/notifications/lists/{key}/delete")]
     [ValidateAntiForgeryToken]
+    [RequiresNoStore]
     public async Task<IActionResult> Delete([FromRoute] string key, CancellationToken cancellationToken)
     {
+        Response.NoStore();
+
         var summary = await lists.GetByKeyAsync(key, cancellationToken);
         if (summary is null) return NotFound();
 

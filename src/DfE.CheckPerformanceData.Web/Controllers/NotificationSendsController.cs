@@ -126,8 +126,11 @@ public sealed class NotificationSendsController(
     [HttpPost("/admin/notifications/sends/{id:guid}/stop")]
     [RequireAdminSection(AdminNavKeys.NotificationSend)]
     [ValidateAntiForgeryToken]
+    [RequiresNoStore]
     public async Task<IActionResult> Stop(Guid id, CancellationToken ct)
     {
+        Response.NoStore();
+
         var outcome = await outbox.CancelAsync(id, AuditActor, ct);
 
         switch (outcome.Result)
@@ -169,8 +172,11 @@ public sealed class NotificationSendsController(
     [HttpPost("/admin/notifications/sends/{id:guid}/retry-failed")]
     [RequireAdminSection(AdminNavKeys.NotificationSend)]
     [ValidateAntiForgeryToken]
+    [RequiresNoStore]
     public async Task<IActionResult> RetryFailed(Guid id, CancellationToken ct)
     {
+        Response.NoStore();
+
         var outcome = await outbox.RetryFailedAsync(id, AuditActor, ct);
 
         switch (outcome.Result)

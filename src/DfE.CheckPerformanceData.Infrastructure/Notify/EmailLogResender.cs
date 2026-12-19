@@ -18,6 +18,8 @@ public sealed class EmailLogResender(
     // Who the original row says resent it when the caller could not say.
     private const string UnknownResender = "Unknown user";
 
+    private const string CannotRebuildRefusal = "The log does not hold enough of this email to send it again.";
+
     private readonly ILogger _logger = logger ?? NullLogger<EmailLogResender>.Instance;
 
     public async Task<EmailLogResendResult> ResendAsync(Guid id, string? resentBy, CancellationToken ct = default)
@@ -37,9 +39,7 @@ public sealed class EmailLogResender(
 
         if (!CanRebuild(entry))
         {
-            return new EmailLogResendResult(
-                EmailLogResendStatus.NotResendable,
-                "The log does not hold enough of this email to send it again.");
+            return new EmailLogResendResult(EmailLogResendStatus.NotResendable, CannotRebuildRefusal);
         }
 
         // The log keeps no live token. Checked before the guard, so a row that cannot get fresh
@@ -71,6 +71,8 @@ public sealed class EmailLogResender(
         var renewed = await links.RenewAsync(entry, ct);
         if (renewed is null || HoldsMaskedLink(renewed))
         {
+            // A renewer that left one link masked may have made the others, and no email holds them.
+            if (renewed is not null) await links.RevokeUnsentAsync(entry, renewed, CancellationToken.None);
             await ReleaseAsync(entry, claimedBy, claimedAt, ct);
             return new EmailLogResendResult(
                 EmailLogResendStatus.NotResendable,
@@ -78,11 +80,20 @@ public sealed class EmailLogResender(
         }
 
         // The senders write the new row, so the scope is how it learns which entry it repeats.
-        EmailResendResult attempt;
+        EmailResendResult? attempt;
         using (EmailLogResendScope.Begin(id))
         using (EmailLogSentByScope.Begin(resentBy))
         {
-            attempt = (await AttemptAsync(renewed, ct))!;
+            attempt = await AttemptAsync(renewed, ct);
+        }
+
+        // CanRebuild passed for the stored row, but the renewed row is what is sent. When no sender
+        // can rebuild it, nothing was sent: the fresh links are revoked and the claim is given back.
+        if (attempt is null)
+        {
+            await links.RevokeUnsentAsync(entry, renewed, CancellationToken.None);
+            await ReleaseAsync(entry, claimedBy, claimedAt, CancellationToken.None);
+            return new EmailLogResendResult(EmailLogResendStatus.NotResendable, CannotRebuildRefusal);
         }
 
         // The outcome is known now, so it is recorded whatever the caller's token says. A failure

@@ -27,5 +27,13 @@ public interface IEmailLinkRenewer
     /// a first confirmation does. A repeat sign-up request reads it to decide whether to send a
     /// fresh link. Does nothing for a row that holds no confirm link.
     /// </summary>
+    /// <summary>
+    /// Revokes each link that <see cref="RenewAsync"/> put into <paramref name="renewed"/> and that
+    /// <paramref name="entry"/> does not hold, for a resend that then sends nothing. No email holds
+    /// those links, so none may stay live. A fresh confirm link is revoked as an unsent first
+    /// confirmation is, so a repeat sign-up request sends a new one.
+    /// </summary>
+    Task RevokeUnsentAsync(EmailLogEntryView entry, EmailLogEntryView renewed, CancellationToken ct = default);
+
     Task RecordResendOutcomeAsync(EmailLogEntryView renewed, EmailLogOutcome outcome, CancellationToken ct = default);
 }

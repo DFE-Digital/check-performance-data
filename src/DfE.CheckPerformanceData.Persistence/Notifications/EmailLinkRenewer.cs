@@ -338,6 +338,27 @@ public sealed partial class EmailLinkRenewer(
                 signup.SourcePageNodeId);
         }, ct);
 
+    // Only the links that the renewal added: a link the stored row already held is not this
+    // attempt's to end. The stored row holds masked links only, so in practice every token counts.
+    public async Task RevokeUnsentAsync(EmailLogEntryView entry, EmailLogEntryView renewed, CancellationToken ct = default)
+    {
+        var held = TextsOf(entry).SelectMany(EmailLinkRedaction.TokenLinksIn).Select(l => l.Token).ToHashSet();
+        var fresh = TextsOf(renewed).SelectMany(EmailLinkRedaction.TokenLinksIn)
+            .Where(l => !held.Contains(l.Token)).Distinct().ToList();
+        var now = _clock.GetUtcNow().UtcDateTime;
+        foreach (var (prefix, token) in fresh)
+        {
+            if (string.Equals(prefix, EmailLinkRedaction.ConfirmPrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                await ConfirmAddressToken.RevokeUnsentAsync(dbContext, SubscriberTokenService.HashForLookup(token)!, now, ct);
+            }
+            else
+            {
+                await tokens.RevokeAsync(token, ct);
+            }
+        }
+    }
+
     // Stamps the confirm token in a resent confirmation as the sender of a first confirmation
     // does (SignupConfirmationGate): emailed when it went, failed when it did not. A repeat sign-up
     // request then keeps a link that went, and sends a fresh one for a link that did not.

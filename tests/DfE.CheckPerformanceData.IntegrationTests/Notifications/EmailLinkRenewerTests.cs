@@ -207,6 +207,57 @@ public sealed class EmailLinkRenewerTests(PostgresFixture fixture) : IAsyncLifet
         await AssertLiveAsync(manage, subscriberId, SubscriberTokenScope.ManagePreferences, null);
     }
 
+    // A resend that sends nothing after the renewal leaves no live link behind.
+    [Fact]
+    public async Task RevokeUnsent_RevokesTheFreshUnsubscribeAndPreferencesLinks()
+    {
+        var email = NewAddress();
+        var subscriberId = await AddSubscriberAsync(email);
+        var sendId = await AddSendAsync();
+        var oldUnsubscribe = await MintAsync(subscriberId, SubscriberTokenScope.UnsubscribePage, _pageId);
+        var oldManage = await MintAsync(subscriberId, SubscriberTokenScope.ManagePreferences);
+        var entry = Stored(email, sendId.ToString(),
+            $"[Manage]({Host}/notifications/preferences/{oldManage}) or [stop]({Host}/notifications/unsubscribe/{oldUnsubscribe}).",
+            $"{Host}/notifications/unsubscribe/{oldUnsubscribe}");
+
+        await using var ctx = fixture.CreateContext();
+        var renewed = await Sut(ctx).RenewAsync(entry);
+        Assert.NotNull(renewed);
+        await Sut(ctx).RevokeUnsentAsync(entry, renewed);
+
+        var body = renewed.Personalisation["body"]!;
+        var fresh = new[]
+        {
+            TokenAfter(body, EmailLinkRedaction.UnsubscribePrefix), TokenAfter(body, EmailLinkRedaction.PreferencesPrefix)
+        }.Select(SubscriberTokenService.HashForLookup).ToList();
+        var rows = await ctx.SubscriberTokens.AsNoTracking().Where(t => fresh.Contains(t.TokenHash)).ToListAsync();
+        Assert.Equal(2, rows.Count);
+        Assert.All(rows, r => Assert.NotNull(r.RevokedAtUtc));
+
+        // The links the first email holds are not the renewer's to end.
+        var old = new[] { oldUnsubscribe, oldManage }.Select(SubscriberTokenService.HashForLookup).ToList();
+        Assert.All(await ctx.SubscriberTokens.AsNoTracking().Where(t => old.Contains(t.TokenHash)).ToListAsync(),
+            r => Assert.Null(r.RevokedAtUtc));
+    }
+
+    // A fresh confirm link that no email holds is revoked, so a repeat sign-up request sends a new one.
+    [Fact]
+    public async Task RevokeUnsent_RevokesTheFreshConfirmLink()
+    {
+        var email = NewSignupAddress();
+        var original = await RequestListAsync(email);
+        var entry = ListConfirmationRow(email, original, false);
+
+        await using var ctx = fixture.CreateContext();
+        var renewed = await Sut(ctx).RenewAsync(entry);
+        Assert.NotNull(renewed);
+        await Sut(ctx).RevokeUnsentAsync(entry, renewed);
+
+        var row = await ctx.SubscriberTokens.AsNoTracking()
+            .SingleAsync(t => t.TokenHash == SubscriberTokenService.HashForLookup(ConfirmTokenOf(renewed)));
+        Assert.NotNull(row.RevokedAtUtc);
+    }
+
     // The outbox sends a page email only to a confirmed row, so the links go to that row.
     [Fact]
     public async Task APageChangeEmail_ToAnAddressWithAnUnconfirmedSecondRow_RenewsTheConfirmedFollower()

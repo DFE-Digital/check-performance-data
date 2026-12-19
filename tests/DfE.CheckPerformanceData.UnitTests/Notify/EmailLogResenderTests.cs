@@ -143,6 +143,49 @@ public sealed class EmailLogResenderTests
             entry.Id, ResentBy, ClaimedAt, entry.ResentAtUtc, entry.ResentBy, Arg.Any<CancellationToken>());
     }
 
+    // The renewer can return a row that no sender can rebuild, although the stored row passed the
+    // same check. Nothing is sent, the claim is given back, and the fresh links are revoked.
+    [Fact]
+    public async Task ARenewedRowThatCannotBeRebuilt_SendsNothing_ReleasesTheClaim_AndRevokesTheFreshLinks()
+    {
+        var entry = StoredGeneric();
+        var renewed = entry with
+        {
+            Personalisation = new Dictionary<string, string?> { ["subject"] = "Page changed" }
+        };
+        _links.RenewAsync(entry, Arg.Any<CancellationToken>()).Returns(renewed);
+
+        var result = await _sut.ResendAsync(entry.Id, ResentBy);
+
+        Assert.Equal(EmailLogResendStatus.NotResendable, result.Status);
+        Assert.Equal("The log does not hold enough of this email to send it again.", result.Detail);
+        Assert.Empty(_mailer.ReceivedCalls());
+        await _log.Received(1).ReleaseResendClaimAsync(
+            entry.Id, ResentBy, ClaimedAt, entry.ResentAtUtc, entry.ResentBy, Arg.Any<CancellationToken>());
+        await _links.Received(1).RevokeUnsentAsync(entry, renewed, Arg.Any<CancellationToken>());
+        await _links.DidNotReceiveWithAnyArgs().RecordResendOutcomeAsync(default!, default, default);
+    }
+
+    // A renewer that left a link masked may still have made the others. They are revoked too.
+    [Fact]
+    public async Task ARenewedRowThatStillHoldsAMaskedLink_RevokesTheFreshLinks()
+    {
+        var entry = StoredGeneric();
+        var renewed = entry with
+        {
+            Personalisation = new Dictionary<string, string?>
+            {
+                ["subject"] = "Page changed", ["body"] = "https://x.test/notifications/confirm/[redacted]"
+            }
+        };
+        _links.RenewAsync(entry, Arg.Any<CancellationToken>()).Returns(renewed);
+
+        var result = await _sut.ResendAsync(entry.Id, ResentBy);
+
+        Assert.Equal(EmailLogResendStatus.NotResendable, result.Status);
+        await _links.Received(1).RevokeUnsentAsync(entry, renewed, Arg.Any<CancellationToken>());
+    }
+
     [Fact]
     public async Task AHappyPath_KeepsTheClaim()
     {

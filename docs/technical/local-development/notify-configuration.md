@@ -225,6 +225,11 @@ The renewer does not guess.
 After a resend that went out, the earlier preferences links of the follower end, as they do after a
 first send that Notify accepted. A resend that did not go ends none.
 
+Sometimes the resend stops after the renewer made the fresh links: a link is still masked, or no
+sender can rebuild the renewed row. Then nothing is sent, the claim is given back, and the fresh
+links are revoked, because no email holds them. A fresh confirm link is revoked as an unsent first
+confirmation is, so a repeat sign-up request sends a new one.
+
 A resend never sends a masked link. A resend is refused when:
 
 - the email is a confirmation, and the address has already confirmed that sign-up;

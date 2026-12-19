@@ -96,9 +96,11 @@ public sealed class SubscriberAdminController(
     [RequireAdminSection(AdminNavKeys.MailingLists)]
     [ValidateAntiForgeryToken]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    [RequiresNoStore]
     public async Task<IActionResult> RemoveFromList(
         [FromRoute] Guid id, [FromRoute] Guid listId, CancellationToken cancellationToken)
     {
+        Response.NoStore();
         var person = await directory.GetPersonAsync(id, cancellationToken);
         if (person is null) return NotFound();
 
@@ -115,9 +117,11 @@ public sealed class SubscriberAdminController(
     [RequireAdminSection(AdminNavKeys.PageFollowers)]
     [ValidateAntiForgeryToken]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    [RequiresNoStore]
     public async Task<IActionResult> StopFollowing(
         [FromRoute] Guid id, [FromRoute] Guid pageId, CancellationToken cancellationToken)
     {
+        Response.NoStore();
         var person = await directory.GetPersonAsync(id, cancellationToken);
         if (person is null) return NotFound();
 

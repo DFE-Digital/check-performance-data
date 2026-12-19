@@ -54,6 +54,9 @@ public sealed class NoStoreDownloadSourceGuardTests
         Describe<DevImpersonationEmailController>(nameof(DevImpersonationEmailController.Save)),
         Describe<PageTreeAdminController>(nameof(PageTreeAdminController.ConfirmPublishAndNotify)),
         Describe<PageTreeAdminController>(nameof(PageTreeAdminController.PublishAndNotify)),
+        // The member export streams addresses and names. Its route has no "download" in it, and
+        // its result type is not a File(...) call, so no discovery rule above finds it.
+        Describe<MailingListAdminController>(nameof(MailingListAdminController.Export)),
     ];
 
     // Result types that write the response themselves are missed by the File(...) discovery.
@@ -290,10 +293,6 @@ public sealed class NoStoreDownloadSourceGuardTests
             "shows rule names and settings only",
         [$"{typeof(NotificationRulesController).FullName}.Index"] =
             "shows rule names and settings only",
-        [$"{typeof(NotificationSendsController).FullName}.ConfirmStop"] =
-            "shows send names and counts only; the recipient page is marked",
-        [$"{typeof(NotificationSendsController).FullName}.Index"] =
-            "shows send names and counts only; the recipient page is marked",
         [$"{typeof(NotificationStatsController).FullName}.Index"] =
             "shows aggregate counts only",
         [$"{typeof(PageTreeAdminController).FullName}.Create"] =

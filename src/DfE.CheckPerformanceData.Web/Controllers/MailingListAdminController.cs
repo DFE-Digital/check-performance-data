@@ -284,9 +284,11 @@ public sealed class MailingListAdminController(
     [HttpGet("/admin/notifications/lists/{key}/export.csv")]
     [RequireAdminSection(AdminNavKeys.MailingListExport)]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    [RequiresNoStore]
     public async Task<IActionResult> Export(
         [FromRoute] string key, [FromQuery] MailingListFilterQuery query, CancellationToken cancellationToken)
     {
+        Response.NoStore();
         var summary = await lists.GetByKeyAsync(key, cancellationToken);
         if (summary is null) return NotFound();
 
@@ -364,9 +366,9 @@ public sealed class MailingListAdminController(
             response.ContentType = "text/csv; charset=utf-8";
             response.Headers.Append("Content-Disposition", $"attachment; filename=\"{fileName}\"");
 
-            // The shared helper assigns rather than appends: [ResponseCache(NoStore = true)] on the
-            // action has already written its own Cache-Control value by the time this runs, and
-            // Append would sit a second value alongside it instead of replacing it.
+            // The action has already set no-store. The result sets it again, so the result is safe
+            // wherever it is returned from. The shared helper assigns the value and does not append
+            // it, so the header holds one value.
             response.NoStore();
 
             // leaveOpen: true keeps the response body open for downstream middleware — the dev

@@ -105,10 +105,12 @@ public sealed class PageFollowerAdminController(
     [RequireAdminSection(AdminNavKeys.Subscribers)]
     [ValidateAntiForgeryToken]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    [RequiresNoStore]
     public async Task<IActionResult> Unsubscribe(
         [FromRoute] Guid id, [FromForm] Guid[]? subscriberIds, [FromForm] string? returnUrl,
         CancellationToken cancellationToken = default)
     {
+        Response.NoStore();
         var info = await followers.GetPageAsync(id, cancellationToken);
         if (info is null) return NotFound();
 
@@ -140,10 +142,12 @@ public sealed class PageFollowerAdminController(
     [RequireAdminSection(AdminNavKeys.Subscribers)]
     [ValidateAntiForgeryToken]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    [RequiresNoStore]
     public async Task<IActionResult> ListName(
         [FromRoute] Guid id, [FromForm] string? listName, [FromForm] string? returnUrl,
         [FromForm] uint? listVersion, CancellationToken cancellationToken = default)
     {
+        Response.NoStore();
         PageListNameResult result;
         try
         {

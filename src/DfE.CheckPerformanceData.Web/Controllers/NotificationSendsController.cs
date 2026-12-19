@@ -31,8 +31,10 @@ public sealed class NotificationSendsController(
 
     [HttpGet("/admin/notifications/sends")]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    [RequiresNoStore]
     public async Task<IActionResult> Index(string? page, string? pageId, CancellationToken ct)
     {
+        Response.NoStore();
         var pageSize = await ResolvePageSizeAsync();
         var pageNumber = ParsePage(page);
         var pageFilter = ParsePageFilter(pageId);
@@ -110,8 +112,10 @@ public sealed class NotificationSendsController(
     [HttpGet("/admin/notifications/sends/{id:guid}/stop")]
     [RequireAdminSection(AdminNavKeys.NotificationSend)]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    [RequiresNoStore]
     public async Task<IActionResult> ConfirmStop(Guid id, CancellationToken ct)
     {
+        Response.NoStore();
         var send = await history.GetAsync(id, ct);
         if (send is null) return NotFound();
         if (!send.CanBeStopped) return Redirect($"/admin/notifications/sends/{id}");

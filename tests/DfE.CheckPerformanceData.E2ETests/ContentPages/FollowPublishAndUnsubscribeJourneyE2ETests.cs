@@ -20,10 +20,12 @@ namespace DfE.CheckPerformanceData.E2ETests.ContentPages;
 // Nothing reads or plants a token in the database. So the test fails if the worker does not
 // drain the outbox, if a link has the wrong host, or if a token does not match its stored hash.
 //
-// The test skips, with the reason, where the environment lacks a part: /dev/notify/emails answers
-// 404 (no development capture), or CPD_E2E_WORKER_HEALTH_URL is set and the worker does not answer
-// there (the compose "e2e" profile starts no worker). Otherwise it runs, and a worker that never
-// sends the email fails it. A worker that answers its health check with an error fails it. The web host and the worker need Dev:ToolsEnabled and Notify:UseFake. When CPD_E2E_LINK_BASE_URL is set, every
+// The test skips, with the reason, where the environment lacks a part: the runner cannot reach
+// the test database (CPD_E2E_DB), /dev/notify/emails answers 404 (no development capture), or
+// CPD_E2E_WORKER_HEALTH_URL is "none" (the compose "e2e" profile starts no worker). Otherwise it
+// runs. A worker address that is set but does not answer, or answers with an error, fails it, and
+// so does a worker that never sends the email. The web host and the worker need Dev:ToolsEnabled
+// and Notify:UseFake. When CPD_E2E_LINK_BASE_URL is set, every
 // link must start with it. The test turns sending on and restores the original choice at the end.
 // That is a global setting, so the class is in the Isolated collection.
 [Trait("Category", "FullRegression")]

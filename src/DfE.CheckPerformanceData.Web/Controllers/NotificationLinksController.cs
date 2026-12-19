@@ -41,7 +41,8 @@ public sealed class NotificationLinksController(
     [RequiresNoStore]
     public async Task<IActionResult> ConfirmUnsubscribe(string token, CancellationToken cancellationToken)
     {
-        // The page carries a subscriber's email address or token, so it must not stay in a shared cache.
+        // The page shows what the token unsubscribes from, and its URL holds the token, so it must
+        // not stay in a shared cache.
         Response.NoStore();
 
         var described = await tokens.DescribeAsync(token, cancellationToken);
@@ -72,7 +73,8 @@ public sealed class NotificationLinksController(
     [RequiresNoStore]
     public async Task<IActionResult> Unsubscribe(string token, CancellationToken cancellationToken)
     {
-        // The page carries a subscriber's email address or token, so it must not stay in a shared cache.
+        // The request URL holds the token, and the answer says whether it worked, so the answer
+        // must not stay in a shared cache.
         Response.NoStore();
 
         var succeeded = await tokens.RedeemAsync(token, cancellationToken);
@@ -162,11 +164,11 @@ public sealed class NotificationLinksController(
     [RequiresNoStore]
     public IActionResult PreviewLink()
     {
-        // The page carries a subscriber's email address or token, so it must not stay in a shared cache.
+        // Where the manage and unsubscribe links of a preview or test email lead. It has no token
+        // and does nothing, so a preview cannot unsubscribe anyone. It shows no personal data. It
+        // is no-store only because every action of this controller is, and the guard checks that.
         Response.NoStore();
 
-        // Where the manage and unsubscribe links of a preview or test email lead. It has no token
-        // and does nothing, so a preview cannot unsubscribe anyone.
         Response.Headers["X-Robots-Tag"] = "noindex, nofollow";
         return View("~/Views/Notifications/PreviewLink.cshtml");
     }

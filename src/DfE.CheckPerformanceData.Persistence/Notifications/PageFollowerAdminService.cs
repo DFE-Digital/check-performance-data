@@ -80,7 +80,10 @@ public sealed class PageFollowerAdminService(
             .ToAdminPageAsync(page, pageSize, cancellationToken);
 
         // A follower who is not signed in has no DfE Sign-in name. The name they gave on the follow
-        // form, if the widget asked for one, takes its place.
+        // form, if the widget asked for one, takes its place. Unlike a mailing list, a page has no
+        // names setting of its own: the setting is on each sign-up widget, and several widgets can
+        // point at one page. So this list shows every name a follower has, and the mailing list
+        // rule (no names when the list asks for none) does not apply here.
         return rows.Select(r => new PageFollowerRow(
             r.SubscriberId, r.EmailNormalised,
             r.DisplayName ?? NameOrNull(r.FirstName, r.LastName),

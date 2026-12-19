@@ -442,8 +442,10 @@ public sealed class MailingListAdminService(
                 s.Subscriber.EmailNormalised.Contains(term) ||
                 (s.Subscriber.OrganisationName != null &&
                  s.Subscriber.OrganisationName.ToLower().Contains(term)) ||
-                (s.FirstName != null && s.FirstName.ToLower().Contains(term)) ||
-                (s.LastName != null && s.LastName.ToLower().Contains(term)));
+                // Names are searched only where they are shown (see Project).
+                (s.MailingList.NameCollection != NameCollection.None
+                 && ((s.FirstName != null && s.FirstName.ToLower().Contains(term)) ||
+                     (s.LastName != null && s.LastName.ToLower().Contains(term)))));
         }
 
         if (filter.JoinedFrom is { } from)
@@ -493,9 +495,11 @@ public sealed class MailingListAdminService(
         {
             SubscriberId = s.SubscriberId,
             Email = s.Subscriber.EmailNormalised,
-            FirstName = s.FirstName,
-            LastName = s.LastName,
-            // The name from DfE Sign-in is a name too: a list that collects no names shows none.
+            // A list that collects no names shows none: not names typed while it still asked for
+            // them, and not the name from DfE Sign-in. The rows keep them, so they show again if
+            // the list asks for names later.
+            FirstName = s.MailingList.NameCollection == NameCollection.None ? null : s.FirstName,
+            LastName = s.MailingList.NameCollection == NameCollection.None ? null : s.LastName,
             DisplayName = s.MailingList.NameCollection == NameCollection.None ? null : s.Subscriber.DisplayName,
             OrganisationName = s.Subscriber.OrganisationName,
             Ukprn = s.Subscriber.Ukprn,

@@ -82,11 +82,16 @@ public sealed class MailingListAdminServiceTests(PostgresFixture fixture) : IAsy
         Assert.Single(ids);
     }
 
-    private async Task<Guid> NewListAsync()
+    private async Task<Guid> NewListAsync(NameCollection names = NameCollection.None)
     {
         await using var ctx = fixture.CreateContext();
         var id = await Sut(ctx).CreateAsync($"list-{Guid.NewGuid():N}"[..28], $"KS4 updates {Guid.NewGuid():N}", "About KS4", "admin");
         _listIds.Add(id!.Value);
+        if (names != NameCollection.None)
+        {
+            await ctx.MailingLists.Where(l => l.Id == id.Value)
+                .ExecuteUpdateAsync(set => set.SetProperty(l => l.NameCollection, names));
+        }
         return id.Value;
     }
 
@@ -332,13 +337,14 @@ public sealed class MailingListAdminServiceTests(PostgresFixture fixture) : IAsy
         Assert.Contains("\"St Mary's, Barnet\"", csv);
     }
 
-    // A list that collects no names shows none, and the name from DfE Sign-in is a name too. The
-    // subscriber row keeps it for the lists that do collect names.
+    // A list that collects no names shows none: not the name from DfE Sign-in, and not names typed
+    // while the list still asked for them. The rows keep them, so they show again if the list asks
+    // for names later.
     [Theory]
     [InlineData(NameCollection.None, null)]
     [InlineData(NameCollection.Optional, "Sam Taylor")]
     [InlineData(NameCollection.Required, "Sam Taylor")]
-    public async Task TheSignInName_IsShownAndExportedOnlyForAListThatCollectsNames(
+    public async Task Names_AreShownAndExportedOnlyForAListThatCollectsNames(
         NameCollection collection, string? expected)
     {
         var listId = await NewListAsync();
@@ -347,14 +353,20 @@ public sealed class MailingListAdminServiceTests(PostgresFixture fixture) : IAsy
             await seed.MailingLists.Where(l => l.Id == listId)
                 .ExecuteUpdateAsync(set => set.SetProperty(l => l.NameCollection, collection));
         }
-        await AddMemberAsync(listId, displayName: "Sam Taylor");
+        await AddMemberAsync(listId, displayName: "Sam Taylor", firstName: "Robin", lastName: "Quennell");
         await using var ctx = fixture.CreateContext();
 
         var page = await Sut(ctx).GetMembersPageAsync(listId, new MailingListMemberFilter(), 1, 20);
         var csv = Encoding.UTF8.GetString(await Sut(ctx).ExportCsvAsync(listId, new MailingListMemberFilter()));
 
-        Assert.Equal(expected, Assert.Single(page.Members).DisplayName);
-        Assert.Equal(expected is not null, csv.Contains("Sam Taylor", StringComparison.Ordinal));
+        var member = Assert.Single(page.Members);
+        Assert.Equal(expected, member.DisplayName);
+        Assert.Equal(expected is null ? null : "Robin", member.FirstName);
+        Assert.Equal(expected is null ? null : "Quennell", member.LastName);
+        foreach (var name in new[] { "Sam Taylor", "Robin", "Quennell" })
+        {
+            Assert.Equal(expected is not null, csv.Contains(name, StringComparison.Ordinal));
+        }
     }
 
     [Fact]
@@ -818,7 +830,7 @@ public sealed class MailingListAdminServiceTests(PostgresFixture fixture) : IAsy
     [Fact]
     public async Task Members_CarryTheNamesGivenForThisList()
     {
-        var listId = await NewListAsync();
+        var listId = await NewListAsync(NameCollection.Optional);
         await AddMemberAsync(listId, firstName: "Zebedee", lastName: "Quennell");
         await using var ctx = fixture.CreateContext();
 
@@ -832,7 +844,7 @@ public sealed class MailingListAdminServiceTests(PostgresFixture fixture) : IAsy
     [Fact]
     public async Task Search_MatchesAFirstOrLastName()
     {
-        var listId = await NewListAsync();
+        var listId = await NewListAsync(NameCollection.Optional);
         await AddMemberAsync(listId, firstName: "Ottoline", lastName: "Vasquez-Hart");
         await AddMemberAsync(listId, firstName: "Someone", lastName: "Else");
         await using var ctx = fixture.CreateContext();
@@ -842,6 +854,20 @@ public sealed class MailingListAdminServiceTests(PostgresFixture fixture) : IAsy
 
         var member = Assert.Single(members);
         Assert.Equal("Ottoline", member.FirstName);
+    }
+
+    // The names of a list that collects none are not shown, so a search must not find a row by them.
+    [Fact]
+    public async Task Search_OnAListThatCollectsNoNames_DoesNotMatchAStoredName()
+    {
+        var listId = await NewListAsync();
+        await AddMemberAsync(listId, firstName: "Ottoline", lastName: "Vasquez-Hart");
+        await using var ctx = fixture.CreateContext();
+
+        var members = await Sut(ctx).GetMembersAsync(
+            listId, new MailingListMemberFilter { Status = MailingListMemberStatus.All, Search = "vasquez" });
+
+        Assert.Empty(members);
     }
 
     [Fact]

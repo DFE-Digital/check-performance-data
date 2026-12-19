@@ -559,6 +559,31 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
     }
 
     [Fact]
+    public async Task PreviewConfirmAsync_ShowsNoParkedNames_WhenTheListNoLongerAsksForThem()
+    {
+        // The names were parked while the list asked for them. An admin then set the list to
+        // collect no names. The confirm page must not show the parked names again, because the
+        // confirm step would discard them anyway.
+        await SetNameCollectionAsync(NameCollection.Optional);
+        var address = NewAddress();
+        await using (var ctx = fixture.CreateContext())
+        {
+            await Sut(ctx).RequestAsync(
+                address, _listKey, Guid.NewGuid().ToString("N"), new SubscriberNames("Zebedee", "Quennell"));
+        }
+        var token = TokenFrom(CapturedUrl(_mailer));
+        await SetNameCollectionAsync(NameCollection.None);
+
+        await using var ctx2 = fixture.CreateContext();
+        var preview = await Sut(ctx2).PreviewConfirmAsync(token);
+
+        Assert.NotNull(preview);
+        Assert.Equal(NameCollection.None, preview!.NameCollection);
+        Assert.Null(preview.FirstName);
+        Assert.Null(preview.LastName);
+    }
+
+    [Fact]
     public async Task PreviewConfirmAsync_ReturnsNull_ForAnUnknownToken()
     {
         await using var ctx = fixture.CreateContext();

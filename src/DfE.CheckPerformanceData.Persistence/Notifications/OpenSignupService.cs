@@ -111,10 +111,15 @@ public sealed class OpenSignupService(
                 asksNames ? found.Row.PendingLastName : null, page.Id);
         }
 
+        // The list's setting is read now, not at request time. An admin can turn name collection
+        // off after the link was sent. The page then shows no parked names, and the confirm step
+        // keeps none.
         var list = found.List!;
+        var listAsksNames = list.NameCollection != NameCollection.None;
         return new ConfirmSignupPreview(
             list.Key, list.Name, list.NameCollection,
-            found.Row.PendingFirstName, found.Row.PendingLastName);
+            listAsksNames ? found.Row.PendingFirstName : null,
+            listAsksNames ? found.Row.PendingLastName : null);
     }
 
     public async Task<ConfirmSignupOutcome> ConfirmAsync(

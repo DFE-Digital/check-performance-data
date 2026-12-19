@@ -20,7 +20,7 @@ public sealed class AntiForgeryGuardTests
     {
         // One-click unsubscribe (RFC 8058): the mail client posts the link without a page, a
         // cookie or a token. The unguessable token in the URL is the capability.
-        ["NotificationsController.Unsubscribe"] =
+        ["NotificationLinksController.Unsubscribe"] =
             "one-click unsubscribe posted by a mail client; the URL token is the capability",
         // Development tools. Each is switched off by Dev:ToolsEnabled and refuses in production,
         // and the E2E and UAT scripts post to them without a page.

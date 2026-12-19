@@ -11,19 +11,28 @@ public sealed class EmailLinkPathTests
 {
     private const string Token = "AbC123_-xYz0987654321AbC123_-xYz0987654321q";
 
-    public static TheoryData<string, string> Builders => new()
+    public static TheoryData<string, Type, string> Builders => new()
     {
-        { EmailLinkRedaction.ConfirmPath(Token), nameof(NotificationsController.ConfirmSignup) },
-        { EmailLinkRedaction.PreferencesPath(Token), nameof(NotificationsController.TokenPreferences) },
-        { EmailLinkRedaction.UnsubscribePath(Token), nameof(NotificationsController.ConfirmUnsubscribe) }
+        {
+            EmailLinkRedaction.ConfirmPath(Token), typeof(NotificationSignupConfirmationController),
+            nameof(NotificationSignupConfirmationController.ConfirmSignup)
+        },
+        {
+            EmailLinkRedaction.PreferencesPath(Token), typeof(NotificationLinksController),
+            nameof(NotificationLinksController.TokenPreferences)
+        },
+        {
+            EmailLinkRedaction.UnsubscribePath(Token), typeof(NotificationLinksController),
+            nameof(NotificationLinksController.ConfirmUnsubscribe)
+        }
     };
 
     [Theory]
     [MemberData(nameof(Builders))]
-    public void EachBuiltPath_MatchesTheGetRouteThatServesIt(string path, string action)
+    public void EachBuiltPath_MatchesTheGetRouteThatServesIt(string path, Type controller, string action)
     {
-        var classTemplate = typeof(NotificationsController).GetCustomAttribute<RouteAttribute>()!.Template;
-        var actionTemplates = typeof(NotificationsController).GetMethods()
+        var classTemplate = controller.GetCustomAttribute<RouteAttribute>()!.Template;
+        var actionTemplates = controller.GetMethods()
             .Where(m => m.Name == action)
             .SelectMany(m => m.GetCustomAttributes<HttpGetAttribute>())
             .Select(a => a.Template)
@@ -35,8 +44,9 @@ public sealed class EmailLinkPathTests
 
     [Theory]
     [MemberData(nameof(Builders))]
-    public void EachBuiltPath_StartsWithARedactionPrefix_AndLosesItsToken(string path, string action)
+    public void EachBuiltPath_StartsWithARedactionPrefix_AndLosesItsToken(string path, Type controller, string action)
     {
+        _ = controller;
         _ = action;
         Assert.Contains(EmailLinkRedaction.TokenPathPrefixes, prefix => path == prefix + Token);
         Assert.Equal(

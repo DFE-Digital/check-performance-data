@@ -8,7 +8,6 @@ using DfE.CheckPerformanceData.Persistence.Notifications;
 using DfE.CheckPerformanceData.Web.Controllers;
 using DfE.CheckPerformanceData.Web.Models.Notifications;
 using DfE.CheckPerformanceData.Web.Session;
-using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.ViewFeatures;
@@ -102,13 +101,10 @@ public sealed partial class OpenSignupResponseParityTests(PostgresFixture fixtur
             Id = _listId, Key = _listKey, Name = "KS4 updates", IsActive = true
         });
 
-        var controller = new NotificationsController(
-            Substitute.For<ISubscriptionService>(), Substitute.For<ISubscriberTokenService>(), signup, reader,
-            Substitute.For<IPageNodeService>(), Substitute.For<ICurrentUserService>(), new FakeSourceCheck(),
-            Substitute.For<ITokenPreferencesService>(), Substitute.For<IPageFollowWelcomeQueue>(),
-            new ListJoinIntents(TimeProvider.System),
-            new EphemeralDataProtectionProvider(), NullLogger<NotificationsController>.Instance,
-            Substitute.For<IDigestSendTimeTextProvider>());
+        var controller = new NotificationListSignupController(
+            Substitute.For<ISubscriptionService>(), signup, reader, Substitute.For<IPageNodeService>(),
+            Substitute.For<ICurrentUserService>(), new FakeSourceCheck(), new ListJoinIntents(TimeProvider.System),
+            NullLogger<NotificationListSignupController>.Instance);
         var http = new DefaultHttpContext();
         http.Connection.RemoteIpAddress = _client;
         controller.ControllerContext = new ControllerContext { HttpContext = http };

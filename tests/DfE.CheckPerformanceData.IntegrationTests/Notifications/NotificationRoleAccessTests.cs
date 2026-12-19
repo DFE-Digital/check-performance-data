@@ -50,7 +50,7 @@ public sealed class NotificationRoleAccessTests(PostgresFixture fixture) : IAsyn
     private static List<(string Where, string Key)> NotificationGates()
     {
         var gates = new List<(string, string)>();
-        foreach (var type in typeof(NotificationsController).Assembly.GetTypes().Where(t => t.IsClass))
+        foreach (var type in typeof(NotificationControllerBase).Assembly.GetTypes().Where(t => t.IsClass))
         {
             if (type.GetCustomAttribute<RequireAdminSectionAttribute>() is { SectionKey: { } classKey }
                 && NotificationKeys.Contains(classKey))

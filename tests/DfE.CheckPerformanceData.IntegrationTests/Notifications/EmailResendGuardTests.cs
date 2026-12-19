@@ -55,7 +55,7 @@ public sealed class EmailResendGuardTests(PostgresFixture fixture) : IAsyncLifet
 
     private static string NewAddress() => $"{Guid.NewGuid():N}@school.test";
 
-    private async Task<Guid> AddSubscriberAsync(string email, bool follows, bool suppressed = false)
+    private async Task<Guid> AddSubscriberAsync(string email, bool follows, bool suppressed = false, bool confirmed = true)
     {
         var id = Guid.NewGuid();
         _subscriberIds.Add(id);
@@ -63,7 +63,7 @@ public sealed class EmailResendGuardTests(PostgresFixture fixture) : IAsyncLifet
         ctx.Subscribers.Add(new Subscriber
         {
             Id = id, UserSub = $"dsi-{id:N}", EmailNormalised = email, Origin = "SignedIn",
-            ConfirmedAtUtc = DateTime.UtcNow, CreatedAtUtc = DateTime.UtcNow,
+            ConfirmedAtUtc = confirmed ? DateTime.UtcNow : null, CreatedAtUtc = DateTime.UtcNow,
             SuppressedAtUtc = suppressed ? DateTime.UtcNow : null, SuppressionReason = suppressed ? "test" : null
         });
         if (follows)
@@ -117,6 +117,20 @@ public sealed class EmailResendGuardTests(PostgresFixture fixture) : IAsyncLifet
     {
         var email = NewAddress();
         await AddSubscriberAsync(email, follows: false);
+        var sendId = await AddSendAsync();
+        await using var ctx = fixture.CreateContext();
+
+        var refusal = await Sut(ctx).RefuseAsync(Entry(email, clientReference: sendId.ToString()));
+
+        Assert.Contains("no longer follows", refusal);
+    }
+
+    // The outbox sends a page email only to a confirmed row, so a resend does the same.
+    [Fact]
+    public async Task APageChangeEmail_ToAnUnconfirmedFollower_IsRefused()
+    {
+        var email = NewAddress();
+        await AddSubscriberAsync(email, follows: true, confirmed: false);
         var sendId = await AddSendAsync();
         await using var ctx = fixture.CreateContext();
 

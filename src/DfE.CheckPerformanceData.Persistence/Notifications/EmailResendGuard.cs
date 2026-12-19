@@ -115,8 +115,9 @@ public sealed class EmailResendGuard(
                            && r.Subscriber != null && r.Subscriber.EmailNormalised == address, ct);
     }
 
-    // Any subscriber row on the address counts: two accounts can share one mailbox.
+    // The outbox's own test: a confirmed row on the address follows the page.
     private Task<bool> FollowsAsync(string address, Guid pageId, CancellationToken ct) =>
         dbContext.PageSubscriptions.AsNoTracking()
-            .AnyAsync(s => s.PageNodeId == pageId && s.Subscriber.EmailNormalised == address, ct);
+            .Where(s => s.PageNodeId == pageId)
+            .AnyAsync(StillSubscribed.PageFollowOn(address), ct);
 }

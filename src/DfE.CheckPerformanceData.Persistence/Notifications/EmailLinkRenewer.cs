@@ -229,9 +229,8 @@ public sealed partial class EmailLinkRenewer(
         var loggedAt = await FirstSendTimeAsync(entry, ct);
         var earliest = loggedAt - MintToLogAllowance;
         var follows = dbContext.PageSubscriptions.AsNoTracking()
-            .Where(s => s.Subscriber.EmailNormalised == address
-                && s.CreatedAtUtc <= loggedAt
-                && s.CreatedAtUtc >= earliest);
+            .Where(StillSubscribed.PageFollowOn(address))
+            .Where(s => s.CreatedAtUtc <= loggedAt && s.CreatedAtUtc >= earliest);
 
         // A row that was not sent through a published template keeps the page title and the page
         // address. The address survives a new title, and the title survives a new address.
@@ -293,7 +292,8 @@ public sealed partial class EmailLinkRenewer(
         if (pageId is not { } page) return new Plan(OtherRefusal);
 
         var subscribers = await dbContext.PageSubscriptions.AsNoTracking()
-            .Where(s => s.PageNodeId == page && s.Subscriber.EmailNormalised == address)
+            .Where(s => s.PageNodeId == page)
+            .Where(StillSubscribed.PageFollowOn(address))
             .Select(s => s.SubscriberId)
             .Distinct()
             .Take(2)

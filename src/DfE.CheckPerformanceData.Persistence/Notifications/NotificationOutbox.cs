@@ -988,7 +988,8 @@ public sealed class NotificationOutbox(IPortalDbContext dbContext, TimeProvider?
     // send: the summary's address changed, the address is suppressed, and the person still follows
     // the list or page. Both statements name the recipient row r, its send s and its subscriber sub.
     // One text for both, so the claim and the recheck cannot disagree. The kinds are constants, so
-    // they are part of the text and not parameters.
+    // they are part of the text and not parameters. StillSubscribed makes the same follow test in
+    // LINQ for the resend guard and the follow welcome, and a parity test keeps the two the same.
     private const string SendTimeChecks = $"""
             (s.kind IN ('{NotificationSendKinds.DailyDigest}', '{NotificationSendKinds.WeeklyDigest}')
              AND r.sent_to_email IS DISTINCT FROM sub.email_normalised) AS "AddressChanged",

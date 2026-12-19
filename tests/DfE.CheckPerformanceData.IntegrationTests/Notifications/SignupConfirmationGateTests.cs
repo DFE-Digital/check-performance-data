@@ -3,6 +3,8 @@ using DfE.CheckPerformanceData.IntegrationTests.Fixtures;
 using DfE.CheckPerformanceData.Persistence.Entities;
 using DfE.CheckPerformanceData.Persistence.Notifications;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
 
 namespace DfE.CheckPerformanceData.IntegrationTests.Notifications;
 
@@ -110,6 +112,30 @@ public sealed class SignupConfirmationGateTests(PostgresFixture fixture) : IAsyn
         Assert.NotNull(token.EmailFailedAtUtc);
         Assert.Null(token.RevokedAtUtc);
         Assert.Null(token.EmailedAtUtc);
+    }
+
+    // The mailer answers MayHaveGone when a send timed out and the email may have reached the
+    // inbox. The sender then does not revoke the link: a link that was delivered still works, and a
+    // repeat request sends a fresh one at once. The worst case is two confirmation emails.
+    [Fact]
+    public async Task Sender_WhenTheEmailMayHaveGone_StampsTheFailure_AndLeavesTheLinkUsable()
+    {
+        var hash = await AddTokenAsync();
+        var mailer = Substitute.For<INotificationMailer>();
+        mailer.SendListConfirmationAsync(default!, default!, default!, default!, default)
+            .ReturnsForAnyArgs(DirectSendResult.MayHaveGone);
+
+        await using (var ctx = fixture.CreateContext())
+        {
+            await new SignupConfirmationSender(mailer, new SignupConfirmationGate(ctx),
+                NullLogger<SignupConfirmationSender>.Instance).SendAsync(EmailFor(hash), CancellationToken.None);
+        }
+
+        var token = await TokenAsync(hash);
+        Assert.NotNull(token.EmailFailedAtUtc);
+        Assert.Null(token.RevokedAtUtc);
+        Assert.Null(token.EmailedAtUtc);
+        Assert.True(await WantedAsync(hash));
     }
 
     [Fact]

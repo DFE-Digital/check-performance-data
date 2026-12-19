@@ -53,6 +53,11 @@ public sealed class SignupConfirmationSender(
             return;
         }
 
+        // NotSent and MayHaveGone are recorded the same way, on purpose. This only stamps the
+        // failure time. It does not revoke the link, so a link that was in fact delivered still
+        // works. A repeat request then sends a fresh link at once, so the worst case is two
+        // confirmation emails. The follow welcome keeps its reservation when the email may have
+        // gone, because it has a 24-hour wait to protect. A sign-up confirmation has no such wait.
         await gate.RecordNotSentAsync(email, CancellationToken.None);
 
         if (result == DirectSendResult.Mocked)

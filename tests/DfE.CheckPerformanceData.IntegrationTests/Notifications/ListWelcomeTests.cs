@@ -257,6 +257,60 @@ public sealed partial class ListWelcomeTests(PostgresFixture fixture) : IAsyncLi
         Assert.Single(await SendsAsync());
     }
 
+    // The same race, checked for what it leaves behind: one membership, whichever confirm lost the
+    // unique index. Every request answers "confirmed" with a manage link of its own, because the
+    // browser shows the last response of a double click, and that page's link must work. A later
+    // email revokes these links (RevokeEarlierPreferencesLinksAsync).
+    [Fact]
+    public async Task AnonymousConfirm_SubmittedAtOnce_LeavesOneMembership_AndEachAnswerHasALiveManageLink()
+    {
+        await TurnRuleOnAsync();
+        var address = NewAddress();
+        var token = await PendingConfirmLinkAsync(address);
+
+        var outcomes = await Task.WhenAll(Enumerable.Range(0, 4).Select(async _ =>
+        {
+            await using var each = fixture.CreateContext();
+            return await OpenSignup(each).ConfirmAsync(token, null, null);
+        }));
+
+        Assert.All(outcomes, o => Assert.Equal(ConfirmSignupResult.Confirmed, o.Result));
+        await using var ctx = fixture.CreateContext();
+        var subscriberId = await ctx.Subscribers
+            .Where(s => s.EmailNormalised == address).Select(s => s.Id).SingleAsync();
+        Assert.Equal(1, await ctx.ListSubscriptions.CountAsync(
+            s => s.SubscriberId == subscriberId && s.MailingListId == _listId));
+        foreach (var outcome in outcomes)
+        {
+            Assert.False(string.IsNullOrEmpty(outcome.ManageToken));
+            var preferences = await new TokenPreferencesService(ctx).GetAsync(outcome.ManageToken!);
+            Assert.NotNull(preferences);
+            Assert.Equal(_listId, Assert.Single(preferences.Lists).Id);
+        }
+    }
+
+    // A list that collects no names keeps none, even when the sign-in claims carry them.
+    [Fact]
+    public async Task SignedInJoin_ListCollectsNoNames_StoresNoNamesFromTheSignIn()
+    {
+        await using (var seed = fixture.CreateContext())
+        {
+            await seed.MailingLists.Where(l => l.Id == _listId)
+                .ExecuteUpdateAsync(set => set.SetProperty(l => l.NameCollection, NameCollection.None));
+        }
+        var identity = NewIdentity();
+        Assert.False(string.IsNullOrEmpty(identity.FirstName));
+        Assert.False(string.IsNullOrEmpty(identity.LastName));
+
+        await JoinAsync(identity);
+
+        await using var ctx = fixture.CreateContext();
+        var membership = await ctx.ListSubscriptions
+            .SingleAsync(s => s.MailingListId == _listId && s.Subscriber.UserSub == identity.UserSub);
+        Assert.Null(membership.FirstName);
+        Assert.Null(membership.LastName);
+    }
+
     [Fact]
     public async Task Join_SuppressedAddress_QueuesNothing()
     {

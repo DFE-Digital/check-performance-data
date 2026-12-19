@@ -383,6 +383,67 @@ public sealed class NotificationMailerTests
         Assert.Equal(DirectSendResult.MayHaveGone, result);
     }
 
+    // The interim fallback reads a failed Notify call the same way as the generic send path. A
+    // 4xx answer (a 429 too) means Notify did not take the email. A 5xx or a message with no status
+    // code can come after Notify took it, so the outcome is unknown.
+    [Theory]
+    [InlineData("Status code 400. ValidationError: bad", DirectSendResult.NotSent)]
+    [InlineData("Status code 403. AuthError: Invalid token", DirectSendResult.NotSent)]
+    [InlineData("Status code 404. Exception: not found", DirectSendResult.NotSent)]
+    [InlineData("Status code 429. RateLimitError: Exceeded rate limit", DirectSendResult.NotSent)]
+    [InlineData("Status code 500. Exception: internal error", DirectSendResult.MayHaveGone)]
+    [InlineData("Status code 503. Exception: retry after 400 ms", DirectSendResult.MayHaveGone)]
+    [InlineData("Something went wrong (code 400)", DirectSendResult.MayHaveGone)]
+    public async Task ListConfirmationFallback_ClassifiesANotifyAnswer_AsTheGenericPathDoes(
+        string message, DirectSendResult expected)
+    {
+        _client.SendEmailAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<Dictionary<string, object>>(),
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<IReadOnlyList<string>>())
+            .Returns<NotifySendResult>(_ => throw new global::Notify.Exceptions.NotifyClientException(message));
+
+        var fallback = await Sut(RealSettings()).SendListConfirmationAsync("alice@example.org", "Weekly digest", "/confirm");
+        var generic = await Sut(RealSettings()).SendRenderedAsync("alice@example.org", "s", "b", null, "ref-1");
+
+        Assert.Equal(expected, fallback);
+        Assert.Equal(expected == DirectSendResult.NotSent, generic.NotSent);
+    }
+
+    [Fact]
+    public async Task ListConfirmationFallback_WhenTheCallTimesOut_ReportsThatItMayHaveGone()
+    {
+        _client.SendEmailAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<Dictionary<string, object>>(),
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<IReadOnlyList<string>>())
+            .Returns<NotifySendResult>(_ => throw new TaskCanceledException("The request timed out."));
+
+        var result = await Sut(RealSettings()).SendListConfirmationAsync("alice@example.org", "Weekly digest", "/confirm");
+
+        Assert.Equal(DirectSendResult.MayHaveGone, result);
+    }
+
+    // A key that the SDK cannot sign with fails before anything reaches Notify. It is a key
+    // rejection, so the email certainly did not go, and the log says the key was rejected.
+    [Fact]
+    public async Task ListConfirmationFallback_WhenTheKeyIsRejected_ReportsNotSent_WithTheRejectedKeySentence()
+    {
+        _client.SendEmailAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<Dictionary<string, object>>(),
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<IReadOnlyList<string>>())
+            .Returns<NotifySendResult>(_ => throw new AggregateException(
+                new global::Notify.Exceptions.NotifyAuthException("Invalid token")));
+        var sut = Sut(RealSettings());
+
+        var direct = await sut.SendListConfirmationAsync("alice@example.org", "Weekly digest", "/confirm");
+        var resend = await sut.ResendListConfirmationAsync(
+            "alice@example.org",
+            new Dictionary<string, string?> { ["list name"] = "Weekly digest", ["confirm url"] = "/confirm" });
+
+        Assert.Equal(DirectSendResult.NotSent, direct);
+        Assert.Equal(EmailLogOutcome.Failed, resend.Outcome);
+        Assert.Equal("GOV.UK Notify rejected the API key.", resend.Detail);
+    }
+
     // --- List confirmation from the CMS template (once published) ───────────────────────────
 
     [Fact]

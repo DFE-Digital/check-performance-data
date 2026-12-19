@@ -393,8 +393,9 @@ public sealed class NotificationMailer(
             var detail = EmailLogRecording.FailureDetail(ex);
             await RecordListConfirmationAsync(
                 email, templateId, personalisation, EmailLogOutcome.Failed, detail, messageId: null);
-            // The outcome is unknown: a timeout can come after Notify accepted the email.
-            return (DirectSendResult.MayHaveGone, new EmailResendResult(EmailLogOutcome.Failed, detail));
+            // Read the same way as the generic path: a 4xx answer or a rejected key did not send the
+            // email; a 5xx, a timeout or a network error can come after Notify accepted it.
+            return (DirectResultFor(FailedOutcome(ex)), new EmailResendResult(EmailLogOutcome.Failed, detail));
         }
     }
 
@@ -479,55 +480,67 @@ public sealed class NotificationMailer(
                 Succeeded = true, MessageId = response.Id, Mocked = channel.IsMocked, MockReason = channel.MockReason
             };
         }
-        catch (global::Notify.Exceptions.NotifyClientException ex)
+        catch (Exception ex)
         {
-            // Every 4xx except 429 fails identically every time (400 bad request, 403 key refused,
-            // and any other client error), so it is permanent. A 5xx or a 429 rate limit is worth
-            // another go, and so is a network error. Decided by the status code at the start of the
-            // SDK's message only. A message with no status code is treated as retryable, not parked.
-            var message = ex.Message ?? string.Empty;
-            var permanent = EmailLogRecording.StatusCodeOf(message) is >= 400 and < 500 and not 429;
-
+            var outcome = FailedOutcome(ex);
             // The exception is not passed to the logger: its message can hold the address. The type and a
             // masked message are enough to start an investigation.
-            logger.LogError(
-                "GOV.UK Notify rejected a notification send. {ExceptionType}: {Error}",
-                ex.GetType().Name, SendErrorText.Redact(ex.Message));
-            await Record(EmailLogOutcome.Failed, EmailLogRecording.DescribeNotifyError(message), messageId: null);
+            if (outcome.KeyRejected)
+            {
+                logger.LogError(
+                    "GOV.UK Notify rejected the API key. {ExceptionType}: {Error}",
+                    ex.GetType().Name, SendErrorText.Redact(ex.Message));
+            }
+            else if (outcome.NotSent)
+            {
+                logger.LogError(
+                    "GOV.UK Notify rejected a notification send. {ExceptionType}: {Error}",
+                    ex.GetType().Name, SendErrorText.Redact(ex.Message));
+            }
+            else
+            {
+                logger.LogError(
+                    "Failed to send a notification email. {ExceptionType}: {Error}",
+                    ex.GetType().Name, SendErrorText.Redact(ex.Message));
+            }
+            await Record(EmailLogOutcome.Failed, EmailLogRecording.FailureDetail(ex), messageId: null);
+            return outcome;
+        }
+    }
+
+    // The one reading of a failed GOV.UK Notify call. Every send path uses it, so a refusal is
+    // permanent or worth another go in the same way everywhere.
+    //  - A Notify answer with a 4xx status, except 429, fails the same way every time (400 bad
+    //    request, 403 key refused, any other client error), so it is permanent. Any 4xx, 429 too,
+    //    means Notify did not take the email. Only a 403 is a rejected key.
+    //  - A key the SDK cannot sign with fails the same way until it is entered again, so it is
+    //    permanent and a rejected key.
+    //  - A 5xx, a message with no status code, a timeout or a network error is worth another go,
+    //    and can come after Notify took the email.
+    // The status code is read from the start of the SDK's message only.
+    private static NotifySendOutcome FailedOutcome(Exception ex)
+    {
+        if (ex is global::Notify.Exceptions.NotifyClientException)
+        {
+            var message = ex.Message ?? string.Empty;
             var code = EmailLogRecording.StatusCodeOf(message);
             return new NotifySendOutcome
             {
-                Succeeded = false, Error = message, Retryable = !permanent, NotSent = code is >= 400 and < 500,
-                KeyRejected = code is 403
+                Succeeded = false, Error = message, Retryable = code is not (>= 400 and < 500 and not 429),
+                NotSent = code is >= 400 and < 500, KeyRejected = code is 403
             };
         }
-        // A rejected key fails identically on every retry until it's re-entered, so this is
-        // permanent rather than falling through to the generic, retryable case below.
-        catch (Exception ex) when (NotifyAuthExceptionUnwrapper.IsNotifyAuthException(ex))
+
+        if (NotifyAuthExceptionUnwrapper.IsNotifyAuthException(ex))
         {
-            // The exception is not passed to the logger: its message can hold the address. The type and a
-            // masked message are enough to start an investigation.
-            logger.LogError(
-                "GOV.UK Notify rejected the API key. {ExceptionType}: {Error}",
-                ex.GetType().Name, SendErrorText.Redact(ex.Message));
-            await Record(EmailLogOutcome.Failed, EmailLogRecording.RejectedKeyDetail, messageId: null);
             return new NotifySendOutcome
             {
                 Succeeded = false, Error = EmailLogRecording.RejectedKeyDetail, Retryable = false, NotSent = true,
                 KeyRejected = true
             };
         }
-        catch (Exception ex)
-        {
-            // The exception is not passed to the logger: its message can hold the address. The type and a
-            // masked message are enough to start an investigation.
-            logger.LogError(
-                "Failed to send a notification email. {ExceptionType}: {Error}",
-                ex.GetType().Name, SendErrorText.Redact(ex.Message));
-            var detail = EmailLogRecording.FailureDetail(ex);
-            await Record(EmailLogOutcome.Failed, detail, messageId: null);
-            return new NotifySendOutcome { Succeeded = false, Error = detail, Retryable = true };
-        }
+
+        return new NotifySendOutcome { Succeeded = false, Error = EmailLogRecording.FailureDetail(ex), Retryable = true };
     }
 
     // The same sentence the admin pages use for a "logged, not sent" email.

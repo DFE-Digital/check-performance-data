@@ -180,4 +180,53 @@ public sealed class PostgresRateLimiterTests(PostgresFixture fixture)
         var next = await sut.AcquireAsync(key, limit: 5, window);
         Assert.Equal(1, next.Count);
     }
+
+    // A caller that checks several limits in turn gives back the attempts of the limits that passed
+    // when a later one refuses. The refund takes back exactly one attempt.
+    [Fact]
+    public async Task Refund_GivesBackOneAttempt_InTheSameWindow()
+    {
+        var key = UniqueKey();
+        var window = TimeSpan.FromMinutes(30);
+        var sut = Sut();
+
+        await sut.AcquireAsync(key, limit: 5, window);
+        var second = await sut.AcquireAsync(key, limit: 5, window);
+        await sut.RefundAsync(key, second);
+
+        Assert.Equal(2, (await sut.AcquireAsync(key, limit: 5, window)).Count);
+    }
+
+    // A refund for a window that has rolled since the attempt takes nothing from the new window.
+    [Fact]
+    public async Task Refund_AfterTheWindowRolled_TakesNothingFromTheNewWindow()
+    {
+        var key = UniqueKey();
+        var window = TimeSpan.FromMinutes(30);
+        var start = new DateTimeOffset(2041, 6, 7, 8, 9, 10, TimeSpan.Zero);
+        var clock = new FakeClock(start);
+        var sut = TestRateLimiter.For(fixture.CreateContext(), clock);
+
+        var old = await sut.AcquireAsync(key, limit: 5, window);
+        clock.Now = start.AddMinutes(31);
+        await sut.AcquireAsync(key, limit: 5, window);
+        await sut.RefundAsync(key, old);
+
+        Assert.Equal(2, (await sut.AcquireAsync(key, limit: 5, window)).Count);
+    }
+
+    // Two refunds of one attempt, or a refund of a key that was forgotten, never make a count below zero.
+    [Fact]
+    public async Task Refund_NeverTakesTheCountBelowZero()
+    {
+        var key = UniqueKey();
+        var window = TimeSpan.FromMinutes(30);
+        var sut = Sut();
+
+        var first = await sut.AcquireAsync(key, limit: 5, window);
+        await sut.RefundAsync(key, first);
+        await sut.RefundAsync(key, first);
+
+        Assert.Equal(1, (await sut.AcquireAsync(key, limit: 5, window)).Count);
+    }
 }

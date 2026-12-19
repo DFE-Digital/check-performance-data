@@ -69,6 +69,20 @@ public sealed class PostgresRateLimiter(
         string key, int limit, TimeSpan window, CancellationToken cancellationToken = default) =>
         (await AcquireAsync(key, limit, window, cancellationToken)).Allowed;
 
+    // One atomic statement, like the acquire. The row must still be in the window the attempt was
+    // counted in, so a refund never takes an attempt from a newer window. A count of zero stays zero.
+    public async Task RefundAsync(string key, RateLimitDecision acquired, CancellationToken cancellationToken = default)
+    {
+        // A disabled limit wrote no row, so there is nothing to give back.
+        if (acquired.Count <= 0) return;
+
+        var hashed = await hasher.HashAsync(key, cancellationToken);
+        await dbContext.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE notification_rate_limits SET count = count - 1
+            WHERE key = {hashed} AND window_start_utc = {acquired.WindowStartUtc} AND count > 0
+            """, cancellationToken);
+    }
+
     public async Task ForgetAsync(string key, CancellationToken cancellationToken = default)
     {
         var hashed = await hasher.HashAsync(key, cancellationToken);

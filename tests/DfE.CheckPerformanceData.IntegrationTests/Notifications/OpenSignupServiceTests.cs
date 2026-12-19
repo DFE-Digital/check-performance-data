@@ -64,11 +64,12 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
         NotificationAbuseSettings? abuse = null,
         ISignupConfirmationQueue? queue = null,
         ILogger<OpenSignupService>? logger = null,
-        FakeSourceCheck? sourceCheck = null) =>
+        FakeSourceCheck? sourceCheck = null,
+        IRateLimiter? limiter = null) =>
         new(ctx,
             new SubscriberTokenService(ctx, new Fixtures.StubSettingService()),
             queue ?? new ImmediateSignupConfirmationQueue(_mailer),
-            TestRateLimiter.For(ctx), sourceCheck ?? new FakeSourceCheck(),
+            limiter ?? TestRateLimiter.For(ctx), sourceCheck ?? new FakeSourceCheck(),
             Options.Create(abuse ?? new NotificationAbuseSettings()),
             logger ?? NullLogger<OpenSignupService>.Instance,
             NoRules.Service());
@@ -719,6 +720,8 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
     {
         public List<string> Warnings { get; } = [];
 
+        public List<string?> WarningEventNames { get; } = [];
+
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
 
         public bool IsEnabled(LogLevel logLevel) => true;
@@ -726,7 +729,9 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
             Func<TState, Exception?, string> formatter)
         {
-            if (logLevel == LogLevel.Warning) Warnings.Add(formatter(state, exception));
+            if (logLevel != LogLevel.Warning) return;
+            Warnings.Add(formatter(state, exception));
+            WarningEventNames.Add(eventId.Name);
         }
     }
 
@@ -1185,13 +1190,14 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
     public async Task Request_AtTheServiceWideCeiling_IsRateLimited_AndLogsAWarningWithoutTheAddress()
     {
         const int limit = 50;
-        await SeedServiceWideCountAsync(limit, limit);
+        var serviceWide = NewServiceWideKey();
+        await FillPrivateServiceWideAsync(serviceWide, limit);
         var address = NewAddress();
         var logger = new WarningLogger();
         var queue = new ImmediateSignupConfirmationQueue(_mailer);
         await using var ctx = fixture.CreateContext();
         var sut = Sut(ctx, new NotificationAbuseSettings { SignupsServiceWidePerWindow = limit },
-            queue: queue, logger: logger);
+            queue: queue, logger: logger, limiter: PrivateLimiter(ctx, serviceWide));
 
         Assert.Equal(OpenSignupOutcome.RateLimited, await sut.RequestAsync(address, _listKey, NewClient()));
 
@@ -1239,6 +1245,159 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
             Assert.Equal(OpenSignupOutcome.RateLimited, await sut.RequestAsync(address, _listKey, NewClient()));
 
         Assert.Equal(OpenSignupOutcome.Accepted, await sut.RequestAsync(NewAddress(), _listKey, NewClient()));
+    }
+
+    // The service-wide key is one row for the whole database. These tests give it a private row, so a
+    // request from another test cannot move the count between the seed and the check.
+    private sealed class PrivateServiceWideLimiter(IRateLimiter inner, string privateKey) : IRateLimiter
+    {
+        private string Map(string key) => key == SignupRateLimitKeys.ServiceWide ? privateKey : key;
+
+        public Task<RateLimitDecision> AcquireAsync(
+            string key, int limit, TimeSpan window, CancellationToken cancellationToken = default) =>
+            inner.AcquireAsync(Map(key), limit, window, cancellationToken);
+
+        public Task<bool> TryAcquireAsync(
+            string key, int limit, TimeSpan window, CancellationToken cancellationToken = default) =>
+            inner.TryAcquireAsync(Map(key), limit, window, cancellationToken);
+
+        public Task RefundAsync(string key, RateLimitDecision acquired, CancellationToken cancellationToken = default) =>
+            inner.RefundAsync(Map(key), acquired, cancellationToken);
+
+        public Task ForgetAsync(string key, CancellationToken cancellationToken = default) =>
+            inner.ForgetAsync(Map(key), cancellationToken);
+    }
+
+    private static string NewServiceWideKey() => $"signup:service:test-{Guid.NewGuid():N}";
+
+    private static IRateLimiter PrivateLimiter(
+        DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx, string serviceWideKey) =>
+        new PrivateServiceWideLimiter(TestRateLimiter.For(ctx), serviceWideKey);
+
+    private async Task FillPrivateServiceWideAsync(string serviceWideKey, int limit)
+    {
+        await using var ctx = fixture.CreateContext();
+        var limiter = TestRateLimiter.For(ctx);
+        var window = new NotificationAbuseSettings().SignupWindow;
+        for (var i = 0; i < limit; i++)
+            await limiter.TryAcquireAsync(serviceWideKey, limit, window);
+    }
+
+    private async Task<int> SpentAsync(string key)
+    {
+        await using var ctx = fixture.CreateContext();
+        var hashed = TestRateLimiter.HashOf(key);
+        return await ctx.NotificationRateLimits.Where(r => r.Key == hashed)
+            .Select(r => r.Count).SingleOrDefaultAsync();
+    }
+
+    [Fact]
+    public async Task Request_RefusedByTheServiceWideLimit_SpendsNoClientOrAddressAttempt()
+    {
+        const int limit = 3;
+        var serviceWide = NewServiceWideKey();
+        await FillPrivateServiceWideAsync(serviceWide, limit);
+        var address = NewAddress();
+        var client = NewClient();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx, new NotificationAbuseSettings { SignupsServiceWidePerWindow = limit },
+            limiter: PrivateLimiter(ctx, serviceWide));
+
+        Assert.Equal(OpenSignupOutcome.RateLimited, await sut.RequestAsync(address, _listKey, client));
+
+        var mailbox = EmailAddressNormaliser.MailboxKey(address);
+        Assert.Equal(0, await SpentAsync(SignupRateLimitKeys.Client(client)));
+        Assert.Equal(0, await SpentAsync(SignupRateLimitKeys.Address(mailbox)));
+        Assert.Equal(0, await SpentAsync(SignupRateLimitKeys.AddressDay(mailbox)));
+    }
+
+    [Fact]
+    public async Task Request_RefusedByTheAddressLimit_SpendsNoClientAttempt()
+    {
+        var address = NewAddress();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx, new NotificationAbuseSettings { SignupsPerAddressPerWindow = 1 },
+            limiter: PrivateLimiter(ctx, NewServiceWideKey()));
+        Assert.Equal(OpenSignupOutcome.Accepted, await sut.RequestAsync(address, _listKey, NewClient()));
+
+        var client = NewClient();
+        Assert.Equal(OpenSignupOutcome.RateLimited, await sut.RequestAsync(address, _listKey, client));
+
+        Assert.Equal(0, await SpentAsync(SignupRateLimitKeys.Client(client)));
+    }
+
+    [Fact]
+    public async Task Request_RefusedByTheDailyAddressLimit_SpendsNoClientOrHourlyAddressAttempt()
+    {
+        var address = NewAddress();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx, new NotificationAbuseSettings
+            {
+                SignupsPerAddressPerWindow = 100, SignupsPerAddressPerDay = 1
+            },
+            limiter: PrivateLimiter(ctx, NewServiceWideKey()));
+        Assert.Equal(OpenSignupOutcome.Accepted, await sut.RequestAsync(address, _listKey, NewClient()));
+
+        var client = NewClient();
+        Assert.Equal(OpenSignupOutcome.RateLimited, await sut.RequestAsync(address, _listKey, client));
+
+        Assert.Equal(0, await SpentAsync(SignupRateLimitKeys.Client(client)));
+        Assert.Equal(1, await SpentAsync(SignupRateLimitKeys.Address(EmailAddressNormaliser.MailboxKey(address))));
+    }
+
+    [Fact]
+    public async Task Request_InParallel_NeverPassesTheServiceWideOrAddressLimit()
+    {
+        const int serviceWideLimit = 4;
+        const int addressLimit = 2;
+        var serviceWide = NewServiceWideKey();
+        var local = $"open-{Guid.NewGuid():N}";
+        var settings = new NotificationAbuseSettings
+        {
+            SignupsServiceWidePerWindow = serviceWideLimit, SignupsPerAddressPerWindow = addressLimit
+        };
+
+        // Half the requests name one mailbox, each in its own plus form so no two make the same
+        // subscriber row. Both the address limit and the service-wide limit refuse some of them, and
+        // the refunds of each refusal run at the same time as other requests.
+        var addresses = Enumerable.Range(0, 16)
+            .Select(i => i % 2 == 0 ? Track($"{local}+{i}@example.test") : NewAddress()).ToList();
+        var shared = EmailAddressNormaliser.MailboxKey(addresses[0]);
+
+        async Task<(string Address, OpenSignupOutcome Outcome)> OneAsync(string address)
+        {
+            await using var ctx = fixture.CreateContext();
+            var sut = Sut(ctx, settings, limiter: PrivateLimiter(ctx, serviceWide));
+            return (address, await sut.RequestAsync(address, _listKey, NewClient()));
+        }
+
+        var results = await Task.WhenAll(addresses.Select(OneAsync));
+
+        var accepted = results.Where(r => r.Outcome == OpenSignupOutcome.Accepted).ToList();
+        Assert.InRange(accepted.Count, 1, serviceWideLimit);
+        Assert.InRange(accepted.Count(r => EmailAddressNormaliser.MailboxKey(r.Address) == shared), 0, addressLimit);
+        Assert.InRange(await SpentAsync(serviceWide), serviceWideLimit, int.MaxValue);
+    }
+
+    [Fact]
+    public async Task Request_AtTheServiceWideCeiling_LogsOneNamedWarningInTheWindow()
+    {
+        const int limit = 3;
+        var serviceWide = NewServiceWideKey();
+        await FillPrivateServiceWideAsync(serviceWide, limit);
+        var logger = new WarningLogger();
+        var addresses = new[] { NewAddress(), NewAddress(), NewAddress() };
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx, new NotificationAbuseSettings { SignupsServiceWidePerWindow = limit },
+            logger: logger, limiter: PrivateLimiter(ctx, serviceWide));
+
+        foreach (var address in addresses)
+            Assert.Equal(OpenSignupOutcome.RateLimited, await sut.RequestAsync(address, _listKey, NewClient()));
+
+        var warning = Assert.Single(logger.Warnings);
+        Assert.Equal("SignupServiceWideLimitReached", Assert.Single(logger.WarningEventNames));
+        Assert.StartsWith("Sign-up limit reached", warning);
+        Assert.All(addresses, a => Assert.DoesNotContain(a, warning, StringComparison.OrdinalIgnoreCase));
     }
 
     // ── One live confirm link at a time ─────────────────────────────────────

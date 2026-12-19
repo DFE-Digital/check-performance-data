@@ -26,6 +26,14 @@ public interface IRateLimiter
     Task<bool> TryAcquireAsync(
         string key, int limit, TimeSpan window, CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Gives back the one attempt that <paramref name="acquired"/> recorded against
+    /// <paramref name="key"/>. A caller that checks several limits in turn uses it for the limits
+    /// that passed when a later one refuses, so a refused request spends nothing. It takes nothing
+    /// when the window has rolled since the attempt, and never makes the count less than zero.
+    /// </summary>
+    Task RefundAsync(string key, RateLimitDecision acquired, CancellationToken cancellationToken = default);
+
     /// <summary>Removes any counter held against <paramref name="key"/>. Used by erasure, so a
     /// forgotten address starts with a clean signup allowance rather than inheriting whatever an
     /// earlier attempt (by the same person, or someone else who once tried this address) left

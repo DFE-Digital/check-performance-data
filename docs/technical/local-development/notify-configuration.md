@@ -302,6 +302,28 @@ sign-up and the erasure.
 An email can be in progress when the erasure runs. When the worker records the result of that
 email, it deletes the log rows for the erased address again.
 
+## Sign-up rate limits
+
+The open sign-up forms (join a list, follow a page) send a confirmation email to an address that
+anyone can type. Four fixed-window limits control them, in this order: the per-client limit, the
+per-mailbox limit, the daily per-mailbox cap, and the service-wide limit. The settings are in the
+`NotificationAbuse` section. `docs/technical/domain/domain-model.md` gives the defaults.
+
+A refused request spends nothing in the limits checked before the one that refused it. The service
+gives those attempts back. So a person whom the service-wide limit refuses can still try again when
+the window ends, with all their own attempts.
+
+When the service-wide limit is reached, every sign-up is refused until the window ends. The first
+refused request in the window logs one warning:
+
+- the event is `SignupServiceWideLimitReached`, id 4004;
+- the message starts "Sign-up limit reached";
+- it holds the limit and the window, never an address or a client key.
+
+To alert on it, match `EventId.Name = SignupServiceWideLimitReached` in Logit. On the admin App logs
+page, search for "Sign-up limit reached". If it happens often for real sign-ups, raise
+`NotificationAbuse:SignupsServiceWidePerWindow`.
+
 ## Environment-level settings
 
 An environment uses these values until an administrator enters a value in the admin area. They are

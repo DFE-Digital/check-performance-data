@@ -1,3 +1,4 @@
+using DfE.CheckPerformanceData.Application.Logging;
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Persistence.Contexts;
 using DfE.CheckPerformanceData.Persistence.Entities;
@@ -328,41 +329,24 @@ public sealed class OpenSignupService(
         //
         // The client is checked first. A source over its own limit then cannot use up the
         // allowance of an address it names, which would stop the owner signing up themselves.
-        if (!await rateLimiter.TryAcquireAsync(
-                SignupRateLimitKeys.Client(clientKey), _abuse.SignupsPerClientPerWindow,
-                _abuse.SignupWindow, cancellationToken))
-        {
-            return OpenSignupOutcome.RateLimited;
-        }
-
+        //
         // The address limits count against the mailbox, not the address as typed: jane+1@ and
         // jane+2@ reach one inbox. The subscriber row still keeps the address as typed.
-        var mailbox = EmailAddressNormaliser.MailboxKey(normalised);
-        if (!await rateLimiter.TryAcquireAsync(
-                SignupRateLimitKeys.Address(mailbox), _abuse.SignupsPerAddressPerWindow,
-                _abuse.SignupWindow, cancellationToken))
-        {
-            return OpenSignupOutcome.RateLimited;
-        }
-
-        if (!await rateLimiter.TryAcquireAsync(
-                SignupRateLimitKeys.AddressDay(mailbox), _abuse.SignupsPerAddressPerDay,
-                _abuse.SignupDayWindow, cancellationToken))
-        {
-            return OpenSignupOutcome.RateLimited;
-        }
-
-        // A ceiling for the whole service, checked last so that only requests which pass the limits
+        //
+        // The service-wide ceiling is checked last, so that only requests which pass the limits
         // above count toward it. The client key comes from a forwarded header, so a source that
-        // can change it escapes the per-client limit. This protects the Notify quota and the
-        // sending reputation. Nothing is logged about the request except that the ceiling is reached.
-        if (!await rateLimiter.TryAcquireAsync(
-                SignupRateLimitKeys.ServiceWide, _abuse.SignupsServiceWidePerWindow,
-                _abuse.SignupWindow, cancellationToken))
+        // can change it escapes the per-client limit. The ceiling protects the Notify quota and the
+        // sending reputation.
+        var mailbox = EmailAddressNormaliser.MailboxKey(normalised);
+        if (!await TryAcquireSignupLimitsAsync(
+            [
+                new SignupLimit(SignupRateLimitKeys.Client(clientKey), _abuse.SignupsPerClientPerWindow, _abuse.SignupWindow),
+                new SignupLimit(SignupRateLimitKeys.Address(mailbox), _abuse.SignupsPerAddressPerWindow, _abuse.SignupWindow),
+                new SignupLimit(SignupRateLimitKeys.AddressDay(mailbox), _abuse.SignupsPerAddressPerDay, _abuse.SignupDayWindow),
+                new SignupLimit(SignupRateLimitKeys.ServiceWide, _abuse.SignupsServiceWidePerWindow, _abuse.SignupWindow)
+            ],
+            cancellationToken))
         {
-            logger.LogWarning(
-                "The service-wide limit on sign-up confirmation emails was reached ({Limit} in {Window}). Further requests are refused until the window ends.",
-                _abuse.SignupsServiceWidePerWindow, _abuse.SignupWindow);
             return OpenSignupOutcome.RateLimited;
         }
 
@@ -436,6 +420,46 @@ public sealed class OpenSignupService(
 
         // Accepted either way. A full queue or a Notify outage is ours, not the visitor's.
         return OpenSignupOutcome.Accepted;
+    }
+
+    private sealed record SignupLimit(string Key, int Limit, TimeSpan Window);
+
+    // Takes one attempt from each limit in order. When one refuses, the attempts already taken from
+    // the limits before it are given back, so a refused request spends nothing there. A person whose
+    // request the service-wide ceiling refuses keeps all their own attempts. The limit that refused
+    // keeps its count, so a caller who keeps trying does not slide back under it early. Each attempt
+    // and each refund is one atomic statement, so requests that run at the same time never pass a
+    // limit; a refund that runs late only makes another request see a count that is too high.
+    private async Task<bool> TryAcquireSignupLimitsAsync(
+        IReadOnlyList<SignupLimit> limits, CancellationToken cancellationToken)
+    {
+        var taken = new List<(SignupLimit Limit, RateLimitDecision Decision)>();
+        foreach (var limit in limits)
+        {
+            var decision = await rateLimiter.AcquireAsync(limit.Key, limit.Limit, limit.Window, cancellationToken);
+            if (decision.Allowed)
+            {
+                taken.Add((limit, decision));
+                continue;
+            }
+
+            // Given back whatever the caller's token says, so a cancelled request spends nothing.
+            foreach (var (earlier, acquired) in taken)
+            {
+                await rateLimiter.RefundAsync(earlier.Key, acquired, CancellationToken.None);
+            }
+
+            // The count goes up by one for each attempt, so exactly one request in a window sees
+            // the count one past the ceiling. That request logs it, and no other does.
+            if (limit.Key == SignupRateLimitKeys.ServiceWide && decision.Count == limit.Limit + 1)
+            {
+                logger.LogServiceWideLimitReached(limit.Limit, limit.Window);
+            }
+
+            return false;
+        }
+
+        return true;
     }
 
     // A page follow token carries a name only when the widget still asks for one and a name was typed.

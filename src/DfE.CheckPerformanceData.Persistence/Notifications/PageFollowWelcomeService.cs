@@ -58,7 +58,6 @@ public sealed class PageFollowWelcomeService(
                     && p.Subscriber.ConfirmedAtUtc != null,
                 cancellationToken);
             if (!stillFollowing) return;
-// The welcome runs after the follow request has ended, so the person may have            // unfollowed since. A welcome for a page nobody on this address follows is dropped:            // nothing is sent, reserved or minted, and no email log row is written. This is the            // same test the outbox makes before it sends a page-change email (any confirmed row            // for the address that follows the page).            var stillFollowing = await dbContext.PageSubscriptions.AnyAsync(                p => p.PageNodeId == pageNodeId                    && p.Subscriber.EmailNormalised == subscriber.EmailNormalised                    && p.Subscriber.ConfirmedAtUtc != null,                cancellationToken);            if (!stillFollowing) return;
 
             // The sending switch is read again on each call. When it is off, no email goes and no
             // link is minted, so no live link points at an email that was never sent. The skip

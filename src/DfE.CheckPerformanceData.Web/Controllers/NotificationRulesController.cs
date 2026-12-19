@@ -3,6 +3,7 @@ using DfE.CheckPerformanceData.Application.CurrentUser;
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Web.Admin;
 using DfE.CheckPerformanceData.Web.Admin.Nav;
+using DfE.CheckPerformanceData.Web.Extensions;
 using DfE.CheckPerformanceData.Web.Models.Notifications;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Rendering;
@@ -22,8 +23,10 @@ public sealed class NotificationRulesController(
     private const string ErrorBannerKey = "NotificationRulesError";
 
     [HttpGet("/admin/notifications/rules")]
+    [RequiresNoStore]
     public async Task<IActionResult> Index(int page, CancellationToken cancellationToken)
     {
+        Response.NoStore();
         var pageSize = await settings.GetIntAsync(SettingKeys.CmsPageLength);
         var rows = await rules.GetPageAsync(page, pageSize, cancellationToken);
         return View(new NotificationRulesIndexViewModel
@@ -35,8 +38,10 @@ public sealed class NotificationRulesController(
     }
 
     [HttpGet("/admin/notifications/rules/new")]
+    [RequiresNoStore]
     public async Task<IActionResult> Create(CancellationToken cancellationToken)
     {
+        Response.NoStore();
         var (options, hasPublished) = await BuildTemplateOptionsAsync(currentKey: null, trigger: null, cancellationToken);
         var model = new NotificationRuleFormModel
         {
@@ -51,8 +56,11 @@ public sealed class NotificationRulesController(
 
     [HttpPost("/admin/notifications/rules/new")]
     [ValidateAntiForgeryToken]
+    [RequiresNoStore]
     public async Task<IActionResult> Create(NotificationRuleFormModel model, CancellationToken cancellationToken)
     {
+        // A refused save shows the form again, so the answer is not cached either.
+        Response.NoStore();
         var result = await rules.CreateAsync(ToInput(model), currentUser.UserId, cancellationToken);
         if (!result.Succeeded)
         {
@@ -69,8 +77,10 @@ public sealed class NotificationRulesController(
     }
 
     [HttpGet("/admin/notifications/rules/{id:guid}/edit")]
+    [RequiresNoStore]
     public async Task<IActionResult> Edit(Guid id, CancellationToken cancellationToken)
     {
+        Response.NoStore();
         var rule = await rules.GetAsync(id, cancellationToken);
         if (rule is null) return NotFound();
 
@@ -94,8 +104,11 @@ public sealed class NotificationRulesController(
 
     [HttpPost("/admin/notifications/rules/{id:guid}/edit")]
     [ValidateAntiForgeryToken]
+    [RequiresNoStore]
     public async Task<IActionResult> Edit(Guid id, NotificationRuleFormModel model, CancellationToken cancellationToken)
     {
+        // A refused save shows the form again, so the answer is not cached either.
+        Response.NoStore();
         NotificationRuleSaveResult result;
         try
         {

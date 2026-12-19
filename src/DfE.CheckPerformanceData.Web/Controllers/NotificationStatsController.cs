@@ -5,6 +5,7 @@ using DfE.CheckPerformanceData.Application.Notifications.Statistics;
 using DfE.CheckPerformanceData.Application.Notify;
 using DfE.CheckPerformanceData.Web.Admin;
 using DfE.CheckPerformanceData.Web.Admin.Nav;
+using DfE.CheckPerformanceData.Web.Extensions;
 using DfE.CheckPerformanceData.Web.Controllers.ViewModels;
 using DfE.CheckPerformanceData.Web.Models.Notifications;
 using Microsoft.AspNetCore.Mvc;
@@ -27,8 +28,10 @@ public sealed class NotificationStatsController(
     private const int StaleTableLimit = 20;
 
     [HttpGet("admin/notifications/stats")]
+    [RequiresNoStore]
     public async Task<IActionResult> Index(string? range, string? from, string? to, CancellationToken ct)
     {
+        Response.NoStore();
         var (window, now) = statsService.ResolveWindow(range, ParseDate(from), ParseDate(to));
 
         var tiles = await statsService.GetTilesAsync(ct);

@@ -120,28 +120,69 @@ public sealed class NoStoreDownloadSourceGuardTests
             + Environment.NewLine + string.Join(Environment.NewLine, unmarked));
     }
 
-    // Notification admin controllers whose pages each show a Notify key, a Notify id, or a
-    // person's email address or name. Every GET page on them must carry the marker, so a new page
-    // added to one of them cannot leave the shared cache open.
-    public static TheoryData<Type> NotificationAdminControllersWithPersonalData() => new(
-        typeof(NotifySettingsController),
-        typeof(SubscriberAdminController),
-        typeof(EmailLogController),
-        typeof(NotificationSuppressionsController),
-        typeof(PageFollowerAdminController));
+    // Every admin controller in the notifications area. A controller is in the area when its
+    // class-level [RequireAdminSection] names a tile of the Notifications group in the admin nav.
+    // Its pages show a Notify key or id, a person's email address or name, templates, settings or
+    // statistics, all behind sign-in. None of them may stay in a shared cache, so every GET action
+    // carries the marker, with no exemptions. A new controller in the area, or a new GET action on
+    // one, fails here until it is marked.
+    private static readonly HashSet<string> NotificationNavKeys = WebAssembly.GetTypes()
+        .Where(type => type is { IsClass: true, IsAbstract: false }
+            && typeof(DfE.CheckPerformanceData.Web.Admin.Nav.IAdminNavEntry).IsAssignableFrom(type)
+            && type.GetConstructor(Type.EmptyTypes) is not null)
+        .Select(type => (DfE.CheckPerformanceData.Web.Admin.Nav.IAdminNavEntry)Activator.CreateInstance(type)!)
+        .Where(entry => entry.ParentKey == DfE.CheckPerformanceData.Web.Admin.Nav.AdminNavKeys.NotificationsGroup)
+        .Select(entry => entry.Key)
+        .ToHashSet(StringComparer.Ordinal);
 
-    [Theory]
-    [MemberData(nameof(NotificationAdminControllersWithPersonalData))]
-    public void Every_get_page_of_a_notification_admin_controller_with_personal_data_is_marked(Type controller)
+    private static IReadOnlyList<Type> NotificationAdminControllers() => WebAssembly.GetTypes()
+        .Where(type => type is { IsClass: true, IsAbstract: false } && typeof(ControllerBase).IsAssignableFrom(type))
+        .Where(type => type.GetCustomAttribute<DfE.CheckPerformanceData.Web.Admin.RequireAdminSectionAttribute>(inherit: true)
+            is { SectionKey: { } key } && NotificationNavKeys.Contains(key))
+        .OrderBy(type => type.Name, StringComparer.Ordinal)
+        .ToList();
+
+    // An action answers GET when it says so, or when it names no HTTP method at all.
+    private static bool AnswersGet(MethodInfo method)
     {
-        var unmarked = controller
-            .GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
-            .Where(method => method.GetCustomAttribute<HttpGetAttribute>() is not null && !IsMarked(method))
+        var verbs = method.GetCustomAttributes<HttpMethodAttribute>(inherit: true).ToList();
+        return verbs.Count == 0
+            ? !method.IsSpecialName && !method.IsDefined(typeof(NonActionAttribute), inherit: true)
+                && typeof(IActionResult).IsAssignableFrom(UnwrapTask(method.ReturnType))
+            : verbs.Any(verb => verb.HttpMethods.Contains("GET", StringComparer.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public void The_notification_admin_controllers_are_found_by_their_nav_section()
+    {
+        var found = NotificationAdminControllers().Select(type => type.Name).ToList();
+
+        // Discovery must find at least these. More is fine: a new controller in the area joins the
+        // rule below by itself.
+        string[] expected =
+        [
+            nameof(EmailLogController), nameof(EmailTemplatesAdminController), nameof(EmailTemplateTestSendController),
+            nameof(MailingListAdminController), nameof(NotificationRulesController), nameof(NotificationSendsController),
+            nameof(NotificationStatsController), nameof(NotificationSuppressionsController), nameof(NotifySettingsController),
+            nameof(NotifyTestEmailController), nameof(PageFollowerAdminController), nameof(SubscriberAdminController),
+        ];
+        Assert.Empty(expected.Except(found));
+    }
+
+    [Fact]
+    public void Every_get_action_of_a_notification_admin_controller_is_marked()
+    {
+        var unmarked = NotificationAdminControllers()
+            .SelectMany(controller => controller
+                .GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
+                .Where(method => AnswersGet(method) && !IsMarked(method)))
             .Select(Describe)
+            .Order(StringComparer.Ordinal)
             .ToList();
 
         Assert.True(unmarked.Count == 0,
-            "A GET page that shows a key, an id or personal data must carry [RequiresNoStore]:"
+            "Every GET action of a notification admin controller must carry [RequiresNoStore] and call "
+            + "Response.NoStore() once:"
             + Environment.NewLine + string.Join(Environment.NewLine, unmarked));
     }
 
@@ -233,25 +274,9 @@ public sealed class NoStoreDownloadSourceGuardTests
             "edits template wording and placeholders; the preview uses made-up sample values",
         [$"{typeof(EmailTemplatesAdminController).FullName}.CancelSchedule"] =
             "edits template wording and placeholders; the preview uses made-up sample values",
-        [$"{typeof(EmailTemplatesAdminController).FullName}.ConfirmArchiveTemplate"] =
-            "edits template wording and placeholders; the preview uses made-up sample values",
-        [$"{typeof(EmailTemplatesAdminController).FullName}.ConfirmDelete"] =
-            "edits template wording and placeholders; the preview uses made-up sample values",
-        [$"{typeof(EmailTemplatesAdminController).FullName}.ConfirmRestoreTemplate"] =
-            "edits template wording and placeholders; the preview uses made-up sample values",
         [$"{typeof(EmailTemplatesAdminController).FullName}.Create"] =
             "edits template wording and placeholders; the preview uses made-up sample values",
         [$"{typeof(EmailTemplatesAdminController).FullName}.Delete"] =
-            "edits template wording and placeholders; the preview uses made-up sample values",
-        [$"{typeof(EmailTemplatesAdminController).FullName}.Details"] =
-            "edits template wording and placeholders; the preview uses made-up sample values",
-        [$"{typeof(EmailTemplatesAdminController).FullName}.Edit"] =
-            "edits template wording and placeholders; the preview uses made-up sample values",
-        [$"{typeof(EmailTemplatesAdminController).FullName}.Index"] =
-            "edits template wording and placeholders; the preview uses made-up sample values",
-        [$"{typeof(EmailTemplatesAdminController).FullName}.New"] =
-            "edits template wording and placeholders; the preview uses made-up sample values",
-        [$"{typeof(EmailTemplatesAdminController).FullName}.Preview"] =
             "edits template wording and placeholders; the preview uses made-up sample values",
         [$"{typeof(EmailTemplatesAdminController).FullName}.Publish"] =
             "edits template wording and placeholders; the preview uses made-up sample values",
@@ -265,21 +290,7 @@ public sealed class NoStoreDownloadSourceGuardTests
             "edits template wording and placeholders; the preview uses made-up sample values",
         [$"{typeof(EmailTemplatesAdminController).FullName}.SaveSchedule"] =
             "edits template wording and placeholders; the preview uses made-up sample values",
-        [$"{typeof(EmailTemplatesAdminController).FullName}.Schedule"] =
-            "edits template wording and placeholders; the preview uses made-up sample values",
-        [$"{typeof(EmailTemplatesAdminController).FullName}.Versions"] =
-            "edits template wording and placeholders; the preview uses made-up sample values",
-        [$"{typeof(MailingListAdminController).FullName}.ConfirmClose"] =
-            "shows list names and settings only; the member page is marked",
-        [$"{typeof(MailingListAdminController).FullName}.ConfirmDelete"] =
-            "shows list names and settings only; the member page is marked",
         [$"{typeof(MailingListAdminController).FullName}.Create"] =
-            "shows list names and settings only; the member page is marked",
-        [$"{typeof(MailingListAdminController).FullName}.Edit"] =
-            "shows list names and settings only; the member page is marked",
-        [$"{typeof(MailingListAdminController).FullName}.Index"] =
-            "shows list names and settings only; the member page is marked",
-        [$"{typeof(MailingListAdminController).FullName}.New"] =
             "shows list names and settings only; the member page is marked",
         [$"{typeof(MailingListAdminController).FullName}.Update"] =
             "shows list names and settings only; the member page is marked",
@@ -287,14 +298,6 @@ public sealed class NoStoreDownloadSourceGuardTests
             "shows message counts and a flag for whether an address exists, never the address",
         [$"{typeof(MessagesController).FullName}.Index"] =
             "shows message counts and a flag for whether an address exists, never the address",
-        [$"{typeof(NotificationRulesController).FullName}.Create"] =
-            "shows rule names and settings only",
-        [$"{typeof(NotificationRulesController).FullName}.Edit"] =
-            "shows rule names and settings only",
-        [$"{typeof(NotificationRulesController).FullName}.Index"] =
-            "shows rule names and settings only",
-        [$"{typeof(NotificationStatsController).FullName}.Index"] =
-            "shows aggregate counts only",
         [$"{typeof(PageTreeAdminController).FullName}.Create"] =
             "edits the page tree and its content; the follower tab and the notify pages are marked",
         [$"{typeof(PageTreeAdminController).FullName}.DeleteConfirm"] =

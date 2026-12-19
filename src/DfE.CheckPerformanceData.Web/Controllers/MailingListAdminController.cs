@@ -40,8 +40,10 @@ public sealed class MailingListAdminController(
         $"A list with the key '{key}' already exists. Keys cannot be reused, even by a closed list.";
 
     [HttpGet("/admin/notifications/lists")]
+    [RequiresNoStore]
     public async Task<IActionResult> Index(string? q, bool closed, int page, CancellationToken cancellationToken)
     {
+        Response.NoStore();
         var query = string.IsNullOrWhiteSpace(q) ? null : q.Trim();
         var pageSize = await settings.GetIntAsync(SettingKeys.CmsPageLength);
         var result = await lists.GetIndexAsync(query, closed, page, pageSize, cancellationToken);
@@ -58,7 +60,12 @@ public sealed class MailingListAdminController(
     }
 
     [HttpGet("/admin/notifications/lists/new")]
-    public IActionResult New() => View("Edit", new MailingListFormViewModel { IsNew = true });
+    [RequiresNoStore]
+    public IActionResult New()
+    {
+        Response.NoStore();
+        return View("Edit", new MailingListFormViewModel { IsNew = true });
+    }
 
     [HttpPost("/admin/notifications/lists/new")]
     [ValidateAntiForgeryToken]
@@ -144,8 +151,10 @@ public sealed class MailingListAdminController(
     }
 
     [HttpGet("/admin/notifications/lists/{key}/edit")]
+    [RequiresNoStore]
     public async Task<IActionResult> Edit([FromRoute] string key, CancellationToken cancellationToken)
     {
+        Response.NoStore();
         var summary = await lists.GetByKeyAsync(key, cancellationToken);
         if (summary is null) return NotFound();
 
@@ -218,8 +227,10 @@ public sealed class MailingListAdminController(
     }
 
     [HttpGet("/admin/notifications/lists/{key}/close")]
+    [RequiresNoStore]
     public async Task<IActionResult> ConfirmClose([FromRoute] string key, CancellationToken cancellationToken)
     {
+        Response.NoStore();
         var summary = await lists.GetByKeyAsync(key, cancellationToken);
         if (summary is null) return NotFound();
         if (!summary.IsActive) return Redirect($"/admin/notifications/lists/{summary.Key}");
@@ -257,8 +268,10 @@ public sealed class MailingListAdminController(
     }
 
     [HttpGet("/admin/notifications/lists/{key}/delete")]
+    [RequiresNoStore]
     public async Task<IActionResult> ConfirmDelete([FromRoute] string key, CancellationToken cancellationToken)
     {
+        Response.NoStore();
         var summary = await lists.GetByKeyAsync(key, cancellationToken);
         if (summary is null) return NotFound();
 

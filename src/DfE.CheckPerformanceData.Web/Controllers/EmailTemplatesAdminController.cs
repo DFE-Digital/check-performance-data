@@ -27,8 +27,10 @@ public sealed class EmailTemplatesAdminController(
     private const string ResultBannerKey = "EmailTemplateResult";
 
     [HttpGet("/admin/notifications/templates")]
+    [RequiresNoStore]
     public async Task<IActionResult> Index(string? show, int page, CancellationToken cancellationToken)
     {
+        Response.NoStore();
         var filter = TemplateListFilters.Parse(show);
         var pageSize = await settings.GetIntAsync(SettingKeys.CmsPageLength);
         var rows = await templates.GetListAsync(filter, page, pageSize, cancellationToken);
@@ -36,8 +38,12 @@ public sealed class EmailTemplatesAdminController(
     }
 
     [HttpGet("/admin/notifications/templates/new")]
-    public IActionResult New() =>
-        View(new EmailTemplateCreateViewModel { Triggers = EmailTemplateCatalogue.Triggers });
+    [RequiresNoStore]
+    public IActionResult New()
+    {
+        Response.NoStore();
+        return View(new EmailTemplateCreateViewModel { Triggers = EmailTemplateCatalogue.Triggers });
+    }
 
     [HttpPost("/admin/notifications/templates/new")]
     [ValidateAntiForgeryToken]
@@ -65,8 +71,10 @@ public sealed class EmailTemplatesAdminController(
     }
 
     [HttpGet("/admin/notifications/templates/{id:guid}")]
+    [RequiresNoStore]
     public async Task<IActionResult> Edit(Guid id, CancellationToken cancellationToken)
     {
+        Response.NoStore();
         var detail = await templates.GetDetailAsync(id, cancellationToken);
         if (detail is null) return NotFound();
 
@@ -180,8 +188,10 @@ public sealed class EmailTemplatesAdminController(
     }
 
     [HttpGet("/admin/notifications/templates/{id:guid}/details")]
+    [RequiresNoStore]
     public async Task<IActionResult> Details(Guid id, CancellationToken cancellationToken)
     {
+        Response.NoStore();
         if (await RefuseIfArchivedAsync(id, cancellationToken) is { } archived) return archived;
         var detail = await templates.GetDetailAsync(id, cancellationToken);
         if (detail is null) return NotFound();
@@ -230,9 +240,11 @@ public sealed class EmailTemplatesAdminController(
     }
 
     [HttpGet("/admin/notifications/templates/{id:guid}/versions")]
+    [RequiresNoStore]
     public async Task<IActionResult> Versions(
         Guid id, int versionsPage, int historyPage, CancellationToken cancellationToken)
     {
+        Response.NoStore();
         var detail = await templates.GetDetailAsync(id, cancellationToken);
         if (detail is null) return NotFound();
 
@@ -253,8 +265,10 @@ public sealed class EmailTemplatesAdminController(
     }
 
     [HttpGet("/admin/notifications/templates/{id:guid}/versions/{version:int}/preview")]
+    [RequiresNoStore]
     public async Task<IActionResult> Preview(Guid id, int version, CancellationToken cancellationToken)
     {
+        Response.NoStore();
         var detail = await templates.GetDetailAsync(id, cancellationToken);
         if (detail is null) return NotFound();
 
@@ -285,9 +299,11 @@ public sealed class EmailTemplatesAdminController(
     }
 
     [HttpGet("/admin/notifications/templates/{id:guid}/versions/{version:int}/schedule")]
+    [RequiresNoStore]
     [RequireAdminSection(AdminNavKeys.NotificationTemplatePublish)]
     public async Task<IActionResult> Schedule(Guid id, int version, CancellationToken cancellationToken)
     {
+        Response.NoStore();
         if (await RefuseIfArchivedAsync(id, cancellationToken) is { } archived) return archived;
         var detail = await templates.GetDetailAsync(id, cancellationToken);
         if (detail is null) return NotFound();
@@ -396,9 +412,11 @@ public sealed class EmailTemplatesAdminController(
     }
 
     [HttpGet("/admin/notifications/templates/{id:guid}/versions/{version:int}/delete")]
+    [RequiresNoStore]
     [RequireAdminSection(AdminNavKeys.NotificationTemplatePublish)]
     public async Task<IActionResult> ConfirmDelete(Guid id, int version, CancellationToken cancellationToken)
     {
+        Response.NoStore();
         if (await RefuseIfArchivedAsync(id, cancellationToken) is { } archived) return archived;
         var detail = await templates.GetDetailAsync(id, cancellationToken);
         if (detail is null) return NotFound();
@@ -444,9 +462,11 @@ public sealed class EmailTemplatesAdminController(
     // Archiving a whole template. The page's button and reasons come from the same check the POST
     // re-runs, so what the page offers can never be more than the server will do.
     [HttpGet("/admin/notifications/templates/{id:guid}/archive")]
+    [RequiresNoStore]
     [RequireAdminSection(AdminNavKeys.NotificationTemplatePublish)]
     public async Task<IActionResult> ConfirmArchiveTemplate(Guid id, CancellationToken cancellationToken)
     {
+        Response.NoStore();
         if (await RefuseIfArchivedAsync(id, cancellationToken) is { } archived) return archived;
         var check = await templates.CheckTemplateArchiveAsync(id, cancellationToken);
         if (check.Status == TemplateArchiveStatus.NotFound) return NotFound();
@@ -488,9 +508,11 @@ public sealed class EmailTemplatesAdminController(
     // Restoring an archived template. It is never blocked, so there is no check to show: the page only
     // asks for confirmation. A template that is already active has nothing to confirm.
     [HttpGet("/admin/notifications/templates/{id:guid}/restore")]
+    [RequiresNoStore]
     [RequireAdminSection(AdminNavKeys.NotificationTemplatePublish)]
     public async Task<IActionResult> ConfirmRestoreTemplate(Guid id, CancellationToken cancellationToken)
     {
+        Response.NoStore();
         var detail = await templates.GetDetailAsync(id, cancellationToken);
         if (detail is null) return NotFound();
         if (!detail.Summary.IsArchived) return Redirect($"/admin/notifications/templates/{id}");

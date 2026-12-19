@@ -7,9 +7,9 @@ using Microsoft.EntityFrameworkCore;
 namespace DfE.CheckPerformanceData.Persistence.Notifications;
 
 /// <summary>
-/// The checks a resend from the email log must pass, in order: the address is not suppressed, a
-/// page email goes only to a person who still follows that page, and the admin has allowance left
-/// under the test-send limits. A resend lets an admin choose the email, so it shares the test-send
+/// The checks a resend from the email log must pass, in order: the address is not suppressed, an
+/// email from the outbox goes only to a person who still wants it (as the outbox decides before it
+/// sends), and the admin has allowance left under the test-send limits. A resend lets an admin choose the email, so it shares the test-send
 /// limiter keys: switching between the forms cannot double anybody's allowance.
 /// </summary>
 public sealed class EmailResendGuard(
@@ -27,9 +27,9 @@ public sealed class EmailResendGuard(
             return "This address is suppressed, so nothing can be sent to it.";
         }
 
-        if (await PageOfAsync(entry, ct) is { } pageId && !await FollowsAsync(address, pageId, ct))
+        if (await NoLongerWantedAsync(entry, address, ct) is { } unwanted)
         {
-            return "This person no longer follows the page this email is about.";
+            return unwanted;
         }
 
         if (await SendStillHoldsAddressAsync(entry, address, ct))
@@ -88,19 +88,63 @@ public sealed class EmailResendGuard(
         }, ct);
     }
 
-    // The page a row is about: the send it came from (a page-change email carries the send id as
-    // its client reference). Null for an email about no page. The log masks the token in an
-    // unsubscribe link, so the link cannot name the page. IEmailLinkRenewer finds the page of a
-    // welcome email, and refuses it when the person no longer follows that page.
-    private async Task<Guid?> PageOfAsync(EmailLogEntryView entry, CancellationToken ct)
+    // An email from the outbox carries its send id as its client reference. The send's kind says
+    // who still wants the email, by the rule the outbox uses before it sends:
+    //   - a list welcome: a confirmed row on the address is on the list, and the list is not deleted;
+    //   - a daily or weekly summary: a confirmed row on the address still follows a page of this
+    //     summary, and still gets summaries at this frequency;
+    //   - a page-change email: a confirmed row on the address follows the page.
+    // Null when the row names no send, or the send is gone. The log masks the token in an
+    // unsubscribe link, so the link cannot name the page or list. IEmailLinkRenewer finds the
+    // page of a welcome email or a confirmation's sign-up, and refuses one that is no longer wanted.
+    private async Task<string?> NoLongerWantedAsync(EmailLogEntryView entry, string address, CancellationToken ct)
     {
         if (!Guid.TryParse(entry.ClientReference, out var sendId)) return null;
 
-        return await dbContext.NotificationSends.AsNoTracking()
+        var send = await dbContext.NotificationSends.AsNoTracking()
             .Where(s => s.Id == sendId)
-            .Select(s => s.PageNodeId)
+            .Select(s => new { s.Kind, s.PageNodeId, s.MailingListId })
             .FirstOrDefaultAsync(ct);
+        if (send is null) return null;
+
+        if (send.MailingListId is { } listId)
+        {
+            return await OnListAsync(address, listId, ct)
+                ? null
+                : "This person is no longer on the mailing list this email is about.";
+        }
+
+        if (NotificationSendKinds.SummaryCadence(send.Kind) is { } cadence)
+        {
+            return await StillGetsSummaryAsync(address, sendId, cadence, ct)
+                ? null
+                : $"This person no longer gets a {cadence.ToLowerInvariant()} summary of the pages in this email.";
+        }
+
+        if (send.PageNodeId is { } pageId && !await FollowsAsync(address, pageId, ct))
+        {
+            return "This person no longer follows the page this email is about.";
+        }
+
+        return null;
     }
+
+    // The list is read through its soft-delete filter: a deleted list has no email to send.
+    private async Task<bool> OnListAsync(string address, Guid listId, CancellationToken ct) =>
+        await dbContext.MailingLists.AsNoTracking().AnyAsync(l => l.Id == listId, ct)
+        && await dbContext.ListSubscriptions.AsNoTracking()
+            .Where(m => m.MailingListId == listId)
+            .AnyAsync(StillSubscribed.ListMemberOn(address), ct);
+
+    // The summary's page changes stay on the follows that wanted them, and an unfollow deletes
+    // them, as the outbox reads them when it builds the summary. A follow of a confirmed row on
+    // the address must still hold one of them, and that row must still get summaries this often.
+    private Task<bool> StillGetsSummaryAsync(string address, Guid sendId, string cadence, CancellationToken ct) =>
+        dbContext.NotificationDigestItems.AsNoTracking()
+            .Where(i => i.DigestRecipient != null && i.DigestRecipient.NotificationSendId == sendId)
+            .Select(i => i.PageSubscription)
+            .Where(StillSubscribed.PageFollowOn(address))
+            .AnyAsync(p => p.Subscriber.DigestCadence == cadence, ct);
 
     // A log row whose client reference is a send id came from that send. While the send's own row
     // for this address is Pending, Sending or Sent, the outbox owns the email, so a resend would

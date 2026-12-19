@@ -239,8 +239,14 @@ A resend never sends a masked link. A resend is refused when:
   service does not send it through a different key. After an editor publishes the CMS template, a
   resend uses that template instead;
 - the address is suppressed;
-- the email is about a page, and the person no longer follows that page. This includes a welcome
-  email;
+- the person no longer wants the email, by the rule the first send used. A confirmed subscriber
+  row on the address must still hold what the email is about. An unconfirmed row does not count:
+  - a page-change email or a welcome email: the row follows the page;
+  - a mailing list welcome: the row is on the list, and the list is not deleted. A closed list
+    keeps its members, so a closed list does not stop a resend;
+  - a daily or weekly summary: the row still follows a page of the summary, and still gets
+    summaries at that frequency. A person who changed to another frequency, or to an email for
+    each change, does not get the old summary again;
 - the email came from a send, and the outbox still holds the row for that address as Pending,
   Sending or Sent. A resend would deliver the email twice. A Failed or Skipped row can be resent;
 - the admin is over the test-send rate limits. A resend shares these limits with the two test-send

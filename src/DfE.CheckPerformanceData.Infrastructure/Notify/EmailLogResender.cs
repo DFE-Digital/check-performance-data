@@ -8,8 +8,9 @@ namespace DfE.CheckPerformanceData.Infrastructure.Notify;
 // Sends a row of the email log again through the sender that owns that kind of email, so the new
 // attempt uses today's channel and template ids and is recorded by the same code that records a
 // first send. Nothing here writes a log row itself: the senders do. Before anything is sent, the
-// guard checks suppression, the page follow and the rate limits, and the original row is claimed,
-// so a double click sends one email.
+// guard checks suppression, that the person still wants the email (the page follow, the list
+// membership or the summary frequency) and the rate limits, and the original row is claimed, so a
+// double click sends one email.
 public sealed class EmailLogResender(
     IEmailLog log, INotificationMailer mailer, INotifyService journey, IEmailResendGuard guard,
     IEmailLinkRenewer links, ILogger<EmailLogResender>? logger = null) : IEmailLogResender

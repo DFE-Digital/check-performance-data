@@ -18,6 +18,7 @@ public sealed class EmailResendGuardTests(PostgresFixture fixture) : IAsyncLifet
     private readonly Guid _pageId = Guid.NewGuid();
     private readonly List<Guid> _subscriberIds = [];
     private readonly List<Guid> _sendIds = [];
+    private readonly List<Guid> _listIds = [];
     private readonly IRateLimiter _rateLimiter = Substitute.For<IRateLimiter>();
     private readonly IRecipientHasher _hasher = Substitute.For<IRecipientHasher>();
     private readonly ICurrentUserService _currentUser = Substitute.For<ICurrentUserService>();
@@ -45,6 +46,8 @@ public sealed class EmailResendGuardTests(PostgresFixture fixture) : IAsyncLifet
         await ctx.NotificationSends.Where(s => _sendIds.Contains(s.Id)).ExecuteDeleteAsync();
         await ctx.SubscriberTokens.Where(t => _subscriberIds.Contains(t.SubscriberId)).ExecuteDeleteAsync();
         await ctx.PageSubscriptions.Where(s => _subscriberIds.Contains(s.SubscriberId)).ExecuteDeleteAsync();
+        await ctx.ListSubscriptions.IgnoreQueryFilters().Where(s => _subscriberIds.Contains(s.SubscriberId)).ExecuteDeleteAsync();
+        await ctx.MailingLists.IgnoreQueryFilters().Where(l => _listIds.Contains(l.Id)).ExecuteDeleteAsync();
         await ctx.Subscribers.Where(s => _subscriberIds.Contains(s.Id)).ExecuteDeleteAsync();
         await ctx.PageNodes.IgnoreQueryFilters().Where(p => p.Id == _pageId).ExecuteDeleteAsync();
     }
@@ -148,6 +151,191 @@ public sealed class EmailResendGuardTests(PostgresFixture fixture) : IAsyncLifet
         await using var ctx = fixture.CreateContext();
 
         Assert.Null(await Sut(ctx).RefuseAsync(Entry(email, clientReference: sendId.ToString())));
+    }
+
+    // A list welcome names its list, and no page.
+    private async Task<(Guid ListId, Guid SendId)> AddListWelcomeAsync(Guid? memberId)
+    {
+        var listId = Guid.NewGuid();
+        _listIds.Add(listId);
+        var sendId = Guid.NewGuid();
+        _sendIds.Add(sendId);
+        await using var ctx = fixture.CreateContext();
+        ctx.MailingLists.Add(new MailingList
+        {
+            Id = listId, Key = $"rg-{listId:N}"[..16], Name = "Resend list", IsActive = true,
+            CreatedAtUtc = DateTime.UtcNow
+        });
+        if (memberId is { } id)
+        {
+            ctx.ListSubscriptions.Add(new ListSubscription
+            {
+                Id = Guid.NewGuid(), SubscriberId = id, MailingListId = listId, CreatedAtUtc = DateTime.UtcNow
+            });
+        }
+        ctx.NotificationSends.Add(new NotificationSend
+        {
+            Id = sendId, Kind = NotificationSendKinds.ListWelcome, MailingListId = listId, Subject = "Joined",
+            CreatedAtUtc = DateTime.UtcNow, RecipientCount = 1
+        });
+        await ctx.SaveChangesAsync();
+        return (listId, sendId);
+    }
+
+    [Fact]
+    public async Task AListWelcome_ToAPersonWhoLeftTheList_IsRefused()
+    {
+        var email = NewAddress();
+        await AddSubscriberAsync(email, follows: false);
+        var (_, sendId) = await AddListWelcomeAsync(memberId: null);
+        await using var ctx = fixture.CreateContext();
+
+        var refusal = await Sut(ctx).RefuseAsync(Entry(email, clientReference: sendId.ToString()));
+
+        Assert.Contains("no longer on the mailing list", refusal);
+    }
+
+    [Fact]
+    public async Task AListWelcome_ToAnUnconfirmedMember_IsRefused()
+    {
+        var email = NewAddress();
+        var subscriberId = await AddSubscriberAsync(email, follows: false, confirmed: false);
+        var (_, sendId) = await AddListWelcomeAsync(subscriberId);
+        await using var ctx = fixture.CreateContext();
+
+        var refusal = await Sut(ctx).RefuseAsync(Entry(email, clientReference: sendId.ToString()));
+
+        Assert.Contains("no longer on the mailing list", refusal);
+    }
+
+    [Fact]
+    public async Task AListWelcome_ForADeletedList_IsRefused()
+    {
+        var email = NewAddress();
+        var subscriberId = await AddSubscriberAsync(email, follows: false);
+        var (listId, sendId) = await AddListWelcomeAsync(subscriberId);
+        await using var ctx = fixture.CreateContext();
+        await ctx.MailingLists.Where(l => l.Id == listId)
+            .ExecuteUpdateAsync(set => set.SetProperty(l => l.DeletedAtUtc, DateTime.UtcNow));
+
+        var refusal = await Sut(ctx).RefuseAsync(Entry(email, clientReference: sendId.ToString()));
+
+        Assert.Contains("no longer on the mailing list", refusal);
+    }
+
+    [Fact]
+    public async Task AListWelcome_ToAMember_IsAllowed()
+    {
+        var email = NewAddress();
+        var subscriberId = await AddSubscriberAsync(email, follows: false);
+        var (_, sendId) = await AddListWelcomeAsync(subscriberId);
+        await using var ctx = fixture.CreateContext();
+
+        Assert.Null(await Sut(ctx).RefuseAsync(Entry(email, clientReference: sendId.ToString())));
+    }
+
+    // A summary names no page. Its row for the address holds the page changes it gathered, each on
+    // the follow that wanted it, as the summary job leaves them.
+    private async Task<Guid> AddDigestAsync(Guid subscriberId, string kind)
+    {
+        var digestId = Guid.NewGuid();
+        var changeId = Guid.NewGuid();
+        _sendIds.Add(digestId);
+        _sendIds.Add(changeId);
+        var recipientId = Guid.NewGuid();
+        await using var ctx = fixture.CreateContext();
+        var followId = await ctx.PageSubscriptions
+            .Where(p => p.SubscriberId == subscriberId && p.PageNodeId == _pageId)
+            .Select(p => p.Id).SingleAsync();
+        ctx.NotificationSends.Add(new NotificationSend
+        {
+            Id = changeId, Kind = NotificationSendKinds.PageChanged, PageNodeId = _pageId, Subject = "Changed",
+            CreatedAtUtc = DateTime.UtcNow, RecipientCount = 1
+        });
+        ctx.NotificationSends.Add(new NotificationSend
+        {
+            Id = digestId, Kind = kind, Subject = "Summary", CreatedAtUtc = DateTime.UtcNow, RecipientCount = 1
+        });
+        ctx.NotificationSendRecipients.Add(new NotificationSendRecipient
+        {
+            Id = recipientId, NotificationSendId = digestId, SubscriberId = subscriberId, Status = "Failed",
+            CreatedAtUtc = DateTime.UtcNow
+        });
+        ctx.NotificationDigestItems.Add(new NotificationDigestItem
+        {
+            Id = Guid.NewGuid(), NotificationSendId = changeId, PageSubscriptionId = followId,
+            DigestRecipientId = recipientId, CreatedAtUtc = DateTime.UtcNow
+        });
+        await ctx.SaveChangesAsync();
+        return digestId;
+    }
+
+    private async Task SetCadenceAsync(Guid subscriberId, string cadence)
+    {
+        await using var ctx = fixture.CreateContext();
+        await ctx.Subscribers.Where(s => s.Id == subscriberId)
+            .ExecuteUpdateAsync(set => set.SetProperty(s => s.DigestCadence, cadence));
+    }
+
+    [Theory]
+    [InlineData(NotificationSendKinds.DailyDigest, DigestCadence.Daily)]
+    [InlineData(NotificationSendKinds.WeeklyDigest, DigestCadence.Weekly)]
+    public async Task ASummary_ToAPersonWhoStillGetsIt_IsAllowed(string kind, string cadence)
+    {
+        var email = NewAddress();
+        var subscriberId = await AddSubscriberAsync(email, follows: true);
+        await SetCadenceAsync(subscriberId, cadence);
+        var digestId = await AddDigestAsync(subscriberId, kind);
+        await using var ctx = fixture.CreateContext();
+
+        Assert.Null(await Sut(ctx).RefuseAsync(Entry(email, clientReference: digestId.ToString())));
+    }
+
+    [Theory]
+    [InlineData(NotificationSendKinds.DailyDigest, DigestCadence.Immediate)]
+    [InlineData(NotificationSendKinds.DailyDigest, DigestCadence.Weekly)]
+    [InlineData(NotificationSendKinds.WeeklyDigest, DigestCadence.Daily)]
+    public async Task ASummary_ToAPersonWhoChangedHowOftenTheyGetEmails_IsRefused(string kind, string now)
+    {
+        var email = NewAddress();
+        var subscriberId = await AddSubscriberAsync(email, follows: true);
+        await SetCadenceAsync(subscriberId, kind == NotificationSendKinds.DailyDigest ? DigestCadence.Daily : DigestCadence.Weekly);
+        var digestId = await AddDigestAsync(subscriberId, kind);
+        await SetCadenceAsync(subscriberId, now);
+        await using var ctx = fixture.CreateContext();
+
+        var refusal = await Sut(ctx).RefuseAsync(Entry(email, clientReference: digestId.ToString()));
+
+        Assert.Contains("no longer gets", refusal);
+    }
+
+    [Fact]
+    public async Task ASummary_ToAPersonWhoStoppedFollowingItsPages_IsRefused()
+    {
+        var email = NewAddress();
+        var subscriberId = await AddSubscriberAsync(email, follows: true);
+        await SetCadenceAsync(subscriberId, DigestCadence.Daily);
+        var digestId = await AddDigestAsync(subscriberId, NotificationSendKinds.DailyDigest);
+        await using var ctx = fixture.CreateContext();
+        await ctx.PageSubscriptions.Where(p => p.SubscriberId == subscriberId).ExecuteDeleteAsync();
+
+        var refusal = await Sut(ctx).RefuseAsync(Entry(email, clientReference: digestId.ToString()));
+
+        Assert.Contains("no longer gets", refusal);
+    }
+
+    [Fact]
+    public async Task ASummary_ToAnUnconfirmedSubscriber_IsRefused()
+    {
+        var email = NewAddress();
+        var subscriberId = await AddSubscriberAsync(email, follows: true, confirmed: false);
+        await SetCadenceAsync(subscriberId, DigestCadence.Daily);
+        var digestId = await AddDigestAsync(subscriberId, NotificationSendKinds.DailyDigest);
+        await using var ctx = fixture.CreateContext();
+
+        var refusal = await Sut(ctx).RefuseAsync(Entry(email, clientReference: digestId.ToString()));
+
+        Assert.Contains("no longer gets", refusal);
     }
 
     private async Task AddRecipientAsync(Guid sendId, Guid subscriberId, string status)

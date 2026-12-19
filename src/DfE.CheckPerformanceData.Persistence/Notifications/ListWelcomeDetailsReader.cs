@@ -22,8 +22,8 @@ public sealed class ListWelcomeDetailsReader(IPortalDbContext dbContext) : IList
         if (email is null) return null;
 
         var membership = await dbContext.ListSubscriptions
-            .Where(s => s.MailingListId == mailingListId && s.Subscriber.EmailNormalised == email
-                     && s.Subscriber.ConfirmedAtUtc != null)
+            .Where(s => s.MailingListId == mailingListId)
+            .Where(StillSubscribed.ListMemberOn(email))
             .OrderByDescending(s => s.SubscriberId == subscriberId)
             .Select(s => new { Own = s.SubscriberId == subscriberId, s.FirstName, s.LastName })
             .FirstOrDefaultAsync(cancellationToken);

@@ -1,18 +1,5 @@
 namespace DfE.CheckPerformanceData.Application.Notifications;
 
-/// <summary>One template a rule form may offer. <see cref="Trigger"/> is set only when the form
-/// groups templates by trigger (a new rule, whose trigger is not fixed yet).</summary>
-public sealed record RuleTemplateChoice(string Key, string Label, string? Trigger);
-
-public sealed record RuleTemplateChoices(IReadOnlyList<RuleTemplateChoice> Choices, bool HasPublished);
-
-/// <summary>One mailing list a rule form may offer. A rule can outlive its list; the stored key is
-/// then kept as a deleted choice so the form keeps it selected.</summary>
-public sealed record RuleListChoice(string Key, string Label, bool Deleted);
-
-/// <summary>A mailing list's key and name, without its member counts.</summary>
-public sealed record MailingListName(string Key, string Name);
-
 /// <summary>Which templates and lists a rule form offers.</summary>
 public static class NotificationRuleChoices
 {

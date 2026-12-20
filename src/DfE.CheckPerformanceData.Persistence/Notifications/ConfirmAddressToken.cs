@@ -14,11 +14,13 @@ internal static class ConfirmAddressToken
     /// A new <see cref="SubscriberTokenScope.ConfirmAddress"/> token for the subscriber and the list
     /// or page. It expires after <paramref name="lifetime"/>. It keeps the names that the person
     /// typed with the request, so the confirm page can show them. Other confirm tokens stay live.
+    /// The token records <paramref name="emailNormalised"/>, the address the email goes to, so a
+    /// row that moved before this ran cannot put its new address on a link mailed to the old one.
     /// </summary>
     public static async Task<string> MintAsync(
         IPortalDbContext dbContext, ISubscriberTokenService tokens, DateTime now, TimeSpan lifetime,
         Guid subscriberId, Guid? mailingListId, Guid? pageNodeId, SubscriberNames names,
-        CancellationToken cancellationToken, Guid? sourcePageNodeId = null)
+        CancellationToken cancellationToken, Guid? sourcePageNodeId = null, string? emailNormalised = null)
     {
         // One insert, complete. Names ride on the token, not the subscriber row, until the click
         // proves the address. See the comment on the pending columns of the SubscriberToken entity.
@@ -26,7 +28,7 @@ internal static class ConfirmAddressToken
         // between them, and the purge would never select it.
         return await tokens.MintAsync(
             subscriberId, SubscriberTokenScope.ConfirmAddress,
-            pageNodeId: pageNodeId, mailingListId: mailingListId,
+            pageNodeId: pageNodeId, mailingListId: mailingListId, emailNormalised: emailNormalised,
             confirm: new PendingConfirmDetails(now.Add(lifetime), names, sourcePageNodeId),
             cancellationToken: cancellationToken);
     }

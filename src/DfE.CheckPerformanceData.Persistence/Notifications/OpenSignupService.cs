@@ -426,7 +426,7 @@ public sealed class OpenSignupService(
             return await ConfirmAddressToken.MintAsync(
                 dbContext, tokens, Now, _abuse.ConfirmationLifetime, subscriberId,
                 target.MailingListId, target.PageNodeId, validatedNames, cancellationToken,
-                target.SourcePageNodeId);
+                target.SourcePageNodeId, normalised);
         }, cancellationToken);
         if (token is null) return OpenSignupOutcome.Accepted;
 

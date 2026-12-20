@@ -144,7 +144,9 @@ public sealed partial class EmailLinkRenewer(
 
     // The sign-up a confirmation email was sent for: the target of the confirm token that the first
     // send minted.
-    private sealed record Signup(Guid SourceTokenId, Guid SubscriberId, Guid? MailingListId, Guid? PageNodeId, Guid? SourcePageNodeId);
+    // Address is the one the email went to, which the new link records.
+    private sealed record Signup(
+        Guid SourceTokenId, Guid SubscriberId, Guid? MailingListId, Guid? PageNodeId, Guid? SourcePageNodeId, string Address);
 
     private sealed record Plan(string? Refusal, Follower? Follower = null, Signup? Signup = null);
 
@@ -226,7 +228,7 @@ public sealed partial class EmailLinkRenewer(
 
         return new Plan(null, Signup: new Signup(
             tokenId,
-            source.SubscriberId, source.MailingListId, source.PageNodeId, source.PendingSourcePageNodeId));
+            source.SubscriberId, source.MailingListId, source.PageNodeId, source.PendingSourcePageNodeId, address));
     }
 
     // A welcome email is sent when a follow starts, so that follow names the subscriber and the page.
@@ -358,7 +360,7 @@ public sealed partial class EmailLinkRenewer(
             return await ConfirmAddressToken.MintAsync(
                 dbContext, tokens, _clock.GetUtcNow().UtcDateTime, abuse.Value.ConfirmationLifetime,
                 signup.SubscriberId, signup.MailingListId, signup.PageNodeId, names, ct,
-                signup.SourcePageNodeId);
+                signup.SourcePageNodeId, signup.Address);
         }, ct);
 
     // Only the links that the renewal added: a link the stored row already held is not this

@@ -99,6 +99,34 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
             SubscriberNames.None, CancellationToken.None);
     }
 
+    // The link records the address its email goes to, not whatever the row says when it is made.
+    // A row that moves between the request's read and its lock would otherwise stamp the new
+    // address on a link mailed to the old one, and the old mailbox could confirm the moved row.
+    [Fact]
+    public async Task AConfirmLink_RecordsTheAddressItIsMailedTo_NotTheRowsCurrentOne()
+    {
+        var mailed = NewAddress();
+        await using (var request = fixture.CreateContext())
+        {
+            await Sut(request).RequestAsync(mailed, _listKey, NewClient());
+        }
+        var movedTo = NewAddress();
+        await using (var move = fixture.CreateContext())
+        {
+            await move.Subscribers.Where(s => s.EmailNormalised == mailed)
+                .ExecuteUpdateAsync(set => set.SetProperty(s => s.EmailNormalised, movedTo));
+        }
+
+        await using var ctx = fixture.CreateContext();
+        var subscriberId = (await ctx.Subscribers.SingleAsync(s => s.EmailNormalised == movedTo)).Id;
+        var token = await ConfirmAddressToken.MintAsync(
+            ctx, new SubscriberTokenService(ctx, new Fixtures.StubSettingService()), DateTime.UtcNow, TimeSpan.FromDays(7),
+            subscriberId, _listId, null, SubscriberNames.None, CancellationToken.None, emailNormalised: mailed);
+
+        var hash = SubscriberTokenService.HashForLookup(token);
+        Assert.Equal(mailed, await ctx.SubscriberTokens.Where(t => t.TokenHash == hash).Select(t => t.EmailNormalised).SingleAsync());
+    }
+
     // ── Nothing joins before the link is clicked ────────────────────────────
 
     [Fact]

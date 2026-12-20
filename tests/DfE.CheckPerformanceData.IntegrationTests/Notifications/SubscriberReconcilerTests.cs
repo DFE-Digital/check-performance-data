@@ -319,14 +319,14 @@ public sealed class SubscriberReconcilerTests(PostgresFixture fixture) : IAsyncL
     }
 
     private async Task<Guid> SendRecipientWithStatusAsync(
-        Guid sendId, Guid subscriberId, string status, string? skipReason = null)
+        Guid sendId, Guid subscriberId, string status, string? skipReason = null, string? sentToEmail = null)
     {
         var id = Guid.NewGuid();
         await using var ctx = fixture.CreateContext();
         ctx.NotificationSendRecipients.Add(new NotificationSendRecipient
         {
             Id = id, NotificationSendId = sendId, SubscriberId = subscriberId,
-            Status = status, SkipReason = skipReason, CreatedAtUtc = DateTime.UtcNow,
+            Status = status, SkipReason = skipReason, SentToEmail = sentToEmail, CreatedAtUtc = DateTime.UtcNow,
             SentAtUtc = status == "Sent" ? DateTime.UtcNow : null
         });
         await ctx.SaveChangesAsync();
@@ -964,6 +964,74 @@ public sealed class SubscriberReconcilerTests(PostgresFixture fixture) : IAsyncL
         Assert.False(await verify.NotificationSendRecipients.AnyAsync(r => r.Id == anonRow));
         var item = await verify.NotificationDigestItems.SingleAsync(i => i.Id == itemId);
         Assert.Equal(movedToTheSurvivor ? mineRow : null, item.DigestRecipientId);
+    }
+
+    // A summary that already went out (or may have) has delivered the changes on its row. Setting
+    // them free would put them in the next summary a second time, so they go with the row.
+    [Theory]
+    [InlineData("Sent")]
+    [InlineData("Sending")]
+    public async Task Merge_DroppedSummaryRowThatWentOut_DoesNotFreeItsChangesForASecondSummary(string droppedStatus)
+    {
+        var mineId = await SignedInAsync();
+        var anonId = await AnonymousAsync();
+        var pageId = await FollowPageAsync(anonId);
+        var digestSendId = await SeedSendAsync();
+        // A Sending survivor wins the tie, so the absorbed row is the dropped one only when both match.
+        await SendRecipientWithStatusAsync(digestSendId, mineId, droppedStatus);
+        var anonRow = await SendRecipientWithStatusAsync(digestSendId, anonId, droppedStatus);
+        var itemId = await SeedGatheredItemAsync(anonId, pageId, anonRow);
+
+        await using var ctx = fixture.CreateContext();
+        await Sut(ctx).ReconcileAsync(Identity());
+
+        await using var verify = fixture.CreateContext();
+        Assert.False(await verify.NotificationSendRecipients.AnyAsync(r => r.Id == anonRow));
+        Assert.False(await verify.NotificationDigestItems.AnyAsync(i => i.Id == itemId && i.DigestRecipientId == null));
+    }
+
+    // Two Pending rows on one summary: the survivor's copy may hold the address the person has
+    // just left, which the sender would skip as AddressChanged. The copy for the new address stays.
+    [Fact]
+    public async Task Merge_TwoPendingSummaryRows_KeepsTheOneGatheredForTheNewAddress()
+    {
+        var mineId = await SignedInAsync();
+        var anonId = await AnonymousAsync();
+        var digestSendId = await SeedSendAsync();
+        var mineRow = await SendRecipientWithStatusAsync(
+            digestSendId, mineId, "Pending", sentToEmail: "old-address@example.test");
+        var anonRow = await SendRecipientWithStatusAsync(
+            digestSendId, anonId, "Pending", sentToEmail: _email);
+
+        await using var ctx = fixture.CreateContext();
+        await Sut(ctx).ReconcileAsync(Identity());
+
+        await using var verify = fixture.CreateContext();
+        Assert.False(await verify.NotificationSendRecipients.AnyAsync(r => r.Id == mineRow));
+        var kept = await verify.NotificationSendRecipients.SingleAsync(r => r.Id == anonRow);
+        Assert.Equal(mineId, kept.SubscriberId);
+        Assert.Equal(_email, kept.SentToEmail);
+    }
+
+    private async Task<Guid> SeedGatheredItemAsync(Guid followerId, Guid pageId, Guid digestRecipientId)
+    {
+        var changeSendId = Guid.NewGuid();
+        _sendIds.Add(changeSendId);
+        var itemId = Guid.NewGuid();
+        await using var seed = fixture.CreateContext();
+        seed.NotificationSends.Add(new NotificationSend
+        {
+            Id = changeSendId, Kind = "PageChanged", PageNodeId = pageId, Subject = "Held", CreatedAtUtc = DateTime.UtcNow
+        });
+        await seed.SaveChangesAsync();
+        var follow = await seed.PageSubscriptions.SingleAsync(s => s.SubscriberId == followerId && s.PageNodeId == pageId);
+        seed.NotificationDigestItems.Add(new NotificationDigestItem
+        {
+            Id = itemId, NotificationSendId = changeSendId, PageSubscriptionId = follow.Id,
+            DigestRecipientId = digestRecipientId, CreatedAtUtc = DateTime.UtcNow
+        });
+        await seed.SaveChangesAsync();
+        return itemId;
     }
 
     [Fact]

@@ -351,7 +351,7 @@ public sealed class SubscriberReconciler(
         {
             if (existingSendRecipients.TryGetValue(recipient.NotificationSendId, out var survivorsCopy))
             {
-                if (KeepsRecipientOverSurvivorsCopy(recipient, survivorsCopy))
+                if (KeepsRecipientOverSurvivorsCopy(recipient, survivorsCopy, survivor.EmailNormalised))
                 {
                     await KeepDigestItemsAsync(survivorsCopy, recipient, cancellationToken);
                     dbContext.NotificationSendRecipients.Remove(survivorsCopy);
@@ -431,6 +431,13 @@ public sealed class SubscriberReconciler(
     private async Task KeepDigestItemsAsync(
         NotificationSendRecipient dropped, NotificationSendRecipient kept, CancellationToken cancellationToken)
     {
+        // A row that has gone out, or may have, already delivered its changes. They go with it:
+        // setting them free would send them again in the next summary.
+        if (dropped.Status is "Sent" or "Sending"
+            || (dropped.Status == "Failed"
+                && (dropped.NotifyMessageId is not null || dropped.UnconfirmedClientReference is not null)))
+            return;
+
         Guid? target = kept.Status == "Pending" ? kept.Id : null;
         await dbContext.NotificationDigestItems
             .Where(i => i.DigestRecipientId == dropped.Id)
@@ -459,7 +466,7 @@ public sealed class SubscriberReconciler(
     // updating nothing, so a genuine tie is broken towards whichever row is Sending: it may already
     // have gone out, and only it is still being actively worked by something that will write to it.
     private static bool KeepsRecipientOverSurvivorsCopy(
-        NotificationSendRecipient recipient, NotificationSendRecipient survivorsCopy)
+        NotificationSendRecipient recipient, NotificationSendRecipient survivorsCopy, string survivorsAddress)
     {
         var recipientRank = RecipientRowRank(recipient);
         var survivorsRank = RecipientRowRank(survivorsCopy);
@@ -467,6 +474,11 @@ public sealed class SubscriberReconciler(
 
         if (recipient.Status == "Sending" && survivorsCopy.Status != "Sending") return true;
         if (survivorsCopy.Status == "Sending" && recipient.Status != "Sending") return false;
+
+        // Two summaries still waiting: the survivor's copy may be for the address the person has
+        // just left, and the sender would skip it as AddressChanged. Keep the one for the new address.
+        if (recipient.Status == "Pending" && survivorsCopy.Status == "Pending")
+            return recipient.SentToEmail == survivorsAddress && survivorsCopy.SentToEmail != survivorsAddress;
 
         return false;
     }

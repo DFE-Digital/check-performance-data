@@ -72,6 +72,18 @@ public sealed partial class EmailLog : IEmailLog
             entry.ConfirmTokenId = await ConfirmTokenIdAsync(db, record, ct);
             db.EmailLogEntries.Add(entry);
             await db.SaveChangesAsync(ct);
+
+            // A sign-up email is sent after a check that the person exists. An erasure that landed
+            // between that check and this write has already deleted the log, so a row written now
+            // would bring the address back. With no subscriber to hold the address (a Blocked row,
+            // which the erasure leaves, is not one), the row is removed again. A test email is
+            // logged for the admins and needs no subscriber, so only sign-up emails are checked.
+            if (record.Source == EmailLogSource.Module && IsSignupEmail(record.TemplateKey)
+                && !await db.Subscribers.AsNoTracking()
+                    .AnyAsync(s => s.EmailNormalised == entry.Recipient && s.Origin != "Blocked", ct))
+            {
+                await db.EmailLogEntries.Where(e => e.Id == entry.Id).ExecuteDeleteAsync(ct);
+            }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -85,6 +97,11 @@ public sealed partial class EmailLog : IEmailLog
                 record.Source, record.TemplateKey, record.Outcome, ex.GetType().Name, SendErrorText.Redact(ex.Message));
         }
     }
+
+    private static bool IsSignupEmail(string templateKey) =>
+        templateKey is EmailLogTemplateKeys.ListSignupConfirmation
+            or EmailLogTemplateKeys.PageFollowConfirmation
+            or EmailLogTemplateKeys.PageFollowWelcome;
 
     private static async Task<Guid?> ConfirmTokenIdAsync(
         IPortalDbContext db, EmailLogRecord record, CancellationToken ct)

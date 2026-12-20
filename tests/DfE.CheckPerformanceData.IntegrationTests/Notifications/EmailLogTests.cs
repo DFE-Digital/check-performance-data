@@ -32,6 +32,7 @@ public sealed class EmailLogTests(PostgresFixture fixture) : IAsyncLifetime
 
     private readonly EmailLogTestClock _clock = new(Future);
     private readonly List<string> _recipients = [];
+    private readonly List<Guid> _subscriberIds = [];
     private ServiceProvider _provider = null!;
 
     public Task InitializeAsync()
@@ -51,6 +52,7 @@ public sealed class EmailLogTests(PostgresFixture fixture) : IAsyncLifetime
     {
         await using var ctx = fixture.CreateContext();
         await ctx.EmailLogEntries.Where(e => _recipients.Contains(e.Recipient)).ExecuteDeleteAsync();
+        await ctx.Subscribers.Where(s => _subscriberIds.Contains(s.Id)).ExecuteDeleteAsync();
         await _provider.DisposeAsync();
     }
 
@@ -81,6 +83,78 @@ public sealed class EmailLogTests(PostgresFixture fixture) : IAsyncLifetime
             .Select(e => e.Id).SingleAsync();
     }
 
+
+    // A confirmation or welcome is sent after a check that the person exists. An erasure that lands
+    // between that check and this write has already deleted the log rows, so this one must not bring
+    // the address back.
+    private static EmailLogRecord ConfirmationEntry(string recipient, string templateKey = "ListSignupConfirmation") => new(
+        EmailLogSource.Module, templateKey, recipient, "Confirm", "template-1",
+        new Dictionary<string, object?> { ["body"] = "Body text" },
+        "list-signup-confirmation", null, EmailLogOutcome.Sent, null, "msg-1");
+
+    private async Task<int> RowCountAsync(string recipient)
+    {
+        await using var ctx = fixture.CreateContext();
+        return await ctx.EmailLogEntries.CountAsync(e => e.Recipient == recipient);
+    }
+
+    private async Task AddSubscriberAsync(string email, string origin)
+    {
+        await using var ctx = fixture.CreateContext();
+        var id = Guid.NewGuid();
+        ctx.Subscribers.Add(new Subscriber
+        {
+            Id = id, EmailNormalised = email, Origin = origin, CreatedAtUtc = DateTime.UtcNow
+        });
+        await ctx.SaveChangesAsync();
+        _subscriberIds.Add(id);
+    }
+
+    [Theory]
+    [InlineData("ListSignupConfirmation")]
+    [InlineData("PageFollowConfirmation")]
+    [InlineData("PageFollowWelcome")]
+    public async Task Record_for_a_sign_up_email_to_an_address_nobody_holds_leaves_no_row(string templateKey)
+    {
+        var email = NewRecipient();
+
+        await Sut().RecordAsync(ConfirmationEntry(email, templateKey));
+
+        Assert.Equal(0, await RowCountAsync(email));
+    }
+
+    [Fact]
+    public async Task Record_for_a_sign_up_email_to_an_address_only_a_blocked_row_holds_leaves_no_row()
+    {
+        var email = NewRecipient();
+        await AddSubscriberAsync(email, "Blocked");
+
+        await Sut().RecordAsync(ConfirmationEntry(email));
+
+        Assert.Equal(0, await RowCountAsync(email));
+    }
+
+    [Fact]
+    public async Task Record_for_a_sign_up_email_to_a_subscriber_keeps_the_row()
+    {
+        var email = NewRecipient();
+        await AddSubscriberAsync(email, "Anonymous");
+
+        await Sut().RecordAsync(ConfirmationEntry(email));
+
+        Assert.Equal(1, await RowCountAsync(email));
+    }
+
+    // A test email goes to an address nobody has to hold, and is logged for the admins.
+    [Fact]
+    public async Task Record_for_a_test_email_to_an_address_nobody_holds_keeps_the_row()
+    {
+        var email = NewRecipient();
+
+        await Sut().RecordAsync(Entry(email));
+
+        Assert.Equal(1, await RowCountAsync(email));
+    }
     [Fact]
     public async Task Record_then_list_returns_newest_first_and_pages()
     {

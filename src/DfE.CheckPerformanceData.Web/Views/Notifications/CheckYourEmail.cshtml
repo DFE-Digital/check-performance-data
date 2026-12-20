@@ -13,7 +13,14 @@
             <h1 class="govuk-panel__title">Check your email</h1>
         </div>
 
-        @if (Model.ForPage)
+        @if (Model.ForPage && Model.ListName is null)
+        {
+            <p class="govuk-body">
+                If we can send emails about that page to that address, we have sent it a
+                confirmation link.
+            </p>
+        }
+        else if (Model.ForPage)
         {
             <p class="govuk-body">
                 If we can send emails about @Model.ListName to that address, we have sent it a

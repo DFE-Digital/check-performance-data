@@ -169,7 +169,7 @@ public sealed class NotificationPageFollowController(
         if (!string.IsNullOrEmpty(website))
         {
             logger.LogInformation("Spam trap filled on the follow-a-page form; request ignored");
-            return CheckYourEmailForPage(source);
+            return RedirectToCheckYourEmail(page);
         }
 
         var outcome = await openSignup.RequestPageFollowAsync(
@@ -191,17 +191,32 @@ public sealed class NotificationPageFollowController(
         }
 
         // One page for every accepted request, whether the address was new, already pending, or
-        // already following the page.
-        return CheckYourEmailForPage(source);
+        // already following the page. It is a redirect, so a refresh asks for the page again
+        // instead of posting the form again.
+        return RedirectToCheckYourEmail(page);
     }
 
-    private ViewResult CheckYourEmailForPage(OpenPageFollowSource source) =>
-        View("~/Views/Notifications/CheckYourEmail.cshtml", new JoinListViewModel
+    private static SeeOtherRedirectResult RedirectToCheckYourEmail(Guid page) =>
+        new($"/notifications/pages/{page}/follow/check-your-email");
+
+    /// <summary>
+    /// Where every accepted follow request lands. It sends nothing. It names the page only while the
+    /// page still offers the form; the name depends on the page alone, never on an address.
+    /// </summary>
+    [HttpGet("pages/{page:guid}/follow/check-your-email")]
+    [AllowAnonymous]
+    [RequiresNoStore]
+    public async Task<IActionResult> CheckYourEmailForPage(Guid page, CancellationToken cancellationToken)
+    {
+        Response.NoStore();
+        var source = await sourceCheck.GetOpenPageFollowAsync(page, cancellationToken);
+        return View("~/Views/Notifications/CheckYourEmail.cshtml", new JoinListViewModel
         {
             ListKey = string.Empty,
-            ListName = source.Title,
+            ListName = source?.Title,
             ForPage = true
         });
+    }
 
     // The form, or the sign-in-only page when the page does not allow the form. The values a
     // refused request typed come back in it.

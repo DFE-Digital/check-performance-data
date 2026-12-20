@@ -96,6 +96,18 @@ public sealed class FollowPageViewRenderTests
     }
 
     [Fact]
+    public async Task CheckYourEmail_ForAPageNoLongerOpen_SaysThatPage()
+    {
+        var html = await MessagesInboxTests.RenderViewAsync("/Views/Notifications/CheckYourEmail.cshtml", new JoinListViewModel
+        {
+            ListKey = string.Empty, ListName = null, ForPage = true
+        });
+
+        Assert.Contains("If we can send emails about that page to that address", html);
+        Assert.DoesNotContain("about  to", html);
+    }
+
+    [Fact]
     public async Task TheConfirmPage_ForAPage_SaysItIsAboutThePage()
     {
         var html = await MessagesInboxTests.RenderViewAsync("/Views/Notifications/ConfirmSignup.cshtml", new ConfirmSignupViewModel

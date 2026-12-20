@@ -19,9 +19,10 @@ namespace DfE.CheckPerformanceData.Web.Controllers;
 /// <item>Subscriptions are always resolved from the caller's OWN subject claim. No action takes a
 /// subscriber id, a user id or an email address from the request. There is therefore no parameter
 /// an attacker could change to read or alter somebody else's subscriptions.</item>
-/// <item>Every mutation redirects (303) rather than rendering. These are POST endpoints reached
-/// from a content page, and a rendered response would leave the browser able to replay the POST
-/// on refresh.</item>
+/// <item>Every accepted mutation redirects (303) rather than rendering. These are POST endpoints
+/// reached from a content page, and a rendered response would leave the browser able to replay the
+/// POST on refresh. A refused request (a validation error, a limit, a list that is not offered)
+/// renders the form again with its message, which sends nothing.</item>
 /// </list>
 /// </remarks>
 public abstract class NotificationControllerBase : Controller

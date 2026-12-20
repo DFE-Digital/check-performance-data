@@ -52,6 +52,13 @@ public sealed class FollowPageWithoutSigningInE2ETests(PlaywrightFixture fixture
 
             await Assertions.Expect(visitor.Locator("h1")).ToHaveTextAsync("Check your email");
             await AxeChecks.ExpectNoViolationsAsync(visitor, "/notifications/pages/{id}/follow (check your email)");
+
+            // The form redirects to a page of its own, so a reload asks for the page and does not
+            // post the form again. The address is not in the URL.
+            await Assertions.Expect(visitor).ToHaveURLAsync($"{Fixture.BaseUrl}/notifications/pages/{TestPageId}/follow/check-your-email");
+            await visitor.ReloadAsync();
+            await Assertions.Expect(visitor.Locator("h1")).ToHaveTextAsync("Check your email");
+            await Assertions.Expect(visitor.Locator("main")).ToContainTextAsync($"If we can send emails about {TestPageTitle} to that address");
             Assert.Equal(0, await FollowCountAsync(conn, address));
         }
         finally

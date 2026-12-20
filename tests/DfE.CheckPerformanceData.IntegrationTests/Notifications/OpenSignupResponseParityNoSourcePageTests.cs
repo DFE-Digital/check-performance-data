@@ -34,7 +34,7 @@ public sealed partial class OpenSignupResponseParityTests
         await PostAsync(pendingFromAPage);
 
         var baseline = await PostAsync(NewAddress(), fromAPage: false);
-        Assert.Contains("CheckYourEmail", baseline.View);
+        Assert.Equal($"/notifications/lists/{_listKey}/check-your-email", baseline.View);
         Assert.Contains("no-store", baseline.CacheControl);
 
         Assert.Equal(baseline, await PostAsync(confirmedOnList, fromAPage: false));

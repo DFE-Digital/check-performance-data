@@ -467,11 +467,9 @@ public sealed class NotificationPageFollowControllerTests : NotificationControll
         var result = await PageFollow(signedIn: false).RequestFollowPage(
             SourcePage, "someone@example.test", "Sam", "Jones", CancellationToken.None, name: true);
 
-        var view = Assert.IsType<ViewResult>(result);
-        Assert.Equal("~/Views/Notifications/CheckYourEmail.cshtml", view.ViewName);
-        var model = Assert.IsType<JoinListViewModel>(view.Model);
-        Assert.True(model.ForPage);
-        Assert.Equal("KS4 guidance", model.ListName);
+        // A redirect, so a refresh asks for the page again instead of posting the form again.
+        var redirect = Assert.IsType<SeeOtherRedirectResult>(result);
+        Assert.Equal($"/notifications/pages/{SourcePage}/follow/check-your-email", redirect.Url);
         await _openSignup.Received(1).RequestPageFollowAsync(
             "someone@example.test",
             Arg.Is<OpenPageFollowSource>(s => s.PageId == SourcePage && s.AskName),
@@ -514,6 +512,31 @@ public sealed class NotificationPageFollowControllerTests : NotificationControll
     }
 
     [Fact]
+    public async Task CheckYourEmailForPage_NamesThePage_AndSendsNothing()
+    {
+        AllowOpenPageFollow();
+
+        var result = await PageFollow(signedIn: false).CheckYourEmailForPage(SourcePage, CancellationToken.None);
+
+        var view = Assert.IsType<ViewResult>(result);
+        Assert.Equal("~/Views/Notifications/CheckYourEmail.cshtml", view.ViewName);
+        var model = Assert.IsType<JoinListViewModel>(view.Model);
+        Assert.True(model.ForPage);
+        Assert.Equal("KS4 guidance", model.ListName);
+        Assert.Empty(_openSignup.ReceivedCalls());
+    }
+
+    [Fact]
+    public async Task CheckYourEmailForPage_ForAPageNoLongerOpen_StillShowsThePage_WithoutAName()
+    {
+        var result = await PageFollow(signedIn: false).CheckYourEmailForPage(SourcePage, CancellationToken.None);
+
+        var model = Assert.IsType<JoinListViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.True(model.ForPage);
+        Assert.Null(model.ListName);
+    }
+
+    [Fact]
     public async Task RequestFollowPage_WhenTheSpamTrapIsFilled_LooksAccepted_ButCreatesAndSendsNothing()
     {
         AllowOpenPageFollow();
@@ -521,11 +544,8 @@ public sealed class NotificationPageFollowControllerTests : NotificationControll
         var result = await PageFollow(signedIn: false).RequestFollowPage(
             SourcePage, "bot@example.test", null, null, CancellationToken.None, website: "http://spam.example");
 
-        var view = Assert.IsType<ViewResult>(result);
-        Assert.Equal("~/Views/Notifications/CheckYourEmail.cshtml", view.ViewName);
-        var model = Assert.IsType<JoinListViewModel>(view.Model);
-        Assert.True(model.ForPage);
-        Assert.Equal("KS4 guidance", model.ListName);
+        var redirect = Assert.IsType<SeeOtherRedirectResult>(result);
+        Assert.Equal($"/notifications/pages/{SourcePage}/follow/check-your-email", redirect.Url);
         await _openSignup.DidNotReceiveWithAnyArgs().RequestPageFollowAsync(default!, default!, default!, default, default);
         var entry = Assert.Single(_logger.Entries);
         Assert.Equal(LogLevel.Information, entry.Level);

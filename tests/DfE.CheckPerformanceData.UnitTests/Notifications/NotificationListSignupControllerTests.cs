@@ -257,7 +257,7 @@ public sealed class NotificationListSignupControllerTests : NotificationControll
     // ── Open mailing-list signup ────────────────────────────────────────────
 
     [Fact]
-    public async Task RequestJoinList_ForAnAcceptedRequest_AlwaysRendersTheSameCheckYourEmailPage()
+    public async Task RequestJoinList_ForAnAcceptedRequest_AlwaysRedirectsToTheSameCheckYourEmailPage()
     {
         // The response must not differ for a new address, one with a confirmation already pending,
         // or one already on the list — otherwise the form tests whether somebody is a subscriber.
@@ -273,8 +273,21 @@ public sealed class NotificationListSignupControllerTests : NotificationControll
         var result = await ListSignup(signedIn: false)
             .RequestJoinList("ks4", "someone@example.test", cancellationToken: CancellationToken.None, from: SourcePage);
 
+        // A redirect, so a refresh asks for the page again instead of posting the form again. The
+        // address is not in the URL.
+        var redirect = Assert.IsType<SeeOtherRedirectResult>(result);
+        Assert.Equal("/notifications/lists/ks4/check-your-email", redirect.Url);
+    }
+
+    [Fact]
+    public async Task CheckYourEmailForList_ShowsThePage_AndSendsNothing()
+    {
+        var result = ListSignup(signedIn: false).CheckYourEmailForList("ks4");
+
         var view = Assert.IsType<ViewResult>(result);
-        Assert.Contains("CheckYourEmail", view.ViewName);
+        Assert.Equal("~/Views/Notifications/CheckYourEmail.cshtml", view.ViewName);
+        Assert.False(Assert.IsType<JoinListViewModel>(view.Model).ForPage);
+        Assert.Empty(_openSignup.ReceivedCalls());
     }
 
     [Fact]
@@ -998,10 +1011,8 @@ public sealed class NotificationListSignupControllerTests : NotificationControll
             "ks4", "bot@example.test", cancellationToken: CancellationToken.None, from: SourcePage,
             website: "http://spam.example");
 
-        var view = Assert.IsType<ViewResult>(result);
-        Assert.Contains("CheckYourEmail", view.ViewName);
-        var model = Assert.IsType<JoinListViewModel>(view.Model);
-        Assert.Equal("KS4 updates", model.ListName);
+        var redirect = Assert.IsType<SeeOtherRedirectResult>(result);
+        Assert.Equal("/notifications/lists/ks4/check-your-email", redirect.Url);
         await _openSignup.DidNotReceiveWithAnyArgs().RequestAsync(default!, default!, default!, default, default);
         var entry = Assert.Single(_logger.Entries);
         Assert.Equal(LogLevel.Information, entry.Level);

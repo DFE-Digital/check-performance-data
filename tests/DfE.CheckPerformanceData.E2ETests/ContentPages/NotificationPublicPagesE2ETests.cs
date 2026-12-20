@@ -112,6 +112,7 @@ public sealed class NotificationPublicPagesE2ETests(PlaywrightFixture fixture) :
             await visitor.Locator("#email").FillAsync(address);
             await visitor.GetByRole(AriaRole.Button, new() { Name = "Continue" }).ClickAsync();
             await Assertions.Expect(visitor.Locator("h1")).ToHaveTextAsync("Check your email");
+            await Assertions.Expect(visitor).ToHaveURLAsync($"{Fixture.BaseUrl}/notifications/lists/{NamesListKey}/check-your-email");
 
             var confirmPath = await ConfirmPathFromTheEmailLogAsync(conn, address, "list-signup-confirmation");
             var confirm = await visitor.GotoAsync($"{Fixture.BaseUrl}{confirmPath}");

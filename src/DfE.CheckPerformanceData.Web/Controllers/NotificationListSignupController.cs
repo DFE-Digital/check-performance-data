@@ -244,7 +244,7 @@ public sealed class NotificationListSignupController(
         if (!string.IsNullOrEmpty(website) && list is { IsActive: true })
         {
             logger.LogInformation("Spam trap filled on the join-a-list form; request ignored");
-            return CheckYourEmailForList(listKey, list, email);
+            return RedirectToCheckYourEmail(listKey);
         }
 
         var names = new SubscriberNames(firstName, lastName);
@@ -278,17 +278,26 @@ public sealed class NotificationListSignupController(
 
         // One page for every accepted request, whether the address was new, already pending, or
         // already confirmed on the list. Anything else turns this form into a way of testing
-        // whether a given person is on a government mailing list.
-        return CheckYourEmailForList(listKey, list, email);
+        // whether a given person is on a government mailing list. It is a redirect, so a refresh
+        // asks for the page again instead of posting the form again.
+        return RedirectToCheckYourEmail(listKey);
     }
 
-    private ViewResult CheckYourEmailForList(string listKey, MailingListDto? list, string? email) =>
-        View("~/Views/Notifications/CheckYourEmail.cshtml", new JoinListViewModel
-        {
-            ListKey = listKey,
-            ListName = list?.Name,
-            Email = email
-        });
+    private static SeeOtherRedirectResult RedirectToCheckYourEmail(string listKey) =>
+        new($"/notifications/lists/{Uri.EscapeDataString(listKey)}/check-your-email");
+
+    /// <summary>
+    /// Where every accepted join request lands. It reads nothing and sends nothing, and it says the
+    /// same for any list, open or not, so it tells nobody anything the form did not.
+    /// </summary>
+    [HttpGet("lists/{listKey}/check-your-email")]
+    [AllowAnonymous]
+    [RequiresNoStore]
+    public IActionResult CheckYourEmailForList(string listKey)
+    {
+        Response.NoStore();
+        return View("~/Views/Notifications/CheckYourEmail.cshtml", new JoinListViewModel { ListKey = listKey });
+    }
 
     /// <summary>
     /// Where the names-only form above posts. Signed-in only — a stranger has no session to carry

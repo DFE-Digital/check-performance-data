@@ -38,7 +38,7 @@ public sealed class NotificationControllersTests : NotificationControllerTestBas
 
     private static MethodInfo Action(string name) => Assert.Single(Actions(), m => m.Name == name);
 
-    // Pins the discovery that the rules below use. Five controllers serve /notifications, with 27
+    // Pins the discovery that the rules below use. Five controllers serve /notifications, with 29
     // actions between them. If a count changes, check that the new action follows the rules below.
     [Fact]
     public void TheNotificationControllers_AreFoundByTheirRoute()
@@ -50,7 +50,7 @@ public sealed class NotificationControllersTests : NotificationControllerTestBas
                 nameof(NotificationSignupConfirmationController)
             ],
             Controllers.Select(c => c.Name));
-        Assert.Equal(27, Actions().Count());
+        Assert.Equal(29, Actions().Count());
     }
     [Fact]
     public async Task EveryAction_PassesTheCallersOwnSubject_NeverAValueFromTheRequest()
@@ -139,6 +139,8 @@ public sealed class NotificationControllersTests : NotificationControllerTestBas
 
         string[] expected =
         [
+            nameof(NotificationListSignupController.CheckYourEmailForList),
+            nameof(NotificationPageFollowController.CheckYourEmailForPage),
             nameof(NotificationSignupConfirmationController.ConfirmSignup),
             nameof(NotificationLinksController.ConfirmUnsubscribe),
             nameof(NotificationSignupConfirmationController.DoConfirmSignup),

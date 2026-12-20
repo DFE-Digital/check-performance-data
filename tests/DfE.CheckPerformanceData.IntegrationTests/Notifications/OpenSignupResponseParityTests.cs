@@ -5,6 +5,7 @@ using DfE.CheckPerformanceData.Application.PageTree;
 using DfE.CheckPerformanceData.IntegrationTests.Fixtures;
 using DfE.CheckPerformanceData.Persistence.Entities;
 using DfE.CheckPerformanceData.Persistence.Notifications;
+using DfE.CheckPerformanceData.Web.Common;
 using DfE.CheckPerformanceData.Web.Controllers;
 using DfE.CheckPerformanceData.Web.Models.Notifications;
 using DfE.CheckPerformanceData.Web.Session;
@@ -113,6 +114,13 @@ public sealed partial class OpenSignupResponseParityTests(PostgresFixture fixtur
         var result = await controller.RequestJoinList(
             _listKey, address, cancellationToken: CancellationToken.None, from: fromAPage ? _pageId : null);
 
+        // An accepted request redirects, so the page it lands on is the same for everyone only if
+        // the address is the same for everyone.
+        if (result is SeeOtherRedirectResult redirect)
+        {
+            return new Seen(303, redirect.Url, string.Empty, http.Response.Headers.CacheControl.ToString());
+        }
+
         var view = Assert.IsType<ViewResult>(result);
         var model = Assert.IsType<JoinListViewModel>(view.Model);
         // The typed address is echoed into the model for the error re-render; the accepted page
@@ -147,7 +155,7 @@ public sealed partial class OpenSignupResponseParityTests(PostgresFixture fixtur
         await PostAsync(pending); // the first request leaves a confirmation pending
 
         var baseline = await PostAsync(unknown);
-        Assert.Contains("CheckYourEmail", baseline.View);
+        Assert.Equal($"/notifications/lists/{_listKey}/check-your-email", baseline.View);
         Assert.Contains("no-store", baseline.CacheControl);
 
         Assert.Equal(baseline, await PostAsync(confirmedOnList));

@@ -10,14 +10,14 @@ namespace DfE.CheckPerformanceData.Persistence.Notifications;
 /// is one statement: it deletes the rows and stamps <c>recipients_purged_at_utc</c> on their sends,
 /// so a stop between batches leaves no row half deleted and no send unmarked.
 /// <para>
-/// It also deletes finished digest items, before the recipient rows. An item on a summary ages with
-/// that summary: it goes when the summary's row is done (not Pending or Sending) and the summary
-/// send finished before the cutoff, the same rule as the row. Until then "Retry failed emails" can
-/// send the summary again, and the summary is built from its items. An item that was never gathered
-/// goes when its own send was cancelled, so it can never be sent, and it is older than the cutoff. An item that still waits for a summary, or
-/// whose summary row can still be sent, stays: the summary is built from its items. An item points at
-/// its summary's recipient row with a cascading key, so the recipient delete below removes any item
-/// left on a row it deletes; the order only keeps the two deletes from depending on that cascade.
+/// It also deletes digest items that can never be sent. A summary's items go with its recipient
+/// row: they point at it with a cascading key, so the recipient delete below removes them in the
+/// same statement, and a retry of a failed summary can never find its items already gone. An item
+/// that was never gathered goes when its own send was cancelled, so it can never be sent, and it is
+/// older than the cutoff. An item that still waits for a summary stays: the summary is built from
+/// its items.
+/// A row counts as finished from its send's completion or its own last send time, whichever is
+/// later, so a resend starts the retention again.
 /// </para>
 /// </summary>
 public sealed class SendRecipientPurgeService : ISendRecipientPurgeService
@@ -56,8 +56,10 @@ public sealed class SendRecipientPurgeService : ISendRecipientPurgeService
                         JOIN notification_sends s ON s.id = r.notification_send_id
                         WHERE s.completed_at_utc < {finishedBeforeUtc}
                           AND r.status NOT IN ('Pending', 'Sending')
+                          AND (r.sent_at_utc IS NULL OR r.sent_at_utc < {finishedBeforeUtc})
                         LIMIT {_batchSize})
                       AND status NOT IN ('Pending', 'Sending')
+                      AND (sent_at_utc IS NULL OR sent_at_utc < {finishedBeforeUtc})
                     RETURNING notification_send_id),
                 stamped AS (
                     UPDATE notification_sends
@@ -83,15 +85,10 @@ public sealed class SendRecipientPurgeService : ISendRecipientPurgeService
                 WHERE id IN (
                     SELECT i.id
                     FROM notification_digest_items i
-                    LEFT JOIN notification_send_recipients r ON r.id = i.digest_recipient_id
-                    LEFT JOIN notification_sends rs ON rs.id = r.notification_send_id
                     JOIN notification_sends s ON s.id = i.notification_send_id
-                    WHERE (i.digest_recipient_id IS NOT NULL
-                           AND r.status NOT IN ('Pending', 'Sending')
-                           AND rs.completed_at_utc < {finishedBeforeUtc})
-                       OR (i.digest_recipient_id IS NULL
-                           AND s.cancelled_at_utc IS NOT NULL
-                           AND i.created_at_utc < {finishedBeforeUtc})
+                    WHERE i.digest_recipient_id IS NULL
+                      AND s.cancelled_at_utc IS NOT NULL
+                      AND i.created_at_utc < {finishedBeforeUtc}
                     LIMIT {_batchSize})
                 """, cancellationToken);
 

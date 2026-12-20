@@ -61,7 +61,8 @@ public sealed class SendRecipientPurgeDigestItemTests(PostgresFixture fixture) :
     // when the item was made, unless "summaryFinishedAtUtc" says when. "cancelled" stops the
     // page-change send.
     private async Task<Guid> SeedItemAsync(
-        DateTime createdAtUtc, string? gatheredStatus = null, bool cancelled = false, DateTime? summaryFinishedAtUtc = null)
+        DateTime createdAtUtc, string? gatheredStatus = null, bool cancelled = false, DateTime? summaryFinishedAtUtc = null,
+        DateTime? recipientSentAtUtc = null)
     {
         var changeSendId = Guid.NewGuid();
         var digestSendId = Guid.NewGuid();
@@ -86,7 +87,8 @@ public sealed class SendRecipientPurgeDigestItemTests(PostgresFixture fixture) :
             });
             ctx.NotificationSendRecipients.Add(new NotificationSendRecipient
             {
-                Id = recipientId.Value, NotificationSendId = digestSendId, Status = gatheredStatus, CreatedAtUtc = createdAtUtc
+                Id = recipientId.Value, NotificationSendId = digestSendId, Status = gatheredStatus, CreatedAtUtc = createdAtUtc,
+                SentAtUtc = recipientSentAtUtc
             });
         }
         await ctx.SaveChangesAsync();
@@ -164,6 +166,18 @@ public sealed class SendRecipientPurgeDigestItemTests(PostgresFixture fixture) :
     public async Task Purge_KeepsAnOldItemWhoseSummaryFinishedRecently_SoARetryCanCarryIt()
     {
         var item = await SeedItemAsync(Old, gatheredStatus: "Failed", summaryFinishedAtUtc: Recent);
+
+        await PurgeAsync();
+
+        Assert.True(await ExistsAsync(item));
+    }
+
+    // A resend makes the row's send time recent while its send still shows the old finish time.
+    // Retention starts again from the resend, for the row and for the items its summary is built from.
+    [Fact]
+    public async Task Purge_KeepsAnOldItemWhoseSummaryRowWasResentRecently()
+    {
+        var item = await SeedItemAsync(Old, gatheredStatus: "Sent", recipientSentAtUtc: Recent);
 
         await PurgeAsync();
 

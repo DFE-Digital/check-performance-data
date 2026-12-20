@@ -28,7 +28,10 @@ public sealed class SendRecipientPurgeServiceTests(PostgresFixture fixture) : IA
         await ctx.NotificationSends.Where(s => _sendIds.Contains(s.Id)).ExecuteDeleteAsync();
     }
 
-    private async Task<Guid> SeedSendAsync(DateTime? completedAtUtc, params string[] statuses)
+    private async Task<Guid> SeedSendAsync(DateTime? completedAtUtc, params string[] statuses) =>
+        await SeedSendAsync(completedAtUtc, sentAtUtc: null, statuses);
+
+    private async Task<Guid> SeedSendAsync(DateTime? completedAtUtc, DateTime? sentAtUtc, params string[] statuses)
     {
         var id = Guid.NewGuid();
         _sendIds.Add(id);
@@ -42,7 +45,8 @@ public sealed class SendRecipientPurgeServiceTests(PostgresFixture fixture) : IA
         {
             ctx.NotificationSendRecipients.Add(new NotificationSendRecipient
             {
-                Id = Guid.NewGuid(), NotificationSendId = id, Status = status, CreatedAtUtc = Cutoff.AddYears(-1)
+                Id = Guid.NewGuid(), NotificationSendId = id, Status = status, CreatedAtUtc = Cutoff.AddYears(-1),
+                SentAtUtc = sentAtUtc
             });
         }
         await ctx.SaveChangesAsync();
@@ -79,6 +83,20 @@ public sealed class SendRecipientPurgeServiceTests(PostgresFixture fixture) : IA
         Assert.Equal(3, deleted);
         Assert.Empty(await RemainingAsync(old));
         Assert.NotNull(await PurgedAtAsync(old));
+    }
+
+    // A resend of an old send sets sent_at_utc again while completed_at_utc stays old. The row's
+    // retention starts from the resend, so it is not deleted the day after.
+    [Fact]
+    public async Task Purge_KeepsARowThatWasResentAfterTheCutoff_AndDeletesOneSentBefore()
+    {
+        var resent = await SeedSendAsync(Cutoff.AddDays(-1), Cutoff.AddDays(30), "Sent");
+        var notResent = await SeedSendAsync(Cutoff.AddDays(-1), Cutoff.AddDays(-5), "Sent");
+
+        await PurgeAsync();
+
+        Assert.Equal(["Sent"], await RemainingAsync(resent));
+        Assert.Empty(await RemainingAsync(notResent));
     }
 
     [Fact]

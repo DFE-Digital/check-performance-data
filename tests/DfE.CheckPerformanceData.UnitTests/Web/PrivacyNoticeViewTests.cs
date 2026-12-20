@@ -75,6 +75,22 @@ public sealed class PrivacyNoticeViewTests
 		Assert.DoesNotContain("delete your details after", view);
 	}
 
+	// The notice states two retention periods that admins can change. Their help text says to
+	// update the notice when they do. This keeps the notice and the defaults from drifting apart.
+	[Fact]
+	public void StatesTheRetentionPeriodsTheSettingsDefaultTo()
+	{
+		var html = SeededHtml();
+		string Default(string key) =>
+			DfE.CheckPerformanceData.Application.Settings.SettingDefinitions.All.Single(d => d.Key == key).DefaultValue;
+
+		var sends = Default(DfE.CheckPerformanceData.Application.Settings.SettingKeys.NotificationsSendRecipientRetentionDays);
+		var log = Default(DfE.CheckPerformanceData.Application.Settings.SettingKeys.NotificationsEmailLogRetentionDays);
+
+		Assert.Contains($"for {sends} days after the send finishes", html);
+		Assert.Contains($"its content, for {log} days.", html);
+	}
+
 	[Fact]
 	public void EmailUpdatesSectionFollowsHowAndWhyWeUseYourPersonalData()
 	{

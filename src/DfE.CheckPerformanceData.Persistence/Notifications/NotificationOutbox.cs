@@ -481,7 +481,7 @@ public sealed class NotificationOutbox(IPortalDbContext dbContext, TimeProvider?
         var fresh = await dbContext.Database
             .SqlQuery<RecheckedRow>(WithSendTimeChecks($"""
                 UPDATE notification_send_recipients r
-                SET claimed_at_utc = now() AT TIME ZONE 'UTC'
+                SET claimed_at_utc = now()
                 FROM notification_sends s, subscribers sub
                 WHERE r.id = {recipient.RecipientId}
                   AND r.status = 'Sending'

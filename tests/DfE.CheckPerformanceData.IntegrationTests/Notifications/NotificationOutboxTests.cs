@@ -282,6 +282,25 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         Assert.Null((await verify.NotificationSendRecipients.SingleAsync(r => r.Id == claimed.RecipientId)).FirstFailedAtUtc);
     }
 
+    // The recheck renews the lease. The stamp is a timestamptz, so it must not depend on the time
+    // zone of the session: a session that is not in UTC stored a time hours away from now, and the
+    // row looked expired (or never expired).
+    [Fact]
+    public async Task Recheck_StampsTheClaimTimeAsNow_WhateverTheSessionTimeZone()
+    {
+        await using var ctx = fixture.CreateContext();
+        await ctx.Database.OpenConnectionAsync();
+        await ctx.Database.ExecuteSqlRawAsync("SET TIME ZONE 'Etc/GMT-5'");
+        var (sut, claimed, _) = await ClaimOneAsync(ctx, TimeProvider.System);
+
+        await sut.RecheckAsync(claimed);
+
+        var stamp = await ctx.Database
+            .SqlQuery<DateTime>($"""SELECT claimed_at_utc AT TIME ZONE 'UTC' AS "Value" FROM notification_send_recipients WHERE id = {claimed.RecipientId}""")
+            .SingleAsync();
+        Assert.InRange((DateTime.UtcNow - stamp).TotalSeconds, -30, 30);
+    }
+
     [Fact]
     public async Task MarkUnavailable_AfterTheClaimWasLost_ChangesNothing()
     {

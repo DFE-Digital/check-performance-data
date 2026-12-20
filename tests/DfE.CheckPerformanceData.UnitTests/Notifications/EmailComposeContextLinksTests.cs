@@ -19,7 +19,7 @@ public sealed class EmailComposeContextLinksTests
     [Fact]
     public async Task ASignedInPerson_GetsOneUnsubscribeLink_AndTheSettingsPage()
     {
-        _tokens.MintAsync(_subscriberId, SubscriberTokenScope.UnsubscribePage, Arg.Any<Guid?>(), Arg.Any<Guid?>(), Arg.Any<CancellationToken>())
+        _tokens.MintAsync(_subscriberId, SubscriberTokenScope.UnsubscribePage, Arg.Any<Guid?>(), Arg.Any<Guid?>(), "head@school.example", Arg.Any<CancellationToken>())
             .Returns("unsub");
         var context = Context();
 
@@ -34,9 +34,9 @@ public sealed class EmailComposeContextLinksTests
     [Fact]
     public async Task APersonWhoIsNotSignedIn_GetsAPreferencesLink_MintedAfterTheUnsubscribeLink()
     {
-        _tokens.MintAsync(_subscriberId, SubscriberTokenScope.UnsubscribeAllPages, Arg.Any<Guid?>(), Arg.Any<Guid?>(), Arg.Any<CancellationToken>())
+        _tokens.MintAsync(_subscriberId, SubscriberTokenScope.UnsubscribeAllPages, Arg.Any<Guid?>(), Arg.Any<Guid?>(), "head@school.example", Arg.Any<CancellationToken>())
             .Returns("unsub");
-        _tokens.MintAsync(_subscriberId, SubscriberTokenScope.ManagePreferences, null, null, Arg.Any<CancellationToken>())
+        _tokens.MintAsync(_subscriberId, SubscriberTokenScope.ManagePreferences, null, null, "head@school.example", Arg.Any<CancellationToken>())
             .Returns("manage");
         var context = Context();
 
@@ -58,7 +58,7 @@ public sealed class EmailComposeContextLinksTests
         await Context().MintLinksAsync(Recipient(signedIn: true), SubscriberTokenScope.UnsubscribePage, pageNodeId: pageId);
         await Context().MintLinksAsync(Recipient(signedIn: true), SubscriberTokenScope.UnsubscribeList, mailingListId: listId);
 
-        await _tokens.Received(1).MintAsync(_subscriberId, SubscriberTokenScope.UnsubscribePage, pageId, null, Arg.Any<CancellationToken>());
-        await _tokens.Received(1).MintAsync(_subscriberId, SubscriberTokenScope.UnsubscribeList, null, listId, Arg.Any<CancellationToken>());
+        await _tokens.Received(1).MintAsync(_subscriberId, SubscriberTokenScope.UnsubscribePage, pageId, null, "head@school.example", Arg.Any<CancellationToken>());
+        await _tokens.Received(1).MintAsync(_subscriberId, SubscriberTokenScope.UnsubscribeList, null, listId, "head@school.example", Arg.Any<CancellationToken>());
     }
 }

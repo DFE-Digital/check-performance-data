@@ -11,12 +11,15 @@ public interface ISubscriberTokenService
 {
     /// <summary>
     /// Mints a token and returns the plaintext, which is the only time it exists outside an inbox.
+    /// The token is stamped with <paramref name="emailNormalised"/> when given, which is the
+    /// address the email is delivered to. Without it the subscriber's current address is used.
     /// </summary>
     Task<string> MintAsync(
         Guid subscriberId,
         SubscriberTokenScope scope,
         Guid? pageNodeId = null,
         Guid? mailingListId = null,
+        string? emailNormalised = null,
         CancellationToken cancellationToken = default);
 
     /// <summary>

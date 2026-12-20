@@ -41,6 +41,7 @@ public sealed class SubscriberTokenService(
         SubscriberTokenScope scope,
         Guid? pageNodeId = null,
         Guid? mailingListId = null,
+        string? emailNormalised = null,
         CancellationToken cancellationToken = default)
     {
         var token = Base64UrlEncode(RandomNumberGenerator.GetBytes(TokenByteLength));
@@ -56,7 +57,9 @@ public sealed class SubscriberTokenService(
         {
             Id = Guid.NewGuid(),
             SubscriberId = subscriberId,
-            EmailNormalised = subscriber.EmailNormalised,
+            // The address the email goes to when the caller knows it. A reclaimed send keeps its
+            // claim-time address, so the subscriber's own may have moved on since.
+            EmailNormalised = emailNormalised ?? subscriber.EmailNormalised,
             TokenHash = Hash(token),
             Scope = scope.ToString(),
             PageNodeId = pageNodeId,

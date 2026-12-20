@@ -18,10 +18,10 @@ public sealed class EmailComposeContext(
     /// <summary>Mints a token for the subscriber and records it for the drain.</summary>
     public async Task<string> MintAsync(
         Guid subscriberId, SubscriberTokenScope scope, Guid? pageNodeId = null,
-        Guid? mailingListId = null, CancellationToken cancellationToken = default)
+        Guid? mailingListId = null, string? emailNormalised = null, CancellationToken cancellationToken = default)
     {
         var token = await tokens.MintAsync(
-            subscriberId, scope, pageNodeId, mailingListId, cancellationToken: cancellationToken);
+            subscriberId, scope, pageNodeId, mailingListId, emailNormalised, cancellationToken);
         _minted.Add(token);
         return token;
     }
@@ -31,7 +31,8 @@ public sealed class EmailComposeContext(
 
     /// <summary>
     /// Mints the two links every email to a subscriber carries. The unsubscribe link is minted
-    /// first, with the scope and the page or list given. A person who is not signed in cannot open
+    /// first, with the scope and the page or list given. Both carry the address the email is sent
+    /// to, which a reclaimed send keeps even when the subscriber has since moved. A person who is not signed in cannot open
     /// the settings page, so their "manage" link opens a preferences page of their own.
     /// </summary>
     public async Task<RecipientLinks> MintLinksAsync(
@@ -39,12 +40,13 @@ public sealed class EmailComposeContext(
         Guid? mailingListId = null, CancellationToken cancellationToken = default)
     {
         var unsubscribe = await MintAsync(
-            recipient.SubscriberId, unsubscribeScope, pageNodeId, mailingListId, cancellationToken);
+            recipient.SubscriberId, unsubscribeScope, pageNodeId, mailingListId, recipient.Email, cancellationToken);
         string? preferences = null;
         if (!recipient.SignedIn)
         {
             preferences = EmailLinkRedaction.PreferencesPath(await MintAsync(
-                recipient.SubscriberId, SubscriberTokenScope.ManagePreferences, cancellationToken: cancellationToken));
+                recipient.SubscriberId, SubscriberTokenScope.ManagePreferences,
+                emailNormalised: recipient.Email, cancellationToken: cancellationToken));
         }
 
         return new RecipientLinks(EmailLinkRedaction.UnsubscribePath(unsubscribe), preferences);

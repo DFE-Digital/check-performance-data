@@ -2717,6 +2717,54 @@ public sealed partial class NotificationOutboxJobTests(PostgresFixture fixture) 
         Assert.Equal("notify-abc", row.NotifyMessageId);
     }
 
+    // The email goes to the address the claim stored. If the subscriber has since moved to another
+    // address, the link in that email must still be stamped with the address that received it, or
+    // the old mailbox's unsubscribe link would act on the new address.
+    [Fact]
+    public async Task AReclaimedRow_WhoseSubscriberMoved_GetsALinkStampedWithTheAddressItWasSentTo()
+    {
+        MailerAnswers(Sent);
+        var sendId = await SeedSendAsync(watchers: 1);
+        var oldEmail = await EmailOfAsync(sendId);
+        await LeaveSendingByADeadWorkerAsync(sendId);
+        await using (var ctx = fixture.CreateContext())
+        {
+            await ctx.NotificationSendRecipients.Where(r => r.NotificationSendId == sendId)
+                .ExecuteUpdateAsync(set => set.SetProperty(r => r.SentToEmail, oldEmail));
+            await ctx.Subscribers.Where(s => s.Id == _subscriberIds[0])
+                .ExecuteUpdateAsync(set => set.SetProperty(s => s.EmailNormalised, $"moved-{Guid.NewGuid():N}@school.test"));
+
+            // A second account still follows the page at the old address, so the email is still
+            // wanted there and goes to it.
+            var otherId = Guid.NewGuid();
+            _subscriberIds.Add(otherId);
+            ctx.Subscribers.Add(new Subscriber
+            {
+                Id = otherId, UserSub = $"dsi-{otherId:N}", EmailNormalised = oldEmail,
+                Origin = "SignedIn", ConfirmedAtUtc = DateTime.UtcNow, CreatedAtUtc = DateTime.UtcNow
+            });
+            ctx.PageSubscriptions.Add(new PageSubscription
+            {
+                Id = Guid.NewGuid(), SubscriberId = otherId, PageNodeId = _pageId, CreatedAtUtc = DateTime.UtcNow
+            });
+            await ctx.SaveChangesAsync();
+        }
+        await using var services = BuildServices();
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        var call = _mailer.ReceivedCalls()
+            .Last(c => c.GetMethodInfo().Name == nameof(INotificationMailer.SendRenderedAsync));
+        var match = System.Text.RegularExpressions.Regex.Match(
+            (string)call.GetArguments()[2]!, @"/notifications/unsubscribe/([A-Za-z0-9_-]+)");
+        Assert.True(match.Success);
+        var hash = SubscriberTokenService.HashForLookup(match.Groups[1].Value);
+        await using var verify = fixture.CreateContext();
+        var stamped = await verify.SubscriberTokens.Where(t => t.TokenHash == hash)
+            .Select(t => t.EmailNormalised).SingleAsync();
+        Assert.Equal(oldEmail, stamped);
+    }
+
     // The row goes back to Pending, so it keeps the reference: the attempt after it asks again
     // rather than sending.
     [Fact]
@@ -3287,8 +3335,8 @@ public sealed partial class NotificationOutboxJobTests(PostgresFixture fixture) 
     {
         public Task<string> MintAsync(
             Guid subscriberId, SubscriberTokenScope scope, Guid? pageNodeId = null, Guid? mailingListId = null,
-            CancellationToken cancellationToken = default) =>
-            inner.MintAsync(subscriberId, scope, pageNodeId, mailingListId, cancellationToken);
+            string? emailNormalised = null, CancellationToken cancellationToken = default) =>
+            inner.MintAsync(subscriberId, scope, pageNodeId, mailingListId, emailNormalised, cancellationToken);
 
         public Task<UnsubscribeTarget?> DescribeAsync(string token, CancellationToken cancellationToken = default) =>
             inner.DescribeAsync(token, cancellationToken);

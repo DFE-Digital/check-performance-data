@@ -108,7 +108,7 @@ public sealed class SubscriberErasureService(
             await dbContext.Database
                 .SqlQuery<Guid>($"""
                     SELECT id FROM notification_send_recipients
-                    WHERE subscriber_id = ANY({snapshotIds.ToArray()})
+                    WHERE subscriber_id = ANY({snapshotIds.ToArray()}) OR sent_to_email = {email}
                     ORDER BY id
                     FOR UPDATE
                     """)
@@ -166,6 +166,15 @@ public sealed class SubscriberErasureService(
                 UPDATE notification_send_recipients SET subscriber_id = NULL, last_error = NULL,
                     sent_to_email = CASE WHEN status = 'Sending' THEN sent_to_email END
                 WHERE subscriber_id = ANY({ids})
+                """, cancellationToken);
+
+            // A send row keeps the address it went to, and the account it names can have moved to
+            // another address since. Such a row is found by its own address, as tokens are, and the
+            // moved account keeps its subscription. A row still being sent keeps the address until
+            // its worker settles it.
+            await dbContext.Database.ExecuteSqlInterpolatedAsync($"""
+                UPDATE notification_send_recipients SET sent_to_email = NULL
+                WHERE sent_to_email = {email} AND status <> 'Sending'
                 """, cancellationToken);
 
             var listCount = await dbContext.ListSubscriptions.IgnoreQueryFilters()

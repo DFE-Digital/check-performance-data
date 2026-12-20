@@ -312,6 +312,41 @@ public sealed class SubscriberErasureServiceTests(PostgresFixture fixture) : IAs
         Assert.Equal(1, doc.RootElement.GetProperty("tokens").GetInt32());
     }
 
+
+    // A send row keeps the address it was sent to. The account it names can have moved to another
+    // address since, so the erasure finds such rows by their own address too, and leaves the moved
+    // account's subscription alone.
+    [Fact]
+    public async Task Erase_ClearsTheSentToAddress_OnARowOfAnAccountThatHasMovedAway()
+    {
+        var (erased, email) = await SeedSubscriberAsync();
+        var (moved, _) = await SeedSubscriberAsync();
+        var sendId = Guid.NewGuid();
+        _sendIds.Add(sendId);
+        var movedRecipientId = Guid.NewGuid();
+        await using (var ctx = fixture.CreateContext())
+        {
+            ctx.NotificationSends.Add(new NotificationSend
+            {
+                Id = sendId, Kind = "PageChanged", Subject = "Erasure test", CreatedAtUtc = DateTime.UtcNow
+            });
+            ctx.NotificationSendRecipients.Add(new NotificationSendRecipient
+            {
+                Id = movedRecipientId, NotificationSendId = sendId, SubscriberId = moved, Status = "Sent",
+                SentToEmail = email, SentAtUtc = DateTime.UtcNow, CreatedAtUtc = DateTime.UtcNow
+            });
+            await ctx.SaveChangesAsync();
+        }
+
+        await using var runCtx = fixture.CreateContext();
+        await Sut(runCtx).EraseAsync(erased, keepBlocked: false, "admin-sub");
+
+        await using var verify = fixture.CreateContext();
+        var recipient = await verify.NotificationSendRecipients.SingleAsync(r => r.Id == movedRecipientId);
+        Assert.Null(recipient.SentToEmail);
+        Assert.Equal(moved, recipient.SubscriberId);
+        Assert.True(await verify.Subscribers.AnyAsync(s => s.Id == moved));
+    }
     [Fact]
     public async Task Erase_KeepsRecipientRows_WithNoSubscriber_AndNoLastError()
     {

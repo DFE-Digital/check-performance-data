@@ -702,10 +702,11 @@ public sealed class NotificationOutbox(IPortalDbContext dbContext, TimeProvider?
             // certainly did not go, and nothing will claim it again, so it is recorded as not sent,
             // the same as every other row the stop caught. A row with a reference may have gone:
             // it goes back to Pending, and the claim offers it again so the drain asks Notify.
+            bool updated;
             if (cancelledAtUtc is not null
                 && (unconfirmedClientReference ?? recipient.UnconfirmedClientReference) is null)
             {
-                return await StillClaimed(recipient)
+                updated = await StillClaimed(recipient)
                     .ExecuteUpdateAsync(set => set
                         .SetProperty(r => r.Status, "Skipped")
                         .SetProperty(r => r.SkipReason, "SendCancelled")
@@ -714,26 +715,29 @@ public sealed class NotificationOutbox(IPortalDbContext dbContext, TimeProvider?
                             r => unconfirmedClientReference ?? r.UnconfirmedClientReference),
                         cancellationToken) > 0;
             }
+            else
+            {
+                updated = await StillClaimed(recipient)
+                    .ExecuteUpdateAsync(set => set
+                        .SetProperty(r => r.Status, "Pending")
+                        .SetProperty(r => r.Attempts, r => r.Attempts - attemptsBack)
+                        .SetProperty(r => r.LastError, trimmed)
+                        .SetProperty(r => r.NextAttemptAtUtc, nextAttemptAtUtc)
+                        .SetProperty(r => r.FirstFailedAtUtc, firstFailedAtUtc)
+                        .SetProperty(r => r.UnconfirmedClientReference,
+                            r => unconfirmedClientReference ?? r.UnconfirmedClientReference),
+                        cancellationToken) > 0;
+            }
 
-            return await StillClaimed(recipient)
-                .ExecuteUpdateAsync(set => set
-                    .SetProperty(r => r.Status, "Pending")
-                    .SetProperty(r => r.Attempts, r => r.Attempts - attemptsBack)
-                    .SetProperty(r => r.LastError, trimmed)
-                    .SetProperty(r => r.NextAttemptAtUtc, nextAttemptAtUtc)
-                    .SetProperty(r => r.FirstFailedAtUtc, firstFailedAtUtc)
-                    .SetProperty(r => r.UnconfirmedClientReference,
-                        r => unconfirmedClientReference ?? r.UnconfirmedClientReference),
-                    cancellationToken) > 0;
+            // In the same transaction as the update, as in ParkAsync and MarkSentAsync, so a
+            // finished row never commits with an erased address still on it.
+            if (updated) await ForgetErasedRecipientAsync(recipient, cancellationToken);
+            return updated;
         }, cancellationToken);
 
         // A skipped row can be the last one a send was waiting on; a re-queued Pending row cannot
         // be, so this is a no-op in that branch.
-        if (changed)
-        {
-            await CompleteSendIfDrainedAsync(recipient.SendId, cancellationToken);
-            await ForgetErasedRecipientAsync(recipient, cancellationToken);
-        }
+        if (changed) await CompleteSendIfDrainedAsync(recipient.SendId, cancellationToken);
         return changed;
     }
 

@@ -203,6 +203,10 @@ internal sealed class NotificationDigestItemConfiguration : IEntityTypeConfigura
             .HasDatabaseName("ix_notification_digest_items_ungathered")
             .HasFilter("digest_recipient_id IS NULL");
 
+        // Deleting a send, and the foreign key check on it, look up items by send. The partial
+        // index above holds only ungathered items, so it cannot serve them.
+        builder.HasIndex(x => x.NotificationSendId, "ix_notification_digest_items_notification_send_id");
+
         // The purge of a summary's recipient rows deletes through this key.
         builder.HasIndex(x => x.DigestRecipientId)
             .HasDatabaseName("ix_notification_digest_items_digest_recipient_id");

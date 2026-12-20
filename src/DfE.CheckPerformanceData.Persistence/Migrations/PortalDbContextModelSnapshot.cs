@@ -2582,6 +2582,8 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                         .IsUnique()
                         .HasDatabaseName("ux_notification_digest_items_subscription_send");
 
+                    b.HasIndex(new[] { "NotificationSendId" }, "ix_notification_digest_items_notification_send_id");
+
                     b.ToTable("notification_digest_items", (string)null);
                 });
 

@@ -108,6 +108,32 @@ public sealed class SubscriberTokenServiceTests(PostgresFixture fixture) : IAsyn
             a => a.EntityType == nameof(SubscriberToken) && ids.Contains(a.EntityId!)));
     }
 
+    // A confirm link is one complete insert. Saved in two steps, a crash between them left a link
+    // that looked live and had no expiry, which the purge never selects.
+    [Fact]
+    public async Task MintingAConfirmLink_IsOneSave_WithItsExpiryAndNames()
+    {
+        var expires = DateTime.UtcNow.AddDays(7);
+        var pageId = await SeedFollowedPageAsync();
+        await using var ctx = fixture.CreateContext();
+        var saves = 0;
+        ctx.SavingChanges += (_, _) => saves++;
+
+        var token = await ConfirmAddressToken.MintAsync(
+            ctx, Sut(ctx), DateTime.UtcNow, TimeSpan.FromDays(7), _subscriberId, null, pageId,
+            new SubscriberNames("Ada", "Lovelace"), CancellationToken.None, sourcePageNodeId: pageId);
+
+        Assert.Equal(1, saves);
+        await using var verify = fixture.CreateContext();
+        var hash = SubscriberTokenService.HashForLookup(token);
+        var row = await verify.SubscriberTokens.SingleAsync(t => t.TokenHash == hash);
+        Assert.NotNull(row.ExpiresAtUtc);
+        Assert.InRange(row.ExpiresAtUtc!.Value, expires.AddMinutes(-1), expires.AddMinutes(1));
+        Assert.Equal("Ada", row.PendingFirstName);
+        Assert.Equal("Lovelace", row.PendingLastName);
+        Assert.Equal(pageId, row.PendingSourcePageNodeId);
+    }
+
     // ── Tokens that are not unsubscribe links ───────────────────────────────
 
     // A preferences link or a confirmation link posted to the unsubscribe endpoint is not an

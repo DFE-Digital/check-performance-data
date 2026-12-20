@@ -42,6 +42,7 @@ public sealed class SubscriberTokenService(
         Guid? pageNodeId = null,
         Guid? mailingListId = null,
         string? emailNormalised = null,
+        PendingConfirmDetails? confirm = null,
         CancellationToken cancellationToken = default)
     {
         var token = Base64UrlEncode(RandomNumberGenerator.GetBytes(TokenByteLength));
@@ -66,10 +67,14 @@ public sealed class SubscriberTokenService(
             MailingListId = mailingListId,
             CreatedAtUtc = Now,
             // A link in a sent email keeps working for the configured number of months. A confirm
-            // link has its own short life, which whoever sends it sets.
+            // link has its own short life, which whoever sends it sets, and carries its parked
+            // names and source page from the first insert.
             ExpiresAtUtc = scope == SubscriberTokenScope.ConfirmAddress
-                ? null
-                : Now.AddMonths(await LifetimeMonthsAsync())
+                ? confirm?.ExpiresAtUtc
+                : Now.AddMonths(await LifetimeMonthsAsync()),
+            PendingFirstName = confirm?.Names.First,
+            PendingLastName = confirm?.Names.Last,
+            PendingSourcePageNodeId = confirm?.SourcePageNodeId
         });
 
         await dbContext.SaveChangesAsync(cancellationToken);

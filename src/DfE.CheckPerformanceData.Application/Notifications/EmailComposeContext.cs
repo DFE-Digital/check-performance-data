@@ -21,7 +21,7 @@ public sealed class EmailComposeContext(
         Guid? mailingListId = null, string? emailNormalised = null, CancellationToken cancellationToken = default)
     {
         var token = await tokens.MintAsync(
-            subscriberId, scope, pageNodeId, mailingListId, emailNormalised, cancellationToken);
+            subscriberId, scope, pageNodeId, mailingListId, emailNormalised, cancellationToken: cancellationToken);
         _minted.Add(token);
         return token;
     }

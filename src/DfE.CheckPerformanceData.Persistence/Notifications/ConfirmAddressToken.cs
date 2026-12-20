@@ -20,20 +20,15 @@ internal static class ConfirmAddressToken
         Guid subscriberId, Guid? mailingListId, Guid? pageNodeId, SubscriberNames names,
         CancellationToken cancellationToken, Guid? sourcePageNodeId = null)
     {
-        var token = await tokens.MintAsync(
+        // One insert, complete. Names ride on the token, not the subscriber row, until the click
+        // proves the address. See the comment on the pending columns of the SubscriberToken entity.
+        // A link saved first and finished by a second save could be left with no expiry by a crash
+        // between them, and the purge would never select it.
+        return await tokens.MintAsync(
             subscriberId, SubscriberTokenScope.ConfirmAddress,
-            pageNodeId: pageNodeId, mailingListId: mailingListId, cancellationToken: cancellationToken);
-
-        // Names ride on the token, not the subscriber row, until the click proves the address. See
-        // the comment on the pending columns of the SubscriberToken entity.
-        var hash = SubscriberTokenService.HashForLookup(token)!;
-        var row = await dbContext.SubscriberTokens.SingleAsync(t => t.TokenHash == hash, cancellationToken);
-        row.ExpiresAtUtc = now.Add(lifetime);
-        row.PendingFirstName = names.First;
-        row.PendingLastName = names.Last;
-        row.PendingSourcePageNodeId = sourcePageNodeId;
-        await dbContext.SaveChangesAsync(cancellationToken);
-        return token;
+            pageNodeId: pageNodeId, mailingListId: mailingListId,
+            confirm: new PendingConfirmDetails(now.Add(lifetime), names, sourcePageNodeId),
+            cancellationToken: cancellationToken);
     }
 
     /// <summary>

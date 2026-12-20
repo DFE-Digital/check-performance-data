@@ -3335,8 +3335,9 @@ public sealed partial class NotificationOutboxJobTests(PostgresFixture fixture) 
     {
         public Task<string> MintAsync(
             Guid subscriberId, SubscriberTokenScope scope, Guid? pageNodeId = null, Guid? mailingListId = null,
-            string? emailNormalised = null, CancellationToken cancellationToken = default) =>
-            inner.MintAsync(subscriberId, scope, pageNodeId, mailingListId, emailNormalised, cancellationToken);
+            string? emailNormalised = null, PendingConfirmDetails? confirm = null,
+            CancellationToken cancellationToken = default) =>
+            inner.MintAsync(subscriberId, scope, pageNodeId, mailingListId, emailNormalised, confirm, cancellationToken);
 
         public Task<UnsubscribeTarget?> DescribeAsync(string token, CancellationToken cancellationToken = default) =>
             inner.DescribeAsync(token, cancellationToken);

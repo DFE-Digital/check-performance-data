@@ -165,11 +165,17 @@ public sealed class OpenSignupService(
         // confirm cannot both go ahead. Locked after the list, in the same order as a list delete,
         // which locks the list and then revokes the list's links. The lock may wait for another
         // transaction, so the link's state is read again under it.
-        var stillLive = await dbContext.Database.SqlQuery<bool>($"""
-            SELECT (revoked_at_utc IS NULL AND used_at_utc IS NULL) AS "Value" FROM subscriber_tokens
+        var lockedNow = Now;
+        var locked = await dbContext.Database.SqlQuery<bool>($"""
+            SELECT (revoked_at_utc IS NULL AND used_at_utc IS NULL AND expires_at_utc > {lockedNow}) AS "Value"
+            FROM subscriber_tokens
             WHERE id = {row.Id}
             FOR UPDATE
-            """).SingleAsync(cancellationToken);
+            """).ToListAsync(cancellationToken);
+
+        // Purged while this request waited: the link is gone, so the answer is the invalid page.
+        if (locked.Count == 0) return ConfirmSignupOutcome.Invalid;
+        var stillLive = locked[0];
 
         // Spent or revoked while this request waited. A double click of this link, or a second
         // link for the same address and target clicked at the same moment, has confirmed it: the
@@ -385,25 +391,38 @@ public sealed class OpenSignupService(
             return OpenSignupOutcome.Accepted;
         }
 
-        // A link that still works was already emailed for this subscriber and target, so a repeat
-        // request sends nothing. Otherwise each request mails the inbox again.
-        // The names stay as the request that made the link typed them: anyone
-        // can type any address, so a later request must not put its words on the owner's link.
-        // This runs before the clean-up below, which would clear the names of that live link.
-        if (await KeepLiveLinkAsync(subscriber.Id, target, cancellationToken))
+        // One transaction from the subscriber lock to the new link. Two requests for one address
+        // take turns, so the second finds the first's link and sends nothing, rather than both
+        // finding no link and both mailing the inbox.
+        var subscriberId = subscriber.Id;
+        var ownsTransaction = dbContext.Database.CurrentTransaction is null;
+        var token = await dbContext.ExecuteInTransactionAsync<string?>(async () =>
         {
-            return OpenSignupOutcome.Accepted;
-        }
+            // Cleared inside the delegate, so a retried transaction starts clean.
+            if (ownsTransaction) dbContext.ChangeTracker.Clear();
 
-        // A repeat request for the same subscriber and target leaves the earlier token's parked
-        // name behind otherwise — a stranger-typed name that may be about a different person than
-        // the one now signing up, with nothing to ever clear it. The fresh token supersedes it.
-        await ClearSupersededPendingNamesAsync(subscriber.Id, target, cancellationToken);
+            await dbContext.Database.SqlQuery<int>($"""
+                SELECT 1 AS "Value" FROM subscribers WHERE id = {subscriberId} FOR UPDATE
+                """).ToListAsync(cancellationToken);
 
-        var token = await ConfirmAddressToken.MintAsync(
-            dbContext, tokens, Now, _abuse.ConfirmationLifetime, subscriber.Id,
-            target.MailingListId, target.PageNodeId, validatedNames, cancellationToken,
-            target.SourcePageNodeId);
+            // A link that still works was already emailed for this subscriber and target, so a
+            // repeat request sends nothing. Otherwise each request mails the inbox again.
+            // The names stay as the request that made the link typed them: anyone
+            // can type any address, so a later request must not put its words on the owner's link.
+            // This runs before the clean-up below, which would clear the names of that live link.
+            if (await KeepLiveLinkAsync(subscriberId, target, cancellationToken)) return null;
+
+            // A repeat request for the same subscriber and target leaves the earlier token's parked
+            // name behind otherwise — a stranger-typed name that may be about a different person than
+            // the one now signing up, with nothing to ever clear it. The fresh token supersedes it.
+            await ClearSupersededPendingNamesAsync(subscriberId, target, cancellationToken);
+
+            return await ConfirmAddressToken.MintAsync(
+                dbContext, tokens, Now, _abuse.ConfirmationLifetime, subscriberId,
+                target.MailingListId, target.PageNodeId, validatedNames, cancellationToken,
+                target.SourcePageNodeId);
+        }, cancellationToken);
+        if (token is null) return OpenSignupOutcome.Accepted;
 
         // The email is queued, not sent here. A known address above returns without an email, so
         // a wait on GOV.UK Notify here would make a new address measurably slower. A background

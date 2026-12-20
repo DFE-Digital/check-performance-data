@@ -194,6 +194,91 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
         Assert.Null(subscriber.ConfirmedAtUtc);
     }
 
+    // A confirm waits on the subscriber row (a sign-in update, say). Whatever happens to the link
+    // in the meantime is read again under the lock: past its expiry or purged, it is the invalid
+    // page, never a membership after the deadline and never a 500.
+    private async Task<ConfirmWhileResult> ConfirmWhileTheLinkChangesAsync(Func<Guid, string, Task> changeLink)
+    {
+        var address = NewAddress();
+        await using var ctx = fixture.CreateContext();
+        await Sut(ctx).RequestAsync(address, _listKey, NewClient());
+        var url = CapturedUrl(_mailer);
+        var subscriberId = (await ctx.Subscribers.SingleAsync(s => s.EmailNormalised == address)).Id;
+
+        await using var holder = fixture.CreateContext();
+        await using var tx = await holder.Database.BeginTransactionAsync();
+        await holder.Database.ExecuteSqlAsync($"SELECT 1 FROM subscribers WHERE id = {subscriberId} FOR UPDATE");
+
+        await using var waiting = fixture.CreateContext();
+        var confirm = Task.Run(() => Sut(waiting).ConfirmAsync(TokenFrom(url), null, null));
+        await Task.Delay(1500);
+        Assert.False(confirm.IsCompleted);
+
+        await changeLink(subscriberId, TokenFrom(url));
+        await tx.CommitAsync();
+        return new ConfirmWhileResult(await confirm, subscriberId);
+    }
+
+    private sealed record ConfirmWhileResult(ConfirmSignupOutcome Outcome, Guid SubscriberId);
+
+    [Fact]
+    public async Task Confirm_ThatWaitsPastTheLinksExpiry_IsInvalid_AndJoinsNothing()
+    {
+        var result = await ConfirmWhileTheLinkChangesAsync(async (subscriberId, token) =>
+        {
+            var hash = SubscriberTokenService.HashForLookup(token);
+            await using var other = fixture.CreateContext();
+            await other.SubscriberTokens.Where(t => t.TokenHash == hash)
+                .ExecuteUpdateAsync(set => set.SetProperty(t => t.ExpiresAtUtc, DateTime.UtcNow.AddMinutes(-1)));
+        });
+
+        Assert.Equal(ConfirmSignupResult.LinkInvalid, result.Outcome.Result);
+        await using var verify = fixture.CreateContext();
+        Assert.False(await verify.ListSubscriptions.AnyAsync(s => s.SubscriberId == result.SubscriberId));
+    }
+
+    [Fact]
+    public async Task Confirm_ThatWaitsWhileTheLinkIsPurged_IsInvalid_NotAnError()
+    {
+        var result = await ConfirmWhileTheLinkChangesAsync(async (subscriberId, token) =>
+        {
+            var hash = SubscriberTokenService.HashForLookup(token);
+            await using var other = fixture.CreateContext();
+            await other.SubscriberTokens.Where(t => t.TokenHash == hash).ExecuteDeleteAsync();
+        });
+
+        Assert.Equal(ConfirmSignupResult.LinkInvalid, result.Outcome.Result);
+    }
+
+    // Two requests for one address at the same moment. Each used to find no live link and mail
+    // the inbox; now they take turns on the subscriber row, so the second finds the first's link.
+    [Fact]
+    public async Task TwoRequestsAtOnce_ForOneAddress_SendOneEmail()
+    {
+        var address = NewAddress();
+        await using (var first = fixture.CreateContext())
+        {
+            // The row exists already, so the race is over the link and not over creating the row.
+            await Sut(first).RequestAsync(address, _listKey, NewClient());
+        }
+        _mailer.ClearReceivedCalls();
+        await using (var expire = fixture.CreateContext())
+        {
+            await expire.SubscriberTokens.Where(t => t.Subscriber!.EmailNormalised == address)
+                .ExecuteUpdateAsync(set => set.SetProperty(t => t.RevokedAtUtc, DateTime.UtcNow));
+        }
+
+        async Task RequestOnceAsync()
+        {
+            await using var ctx = fixture.CreateContext();
+            await Sut(ctx).RequestAsync(address, _listKey, NewClient());
+        }
+        await Task.WhenAll(RequestOnceAsync(), RequestOnceAsync(), RequestOnceAsync());
+
+        Assert.Equal(1, _mailer.ReceivedCalls().Count(
+            c => c.GetMethodInfo().Name == nameof(INotificationMailer.SendListConfirmationAsync)));
+    }
+
     private async Task<Guid> SeedSignedInRowAsync(string address)
     {
         var id = Guid.NewGuid();

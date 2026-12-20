@@ -13,6 +13,7 @@ public interface ISubscriberTokenService
     /// Mints a token and returns the plaintext, which is the only time it exists outside an inbox.
     /// The token is stamped with <paramref name="emailNormalised"/> when given, which is the
     /// address the email is delivered to. Without it the subscriber's current address is used.
+    /// A confirm link takes its expiry, names and source page in <paramref name="confirm"/>.
     /// </summary>
     Task<string> MintAsync(
         Guid subscriberId,
@@ -20,6 +21,7 @@ public interface ISubscriberTokenService
         Guid? pageNodeId = null,
         Guid? mailingListId = null,
         string? emailNormalised = null,
+        PendingConfirmDetails? confirm = null,
         CancellationToken cancellationToken = default);
 
     /// <summary>

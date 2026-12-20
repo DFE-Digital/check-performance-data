@@ -158,18 +158,47 @@ public sealed class NotificationSuppressionsControllerTests
     public async Task Lift_Post_CallsUnsuppressWithTheCurrentUser_SetsTheBanner_AndRedirects()
     {
         var id = Guid.NewGuid();
-        _suppressions.UnsuppressAsync(id, "admin-sub", null, Arg.Any<CancellationToken>())
+        _suppressions.UnsuppressAsync(id, "admin-sub", Arg.Any<string?>(), Arg.Any<CancellationToken>())
             .Returns(new UnsuppressResult(UnsuppressOutcome.Lifted, "lifted@school.test"));
 
         var controller = Sut();
-        var result = await controller.Lift(id, CancellationToken.None);
+        var result = await controller.Lift(id, null, CancellationToken.None);
 
-        await _suppressions.Received(1).UnsuppressAsync(id, "admin-sub", null, Arg.Any<CancellationToken>());
+        await _suppressions.Received(1).UnsuppressAsync(id, "admin-sub", Arg.Any<string?>(), Arg.Any<CancellationToken>());
         var redirect = Assert.IsType<RedirectToActionResult>(result);
         Assert.Equal(nameof(NotificationSuppressionsController.Index), redirect.ActionName);
         var banner = (string)controller.TempData["SuppressionsResult"]!;
         Assert.Contains("l•••@s•••.test", banner);
         Assert.DoesNotContain("lifted@school.test", banner);
+    }
+
+    [Fact]
+    public async Task Lift_Post_PassesTheAddressTheAdminWasShown()
+    {
+        var id = Guid.NewGuid();
+        _suppressions.UnsuppressAsync(id, "admin-sub", "shown@school.test", Arg.Any<CancellationToken>())
+            .Returns(new UnsuppressResult(UnsuppressOutcome.Lifted, "shown@school.test"));
+
+        await Sut().Lift(id, "shown@school.test", CancellationToken.None);
+
+        await _suppressions.Received(1).UnsuppressAsync(id, "admin-sub", "shown@school.test", Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Lift_Post_WhenTheAddressChanged_GoesBackToTheConfirmationWithANotice()
+    {
+        var id = Guid.NewGuid();
+        _suppressions.UnsuppressAsync(id, "admin-sub", "old@school.test", Arg.Any<CancellationToken>())
+            .Returns(new UnsuppressResult(UnsuppressOutcome.AddressChanged, null));
+        var controller = Sut();
+
+        var result = await controller.Lift(id, "old@school.test", CancellationToken.None);
+
+        var redirect = Assert.IsType<RedirectToActionResult>(result);
+        Assert.Equal(nameof(NotificationSuppressionsController.ConfirmLift), redirect.ActionName);
+        Assert.Equal(id, redirect.RouteValues!["subscriberId"]);
+        Assert.Contains("changed", (string)controller.TempData["SuppressionsNotice"]!);
+        Assert.Null(controller.TempData["SuppressionsResult"]);
     }
 
     [Fact]
@@ -179,7 +208,7 @@ public sealed class NotificationSuppressionsControllerTests
         _suppressions.UnsuppressAsync(id, Arg.Any<string?>(), null, Arg.Any<CancellationToken>())
             .Returns(new UnsuppressResult(UnsuppressOutcome.NothingToLift, null));
 
-        var result = await Sut().Lift(id, CancellationToken.None);
+        var result = await Sut().Lift(id, null, CancellationToken.None);
 
         Assert.IsType<NotFoundResult>(result);
     }
@@ -188,11 +217,11 @@ public sealed class NotificationSuppressionsControllerTests
     public async Task Lift_Post_WhenBlocked_SetsARefusalBanner_AndDoesNot404()
     {
         var id = Guid.NewGuid();
-        _suppressions.UnsuppressAsync(id, "admin-sub", null, Arg.Any<CancellationToken>())
+        _suppressions.UnsuppressAsync(id, "admin-sub", Arg.Any<string?>(), Arg.Any<CancellationToken>())
             .Returns(new UnsuppressResult(UnsuppressOutcome.RefusedBlocked, "blocked@school.test"));
 
         var controller = Sut();
-        var result = await controller.Lift(id, CancellationToken.None);
+        var result = await controller.Lift(id, null, CancellationToken.None);
 
         var redirect = Assert.IsType<RedirectToActionResult>(result);
         Assert.Equal(nameof(NotificationSuppressionsController.Index), redirect.ActionName);

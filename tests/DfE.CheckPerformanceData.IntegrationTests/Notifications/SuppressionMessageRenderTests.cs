@@ -52,6 +52,21 @@ public sealed class SuppressionMessageRenderTests
         Assert.Equal(canLift, html.Contains("/lift\""));
     }
 
+    // The confirmation posts the address it showed, so a lift is refused if the row changed.
+    [Fact]
+    public async Task ConfirmLift_PostsTheAddressItShowed()
+    {
+        var html = await RazorPartialRenderer.RenderAsync(
+            "/Views/NotificationSuppressions/ConfirmLift.cshtml",
+            new ConfirmLiftViewModel
+            {
+                SubscriberId = Guid.NewGuid(), Email = "shown@school.test", ReasonText = "Bounced",
+                SuppressedAtUtc = DateTime.UtcNow
+            });
+
+        Assert.Contains("<input type=\"hidden\" name=\"expectedEmail\" value=\"shown@school.test\" />", html);
+    }
+
     private static NotificationPreferencesViewModel PreferencesModel(string? reason) => new()
     {
         Email = "person@example.test",

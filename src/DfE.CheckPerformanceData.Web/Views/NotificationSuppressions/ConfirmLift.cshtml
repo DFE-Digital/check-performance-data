@@ -2,6 +2,22 @@
 @model ConfirmLiftViewModel
 @{
     ViewData["Title"] = "Lift suppression?";
+    var notice = TempData["SuppressionsNotice"] as string;
+}
+
+@section PageBanner {
+    @if (!string.IsNullOrEmpty(notice))
+    {
+        <div class="govuk-notification-banner" role="region"
+             aria-labelledby="suppressions-notice-title" data-module="govuk-notification-banner">
+            <div class="govuk-notification-banner__header">
+                <h2 class="govuk-notification-banner__title" id="suppressions-notice-title">Important</h2>
+            </div>
+            <div class="govuk-notification-banner__content">
+                <p class="govuk-notification-banner__heading">@notice</p>
+            </div>
+        </div>
+    }
 }
 
 @section BackLink {
@@ -36,6 +52,7 @@
 
 <form method="post" action="/admin/notifications/suppressions/@Model.SubscriberId/lift">
     @Html.AntiForgeryToken()
+    <input type="hidden" name="expectedEmail" value="@Model.Email" />
     <div class="govuk-button-group">
         <button class="govuk-button" data-module="govuk-button" type="submit">Lift suppression</button>
         <a class="govuk-link" href="/admin/notifications/suppressions">Cancel</a>

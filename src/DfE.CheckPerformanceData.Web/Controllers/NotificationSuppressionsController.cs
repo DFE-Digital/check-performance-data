@@ -21,6 +21,7 @@ public sealed class NotificationSuppressionsController(
     ISettingService settings) : Controller
 {
     private const string ResultBannerKey = "SuppressionsResult";
+    private const string NoticeKey = "SuppressionsNotice";
 
     [HttpGet("admin/notifications/suppressions")]
     [RequiresNoStore]
@@ -67,18 +68,26 @@ public sealed class NotificationSuppressionsController(
     [RequireAdminSection(AdminNavKeys.Subscribers)]
     [ValidateAntiForgeryToken]
     [RequiresNoStore]
-    public async Task<IActionResult> Lift(Guid subscriberId, CancellationToken cancellationToken)
+    public async Task<IActionResult> Lift(Guid subscriberId, string? expectedEmail, CancellationToken cancellationToken)
     {
         Response.NoStore();
 
         var result = await suppressions.UnsuppressAsync(
-            subscriberId, currentUser.UserId, cancellationToken: cancellationToken);
+            subscriberId, currentUser.UserId, expectedEmail, cancellationToken);
 
         if (result.Outcome == UnsuppressOutcome.RefusedBlocked)
         {
             TempData[ResultBannerKey] =
                 $"{RecipientMask.Mask(result.Email ?? string.Empty)} asked never to be contacted again. Erase their data to allow email once more.";
             return RedirectToAction(nameof(Index));
+        }
+
+        if (result.Outcome == UnsuppressOutcome.AddressChanged)
+        {
+            // The address on the row is not the one the admin confirmed. Show the page again so the
+            // decision is made on the address that is there now.
+            TempData[NoticeKey] = "The address for this subscriber changed while you were looking at it. Check it and confirm again.";
+            return RedirectToAction(nameof(ConfirmLift), new { subscriberId });
         }
 
         if (result.Outcome == UnsuppressOutcome.NothingToLift) return NotFound();

@@ -162,7 +162,7 @@ Session readiness for the journey requires only `SelectedWhatToChange` and `Chec
 It has a stable, lower-case `Key` that pages refer to, so a rename never breaks a page. A list can be
 **closed**: it keeps its members and its export, but nobody new can join. An admin can also **delete**
 a list. The confirmation form sends the member count that the admin saw. If the count changed since, the
-delete does nothing and the page shows the new count. A delete hides the list: it sets `DeletedAtUtc` and `DeletedBy`, and the list row stays in
+delete does nothing and the page shows the new count. The close, reopen and delete forms also send the list's row version. If the list was changed since the page loaded, nothing happens and the admin sees the usual "changed by someone else" banner. A delete hides the list: it sets `DeletedAtUtc` and `DeletedBy`, and the list row stays in
 the database. The delete removes the list's memberships, because they hold names and nothing sends to
 a deleted list. The ledger records each removal with source `list-deleted`, which the statistics do
 not count as a leave. A query filter on `MailingList` and on `ListSubscription` hides a

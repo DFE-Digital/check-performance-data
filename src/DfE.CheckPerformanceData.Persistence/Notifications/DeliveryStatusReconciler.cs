@@ -350,15 +350,17 @@ public sealed class DeliveryStatusReconciler(
                 NotifyMessageId = r.NotifyMessageId!,
                 SentAtUtc = r.SentAtUtc,
                 Attempts = r.Attempts,
-                Email = r.Subscriber != null ? r.Subscriber.EmailNormalised : null
+                Email = r.SubscriberId != null ? r.SentToEmail : null
             })
             .ToListAsync(cancellationToken);
 
         int calls = 0, recorded = 0, suppressed = 0, requeued = 0;
 
-        var live = outstanding
-            .Where(o => o.SentAtUtc is null || o.SentAtUtc >= nowUtc - RetentionWindow)
-            .ToDictionary(o => o.NotifyMessageId, o => o, StringComparer.Ordinal);
+        // TryAdd, not ToDictionary: a repeated message id must not stop the rest of the send being
+        // reconciled. The first row with an id is the one asked about.
+        var live = new Dictionary<string, OutstandingRow>(StringComparer.Ordinal);
+        foreach (var outstandingRow in outstanding.Where(o => o.SentAtUtc is null || o.SentAtUtc >= nowUtc - RetentionWindow))
+            live.TryAdd(outstandingRow.NotifyMessageId, outstandingRow);
 
         if (live.Count > 0)
         {
@@ -467,10 +469,15 @@ public sealed class DeliveryStatusReconciler(
         if (!stillDraining || pastFinaliseWindowSince is not null)
         {
             // Conditional, not only on the reads above: "Retry failed" can put rows back in the
-            // queue after they were made. A send that holds queued rows again stays due.
+            // queue after they were made. A send that holds queued rows again stays due. A Sent row
+            // with no status keeps it due too, unless the finalise window forces the stamp: a resend
+            // that landed after the reads above would never be asked about otherwise.
+            var forced = pastFinaliseWindowSince is not null;
             await dbContext.NotificationSends
                 .Where(s => s.Id == sendId && !dbContext.NotificationSendRecipients.Any(
-                    r => r.NotificationSendId == sendId && (r.Status == "Pending" || r.Status == "Sending")))
+                    r => r.NotificationSendId == sendId
+                        && (r.Status == "Pending" || r.Status == "Sending"
+                            || (!forced && r.Status == "Sent" && r.DeliveryStatus == null))))
                 .ExecuteUpdateAsync(set => set.SetProperty(s => s.DeliveryReconciledAtUtc, nowUtc), cancellationToken);
         }
         else if (isHeld && live.Count == 0)
@@ -629,7 +636,7 @@ public sealed class DeliveryStatusReconciler(
             .MaxAsync(cancellationToken);
 
         var rows = await dbContext.NotificationSendRecipients
-            .Where(r => r.Subscriber != null && r.Subscriber.EmailNormalised == email
+            .Where(r => r.SubscriberId != null && r.SentToEmail == email
                      && (r.DeliveryStatus == NotifyDeliveryStatus.Delivered
                          || r.DeliveryStatus == NotifyDeliveryStatus.TemporaryFailure
                          || r.DeliveryStatus == NotifyDeliveryStatus.PermanentFailure)

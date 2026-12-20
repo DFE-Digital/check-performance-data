@@ -443,7 +443,8 @@ public sealed class NotificationOutbox(IPortalDbContext dbContext, TimeProvider?
             var updated = await StillClaimed(recipient)
                 .ExecuteUpdateAsync(set => set
                     .SetProperty(r => r.Status, "Sent")
-                    .SetProperty(r => r.NotifyMessageId, notifyMessageId)
+                    // A missing id is stored as null, never as an empty string.
+                    .SetProperty(r => r.NotifyMessageId, string.IsNullOrEmpty(notifyMessageId) ? null : notifyMessageId)
                     .SetProperty(r => r.SentAtUtc, _clock.GetUtcNow().UtcDateTime)
                     .SetProperty(r => r.LastError, (string?)null)
                     .SetProperty(r => r.UnconfirmedClientReference, (string?)null)

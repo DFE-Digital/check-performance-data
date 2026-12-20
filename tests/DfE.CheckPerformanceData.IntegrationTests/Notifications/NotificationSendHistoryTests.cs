@@ -462,6 +462,21 @@ public sealed partial class NotificationSendHistoryTests(PostgresFixture fixture
         Assert.All(page.Rows, r => Assert.Equal(RecipientMask.Mask(addresses.Single()), r.MaskedEmail));
     }
 
+    // A subscriber who moved address after a send still shows the address that send went to.
+    [Fact]
+    public async Task Recipients_ShowTheAddressTheEmailWentTo_NotTheCurrentOne()
+    {
+        var sendId = await SeedSendAsync(DateTime.UtcNow.AddYears(5), "Moved", [new SeededRow("Sent")]);
+        var oldAddress = $"old-{Guid.NewGuid():N}@school.test";
+        await using var ctx = fixture.CreateContext();
+        await ctx.NotificationSendRecipients.Where(r => r.NotificationSendId == sendId)
+            .ExecuteUpdateAsync(set => set.SetProperty(r => r.SentToEmail, oldAddress));
+
+        var page = await Sut(ctx).GetRecipientsAsync(sendId, RecipientStateFilter.All, 1, 50);
+
+        Assert.Equal(RecipientMask.Mask(oldAddress), Assert.Single(page.Rows).MaskedEmail);
+    }
+
     [Fact]
     public async Task Recipients_WithNoSubscriber_ReadAsAddressErased()
     {

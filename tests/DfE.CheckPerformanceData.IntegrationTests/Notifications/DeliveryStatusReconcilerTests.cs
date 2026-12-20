@@ -81,6 +81,9 @@ public sealed class DeliveryStatusReconcilerTests(PostgresFixture fixture) : IAs
     {
         var sendId = Guid.NewGuid();
         _sendIds.Add(sendId);
+        // The address the email went to, which the claim stores on the row.
+        var sentTo = await ctx.Subscribers.Where(s => s.Id == subscriberId)
+            .Select(s => s.EmailNormalised).SingleAsync();
         var messageId = Guid.NewGuid().ToString();
         ctx.NotificationSends.Add(new NotificationSend
         {
@@ -92,7 +95,7 @@ public sealed class DeliveryStatusReconcilerTests(PostgresFixture fixture) : IAs
         {
             Id = Guid.NewGuid(), NotificationSendId = sendId, SubscriberId = subscriberId,
             Status = "Sent", CreatedAtUtc = sentAtUtc, SentAtUtc = sentAtUtc,
-            NotifyMessageId = messageId, Attempts = attempts
+            NotifyMessageId = messageId, Attempts = attempts, SentToEmail = sentTo
         });
         await ctx.SaveChangesAsync();
         return (sendId, messageId);
@@ -138,7 +141,7 @@ public sealed class DeliveryStatusReconcilerTests(PostgresFixture fixture) : IAs
             {
                 Id = Guid.NewGuid(), NotificationSendId = sendId, SubscriberId = subscriberId,
                 Status = "Sent", CreatedAtUtc = sentAtUtc, SentAtUtc = sentAtUtc,
-                NotifyMessageId = messageId, Attempts = 1
+                NotifyMessageId = messageId, Attempts = 1, SentToEmail = email
             });
             recipients.Add((subscriberId, email, messageId));
         }
@@ -863,6 +866,116 @@ public sealed class DeliveryStatusReconcilerTests(PostgresFixture fixture) : IAs
         var recipient = await verify.NotificationSendRecipients.SingleAsync(r => r.NotificationSendId == sendId);
         Assert.Equal("Pending", recipient.Status);
         Assert.Null(recipient.FirstFailedAtUtc);
+    }
+
+    // The history of temporary failures is the history of the address each email went to. A
+    // subscriber who moved from A to B carries no failures at A into B.
+    [Fact]
+    public async Task Reconcile_TemporaryFailuresAtAnOldAddress_DoNotCountTowardsTheNewAddress()
+    {
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        var subscriberId = await SeedSubscriberAsync(ctx);
+        var (send1, _) = await SeedSendAsync(ctx, subscriberId, now.AddHours(-3));
+        var (send2, _) = await SeedSendAsync(ctx, subscriberId, now.AddHours(-2));
+        await ctx.NotificationSendRecipients.Where(r => r.NotificationSendId == send1 || r.NotificationSendId == send2)
+            .ExecuteUpdateAsync(set => set
+                .SetProperty(r => r.DeliveryStatus, NotifyDeliveryStatus.TemporaryFailure)
+                .SetProperty(r => r.DeliveryStatusAtUtc, now));
+        var newAddress = $"moved-{Guid.NewGuid():N}@school.test";
+        await ctx.Subscribers.Where(s => s.Id == subscriberId)
+            .ExecuteUpdateAsync(set => set.SetProperty(s => s.EmailNormalised, newAddress));
+        var (send3, msg3) = await SeedSendAsync(ctx, subscriberId, now.AddHours(-1));
+        var client = new RecordingStatusClient();
+        client.Statuses[send3.ToString()] = [new NotifyMessageStatus(msg3, NotifyDeliveryStatus.TemporaryFailure, now)];
+
+        await Sut(ctx, client).ReconcileDueAsync(now);
+
+        await using var verify = fixture.CreateContext();
+        Assert.Null((await verify.Subscribers.SingleAsync(s => s.Id == subscriberId)).SuppressedAtUtc);
+    }
+
+    // Two Sent rows stored with an empty message id must not stop the rest of the send from being
+    // reconciled.
+    [Fact]
+    public async Task Reconcile_TwoRowsWithAnEmptyMessageId_DoNotStopTheOthersBeingRecorded()
+    {
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        var subscriberId = await SeedSubscriberAsync(ctx);
+        var (sendId, messageId) = await SeedSendAsync(ctx, subscriberId, now.AddHours(-1));
+        for (var i = 0; i < 2; i++)
+        {
+            var other = await SeedSubscriberAsync(ctx);
+            ctx.NotificationSendRecipients.Add(new NotificationSendRecipient
+            {
+                Id = Guid.NewGuid(), NotificationSendId = sendId, SubscriberId = other,
+                Status = "Sent", CreatedAtUtc = now, SentAtUtc = now.AddHours(-1),
+                NotifyMessageId = string.Empty, Attempts = 1
+            });
+        }
+        await ctx.SaveChangesAsync();
+        var client = new RecordingStatusClient();
+        client.Statuses[sendId.ToString()] = [new NotifyMessageStatus(messageId, NotifyDeliveryStatus.Delivered, now)];
+
+        await Sut(ctx, client).ReconcileDueAsync(now);
+
+        await using var verify = fixture.CreateContext();
+        var row = await verify.NotificationSendRecipients
+            .SingleAsync(r => r.NotificationSendId == sendId && r.NotifyMessageId == messageId);
+        Assert.Equal(NotifyDeliveryStatus.Delivered, row.DeliveryStatus);
+    }
+
+    // Inserts a Sent row with no status just before the send is stamped reconciled, as a resend
+    // landing between the earlier read and the stamp would.
+    private sealed class LateSentRowInterceptor(Func<Task> insert) : Microsoft.EntityFrameworkCore.Diagnostics.DbCommandInterceptor
+    {
+        private int _stamps;
+
+        public override async ValueTask<Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int>> NonQueryExecutingAsync(
+            System.Data.Common.DbCommand command, Microsoft.EntityFrameworkCore.Diagnostics.CommandEventData eventData,
+            Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            // The pass first stamps sends with nothing outstanding in one statement; the late row
+            // lands before the per-send stamp that follows it.
+            if (command.CommandText.Contains("SET delivery_reconciled_at_utc =", StringComparison.Ordinal)
+                && ++_stamps == 2)
+            {
+                await insert();
+            }
+            return result;
+        }
+    }
+
+    [Fact]
+    public async Task Reconcile_ASentRowThatLandsBeforeTheFinalStamp_KeepsTheSendOpen()
+    {
+        var now = DateTime.UtcNow;
+        await using var seed = fixture.CreateContext();
+        var subscriberId = await SeedSubscriberAsync(seed);
+        var (sendId, messageId) = await SeedSendAsync(seed, subscriberId, now.AddHours(-1));
+        var client = new RecordingStatusClient();
+        client.Statuses[sendId.ToString()] = [new NotifyMessageStatus(messageId, NotifyDeliveryStatus.Delivered, now)];
+        var fired = false;
+        var late = new LateSentRowInterceptor(async () =>
+        {
+            fired = true;
+            await using var other = fixture.CreateContext();
+            var lateSubscriber = await SeedSubscriberAsync(other);
+            other.NotificationSendRecipients.Add(new NotificationSendRecipient
+            {
+                Id = Guid.NewGuid(), NotificationSendId = sendId, SubscriberId = lateSubscriber,
+                Status = "Sent", CreatedAtUtc = now, SentAtUtc = now, NotifyMessageId = "late-message", Attempts = 1
+            });
+            await other.SaveChangesAsync();
+        });
+
+        await using var ctx = fixture.CreateRetryingContext(late);
+        await Sut(ctx, client).ReconcileDueAsync(now);
+
+        Assert.True(fired, "The final stamp did not run.");
+        await using var verify = fixture.CreateContext();
+        Assert.Null((await verify.NotificationSends.SingleAsync(s => s.Id == sendId)).DeliveryReconciledAtUtc);
     }
 
     [Fact]

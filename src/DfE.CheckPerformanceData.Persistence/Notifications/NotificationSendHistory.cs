@@ -93,7 +93,8 @@ public sealed class NotificationSendHistory(
             .Select(r => new
             {
                 r.Id,
-                Email = r.Subscriber != null ? r.Subscriber.EmailNormalised : null,
+                // The address the email went to; a row not yet claimed has none, so the current one shows.
+                Email = r.SubscriberId != null ? (r.SentToEmail ?? r.Subscriber!.EmailNormalised) : null,
                 r.Status,
                 r.SkipReason,
                 r.DeliveryStatus,

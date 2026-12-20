@@ -288,6 +288,22 @@ public sealed class EmailLogResenderTests
         await _guard.DidNotReceiveWithAnyArgs().GiveBackAsync(default!);
     }
 
+    // Sending is off or the channel is a fake: the mailer answers Mocked, and nothing leaves the
+    // service. The allowance limits real mail, so it comes back. The claim stays: the attempt has a
+    // log row of its own, and the original row says it was resent and links to it.
+    [Fact]
+    public async Task AMockedSend_GivesBackTheAllowance_ButKeepsTheClaim()
+    {
+        var entry = StoredGeneric();
+        MailerReturns(new NotifySendOutcome { Succeeded = true, Mocked = true, MockReason = NotifyMockReason.SendingOff });
+
+        var result = await _sut.ResendAsync(entry.Id, ResentBy);
+
+        Assert.Equal(EmailLogResendStatus.NotSent, result.Status);
+        await _guard.Received(1).GiveBackAsync(entry);
+        await _log.DidNotReceiveWithAnyArgs().ReleaseResendClaimAsync(default, default!, default, default, default, default);
+    }
+
     [Fact]
     public async Task AGuardRefusal_HasNoAllowanceToGiveBack()
     {

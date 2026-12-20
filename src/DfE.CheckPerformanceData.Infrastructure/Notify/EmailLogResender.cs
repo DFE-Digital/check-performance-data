@@ -59,7 +59,8 @@ public sealed class EmailLogResender(
                 "This email was resent a moment ago, so it was not sent again.");
         }
 
-        // Nothing is sent on the paths below, so each one gives the claim back and no cooldown sticks.
+        // A refusal sends nothing and spends no allowance, so it gives the claim back and no cooldown
+        // sticks.
         if (await guard.RefuseAsync(entry, ct) is { } refusal)
         {
             await ReleaseAsync(entry, claimedBy, claimedAt, ct);
@@ -110,6 +111,15 @@ public sealed class EmailLogResender(
         {
             await NothingSentAsync(entry, renewed, claimedBy, claimedAt);
             return new EmailLogResendResult(EmailLogResendStatus.NotResendable, CannotRebuildRefusal);
+        }
+
+        // The allowance limits real mail. A mocked send (sending off, or a fake channel) sends
+        // nothing, so the allowance comes back. The claim stays: the attempt has a log row of its
+        // own, and the original row says it was resent and links to it. A send that reached GOV.UK
+        // Notify keeps the allowance, whether it went or failed.
+        if (attempt.Outcome == EmailLogOutcome.NotSent)
+        {
+            await TryCleanUpAsync("give back the test-send allowance", () => guard.GiveBackAsync(entry));
         }
 
         // The outcome is known now, so it is recorded whatever the caller's token says. A failure

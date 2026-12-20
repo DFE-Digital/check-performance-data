@@ -281,6 +281,31 @@ public sealed class EmailLinkRenewerTests(PostgresFixture fixture) : IAsyncLifet
             r => Assert.Null(r.RevokedAtUtc));
     }
 
+
+    // An unsubscribe can revoke the source token after the plan has read it. The mint then locks the
+    // token and re-checks it, so no fresh confirm link comes out of a revoked sign-up.
+    [Fact]
+    public async Task AConfirmation_WhoseSourceTokenIsRevokedAfterTheCheck_MintsNothing()
+    {
+        var email = NewSignupAddress();
+        var original = await RequestListAsync(email);
+        var entry = ListConfirmationRow(email, original, false);
+        var tokensBefore = await TokenCountAsync(email);
+
+        var check = new FakeSourceCheck
+        {
+            DuringListCheck = async () =>
+            {
+                await using var other = fixture.CreateContext();
+                await other.SubscriberTokens.Where(t => t.Id == entry.ConfirmTokenId)
+                    .ExecuteUpdateAsync(u => u.SetProperty(t => t.RevokedAtUtc, DateTime.UtcNow));
+            }
+        };
+
+        await using var ctx = fixture.CreateContext();
+        Assert.Null(await Sut(ctx, check).RenewAsync(entry));
+        Assert.Equal(tokensBefore, await TokenCountAsync(email));
+    }
     // A fresh confirm link that no email holds is revoked, so a repeat sign-up request sends a new one.
     [Fact]
     public async Task RevokeUnsent_RevokesTheFreshConfirmLink()

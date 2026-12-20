@@ -86,7 +86,8 @@ public sealed partial class EmailLinkRenewer(
 
         if (plan.Signup is { } signup && texts.Any(t => Holds(t, EmailLinkRedaction.ConfirmPrefix)))
         {
-            replacements.Add((EmailLinkRedaction.ConfirmPrefix, await MintConfirmAsync(signup, ct)));
+            if (await MintConfirmAsync(signup, ct) is not { } confirm) return null;
+            replacements.Add((EmailLinkRedaction.ConfirmPrefix, confirm));
         }
 
         if (plan.Follower is { } follower)
@@ -143,7 +144,7 @@ public sealed partial class EmailLinkRenewer(
 
     // The sign-up a confirmation email was sent for: the target of the confirm token that the first
     // send minted.
-    private sealed record Signup(Guid SubscriberId, Guid? MailingListId, Guid? PageNodeId, Guid? SourcePageNodeId);
+    private sealed record Signup(Guid SourceTokenId, Guid SubscriberId, Guid? MailingListId, Guid? PageNodeId, Guid? SourcePageNodeId);
 
     private sealed record Plan(string? Refusal, Follower? Follower = null, Signup? Signup = null);
 
@@ -224,6 +225,7 @@ public sealed partial class EmailLinkRenewer(
         if (confirmed) return new Plan(AlreadyConfirmedRefusal);
 
         return new Plan(null, Signup: new Signup(
+            tokenId,
             source.SubscriberId, source.MailingListId, source.PageNodeId, source.PendingSourcePageNodeId));
     }
 
@@ -318,10 +320,24 @@ public sealed partial class EmailLinkRenewer(
     // the earlier tokens for this sign-up keep none. They stay live. The names can be on a token that
     // an earlier resend minted, so every confirm token for the sign-up is read. One transaction, so
     // a failure between the two saves cannot leave the names on no token.
-    private Task<string> MintConfirmAsync(Signup signup, CancellationToken ct) =>
-        dbContext.ExecuteInTransactionAsync(async () =>
+    // Returns null when the source token was revoked or used after the plan read it.
+    private Task<string?> MintConfirmAsync(Signup signup, CancellationToken ct) =>
+        dbContext.ExecuteInTransactionAsync<string?>(async () =>
         {
             dbContext.ChangeTracker.Clear();
+
+            // The plan read the source token before this transaction. An unsubscribe can revoke it
+            // in between, so it is locked and read again here: a revoked or used sign-up gets no
+            // fresh link.
+            var stillOpen = await dbContext.Database
+                .SqlQuery<Guid>($"""
+                    SELECT id AS "Value" FROM subscriber_tokens
+                    WHERE id = {signup.SourceTokenId} AND revoked_at_utc IS NULL AND used_at_utc IS NULL
+                    FOR UPDATE
+                    """)
+                .ToListAsync(ct);
+            if (stillOpen.Count == 0) return null;
+
             var earlier = await dbContext.SubscriberTokens
                 .Where(t => t.SubscriberId == signup.SubscriberId && t.Scope == ConfirmScope
                     && t.MailingListId == signup.MailingListId && t.PageNodeId == signup.PageNodeId

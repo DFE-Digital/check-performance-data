@@ -25,11 +25,15 @@ internal sealed class FakeSourceCheck : IOpenSignupSourceCheck
     /// <summary>The source pages the list check was asked about, in order.</summary>
     public List<Guid?> ListSourcesAsked { get; } = [];
 
-    public Task<bool> AllowsOpenListSignupAsync(
+    /// <summary>Runs inside the list check, to model a change that lands after the first reads.</summary>
+    public Func<Task>? DuringListCheck { get; set; }
+
+    public async Task<bool> AllowsOpenListSignupAsync(
         Guid? sourcePageId, string listKey, CancellationToken cancellationToken = default)
     {
         ListSourcesAsked.Add(sourcePageId);
-        return Task.FromResult(Open && !(sourcePageId is { } id && ClosedSources.Contains(id)));
+        if (DuringListCheck is { } hook) await hook();
+        return Open && !(sourcePageId is { } id && ClosedSources.Contains(id));
     }
 
     public Task<bool> OffersListAsync(

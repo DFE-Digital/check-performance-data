@@ -111,6 +111,7 @@ public sealed class DigestEndToEndTests(PostgresFixture fixture) : IAsyncLifetim
         {
             Id = id, Segment = slug, Path = $"digest-e2e-{slug}", Title = title, PageType = "content"
         });
+        _pageNodes.IsPublishedAsync(id).Returns(true);
         return id;
     }
 

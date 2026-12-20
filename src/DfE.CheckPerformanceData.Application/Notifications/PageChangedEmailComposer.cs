@@ -27,6 +27,10 @@ public sealed class PageChangedEmailComposer(
         var page = await pages.GetNodeByIdAsync(pageNodeId);
         if (page is null) return ComposedEmail.Skip("PageRemoved");
 
+        // Unpublishing keeps the page but ends its live version, so a link to it would return 404.
+        // The summary emails already leave such a page out.
+        if (!await pages.IsPublishedAsync(pageNodeId)) return ComposedEmail.Skip("PageUnpublished");
+
         // The claim's time covers the whole batch, which can be slow. Renewed here, the lease
         // covers this send. When the renewal finds that another worker took the row back, that
         // worker sends it, so this one does not.

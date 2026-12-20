@@ -59,6 +59,7 @@ public sealed partial class NotificationOutboxJobTests(PostgresFixture fixture) 
             Id = _pageId, Segment = slug, Path = $"job-{slug}",
             Title = "Exclusions guidance", PageType = "content"
         });
+        _pageNodes.IsPublishedAsync(_pageId).Returns(true);
         _mailer.SendRenderedAsync(
                 Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
                 Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
@@ -2276,6 +2277,26 @@ public sealed partial class NotificationOutboxJobTests(PostgresFixture fixture) 
         Assert.Empty(_mailer.ReceivedCalls());
         await using var verify = fixture.CreateContext();
         Assert.False(await verify.SubscriberTokens.AnyAsync(t => _subscriberIds.Contains(t.SubscriberId)));
+    }
+
+    // The page was unpublished after the send was queued. The page still exists, but a link to it
+    // would return 404, so nothing goes out, and the summary emails already skip such a page.
+    [Fact]
+    public async Task APageUnpublishedAfterTheSendWasQueued_IsSkippedAsPageUnpublished_AndNothingIsSent()
+    {
+        var sendId = await SeedSendAsync(watchers: 2);
+        _pageNodes.IsPublishedAsync(_pageId).Returns(false);
+        await using var services = BuildServices();
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        var rows = await RowsAsync(sendId);
+        Assert.All(rows, r =>
+        {
+            Assert.Equal("Skipped", r.Status);
+            Assert.Equal("PageUnpublished", r.SkipReason);
+        });
+        Assert.Empty(_mailer.ReceivedCalls());
     }
 
     [Fact]

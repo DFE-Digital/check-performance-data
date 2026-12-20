@@ -91,6 +91,7 @@ public static class NotificationSendDisplay
         "SendCancelled" => "The send was stopped",
         "Suppressed" => "Emails to this address are turned off",
         "PageRemoved" => "The page was deleted before this was sent",
+        "PageUnpublished" => "The page was unpublished before this was sent",
         "NoTemplate" => "No email template to send",
         "TemplateMissing" => "No email template to send",
         "DuplicateAddress" => "Another subscriber on this send has the same address",

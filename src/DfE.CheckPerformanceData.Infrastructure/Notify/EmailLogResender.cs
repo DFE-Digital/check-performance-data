@@ -81,10 +81,29 @@ public sealed class EmailLogResender(
 
         // The senders write the new row, so the scope is how it learns which entry it repeats.
         EmailResendResult? attempt;
-        using (EmailLogResendScope.Begin(id))
-        using (EmailLogSentByScope.Begin(resentBy))
+        try
         {
-            attempt = await AttemptAsync(renewed, ct);
+            using (EmailLogResendScope.Begin(id))
+            using (EmailLogSentByScope.Begin(resentBy))
+            {
+                attempt = await AttemptAsync(renewed, ct);
+            }
+        }
+        catch (Exception ex)
+        {
+            // The senders catch a failure of the Notify call itself and return its outcome. So an
+            // exception that reaches here came before anything was sent: the template, the channel or
+            // the database. The fresh links are revoked and the claim is given back, so no live
+            // token waits in an email that never went and no cooldown sticks.
+            await links.RevokeUnsentAsync(entry, renewed, CancellationToken.None);
+            await ReleaseAsync(entry, claimedBy, claimedAt, CancellationToken.None);
+            if (ex is OperationCanceledException) throw;
+
+            _logger.LogWarning(
+                "A resend from the email log could not be prepared, so nothing was sent. {ExceptionType}",
+                ex.GetType().Name);
+            return new EmailLogResendResult(
+                EmailLogResendStatus.NotResendable, "This email could not be sent. Nothing was sent. Try again later.");
         }
 
         // CanRebuild passed for the stored row, but the renewed row is what is sent. When no sender

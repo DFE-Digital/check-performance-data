@@ -166,6 +166,44 @@ public sealed class EmailLogResenderTests
         await _links.DidNotReceiveWithAnyArgs().RecordResendOutcomeAsync(default!, default, default);
     }
 
+    // The mailer catches a failure of the Notify call itself, so an exception that reaches the
+    // resender came before anything was sent: the template, the channel or the database. The fresh
+    // links are revoked and the claim is given back, so no cooldown sticks and no live token waits
+    // in an email that never went.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ASendThatThrows_ReleasesTheClaim_RevokesTheFreshLinks_AndSaysNothingWasSent(bool cancelled)
+    {
+        var entry = StoredGeneric();
+        using var cts = new CancellationTokenSource();
+        _mailer.SendRenderedAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<string?>(),
+                Arg.Any<CancellationToken>())
+            .Returns<NotifySendOutcome>(_ =>
+            {
+                if (!cancelled) throw new InvalidOperationException("settings could not be read");
+                cts.Cancel();
+                throw new OperationCanceledException(cts.Token);
+            });
+
+        if (cancelled)
+        {
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => _sut.ResendAsync(entry.Id, ResentBy, cts.Token));
+        }
+        else
+        {
+            var result = await _sut.ResendAsync(entry.Id, ResentBy, cts.Token);
+            Assert.Equal(EmailLogResendStatus.NotResendable, result.Status);
+            Assert.Equal("This email could not be sent. Nothing was sent. Try again later.", result.Detail);
+        }
+
+        await _log.Received(1).ReleaseResendClaimAsync(
+            entry.Id, ResentBy, ClaimedAt, entry.ResentAtUtc, entry.ResentBy, Arg.Any<CancellationToken>());
+        await _links.Received(1).RevokeUnsentAsync(entry, entry, Arg.Any<CancellationToken>());
+        await _links.DidNotReceiveWithAnyArgs().RecordResendOutcomeAsync(default!, default, default);
+    }
+
     // A renewer that left a link masked may still have made the others. They are revoked too.
     [Fact]
     public async Task ARenewedRowThatStillHoldsAMaskedLink_RevokesTheFreshLinks()

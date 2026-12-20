@@ -7,9 +7,13 @@ namespace DfE.CheckPerformanceData.Infrastructure.Notify;
 
 // The module's own outbound mail. Resolves a channel per call from INotifyRuntime rather than
 // holding a single client and identity for the process's whole lifetime, so a key an admin just
-// entered, or the sending switch, takes effect on the very next send with no restart. Nothing
-// here throws, because every caller is a public form or a background job for which a Notify
-// outage must not become an error page or a lost row.
+// entered, or the sending switch, takes effect on the very next send with no restart. A failure
+// of the Notify call itself never throws: it is returned as an outcome, because every caller is a
+// public form or a background job for which a Notify outage must not become an error page or a
+// lost row. A failure before that call (reading the template or the settings) can throw. Then
+// nothing was sent, and each caller handles it: the confirmation sender records it as not sent,
+// the email log resender gives back its claim and revokes its links, and the page follow welcome
+// reports it as not sent.
 public sealed class NotificationMailer(
     INotifyRuntime runtime,
     IOptions<NotifySettings> settings,

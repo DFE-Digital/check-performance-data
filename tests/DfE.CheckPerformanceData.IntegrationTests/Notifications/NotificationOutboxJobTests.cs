@@ -278,7 +278,7 @@ public sealed partial class NotificationOutboxJobTests(PostgresFixture fixture) 
         await using var ctx = fixture.CreateContext();
         ctx.MailingLists.Add(new MailingList
         {
-            Id = _listId, Key = $"jw-{_listId:N}"[..16], Name = "KS4 updates", IsActive = true,
+            Id = _listId, Key = $"jw-{_listId:N}"[..16], Name = "KS4 updates", IsActive = true, NameCollection = NameCollection.Optional,
             CreatedAtUtc = DateTime.UtcNow
         });
         ctx.EmailTemplates.Add(new EmailTemplate

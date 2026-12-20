@@ -235,6 +235,7 @@ public sealed class ListWelcomeSafeguardTests(PostgresFixture fixture) : IAsyncL
         }
 
         await using var ctx = fixture.CreateContext();
+        await SetNamesAsync(ctx, NameCollection.Optional);
         var details = await new ListWelcomeDetailsReader(ctx).GetAsync(_listId, joining);
 
         Assert.NotNull(details);
@@ -244,6 +245,48 @@ public sealed class ListWelcomeSafeguardTests(PostgresFixture fixture) : IAsyncL
         var own = await new ListWelcomeDetailsReader(ctx).GetAsync(_listId, other);
         Assert.Equal("Alex", own!.FirstName);
         Assert.Equal("Other", own.LastName);
+    }
+
+    // A welcome can wait in the outbox while sending is off. If the list stops asking for names in
+    // that time, the email is composed without the names, as the list screens show none.
+    [Fact]
+    public async Task Details_OfAListThatNoLongerCollectsNames_CarryNoNames()
+    {
+        var subscriber = Guid.NewGuid();
+        var address = $"held-{Guid.NewGuid():N}@example.test";
+        _addresses.Add(address);
+        await using (var seed = fixture.CreateContext())
+        {
+            seed.Subscribers.Add(new Subscriber
+            {
+                Id = subscriber, EmailNormalised = address, Origin = "Anonymous",
+                ConfirmedAtUtc = DateTime.UtcNow, CreatedAtUtc = DateTime.UtcNow
+            });
+            seed.ListSubscriptions.Add(new ListSubscription
+            {
+                Id = Guid.NewGuid(), SubscriberId = subscriber, MailingListId = _listId, CreatedAtUtc = DateTime.UtcNow,
+                FirstName = "Sam", LastName = "Held"
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var ctx = fixture.CreateContext();
+        await SetNamesAsync(ctx, NameCollection.Optional);
+        var whileAsked = await new ListWelcomeDetailsReader(ctx).GetAsync(_listId, subscriber);
+        await SetNamesAsync(ctx, NameCollection.None);
+        var afterwards = await new ListWelcomeDetailsReader(ctx).GetAsync(_listId, subscriber);
+
+        Assert.Equal("Sam", whileAsked!.FirstName);
+        Assert.Equal("KS4 updates", afterwards!.ListName);
+        Assert.Null(afterwards.FirstName);
+        Assert.Null(afterwards.LastName);
+    }
+
+    private async Task SetNamesAsync(PortalDbContext ctx, NameCollection names)
+    {
+        var list = await ctx.MailingLists.SingleAsync(l => l.Id == _listId);
+        list.NameCollection = names;
+        await ctx.SaveChangesAsync();
     }
 
     // A clock that always gives the same instant.

@@ -105,6 +105,8 @@ public sealed class SubscriberDirectory(
             .Select(g => new { SubscriberId = g.Key, Count = g.Count() })
             .ToDictionaryAsync(g => g.SubscriberId, g => g.Count, cancellationToken);
 
+        // Every name held, including names a list keeps after it stops asking for them. This screen
+        // shows all the data held about a person, so an admin can answer an access request or erase it.
         var namesById = await dbContext.ListSubscriptions
             .Where(m => allIds.Contains(m.SubscriberId) && (m.FirstName != null || m.LastName != null))
             .Select(m => new { m.SubscriberId, Name = (m.FirstName + " " + m.LastName).Trim() })
@@ -186,6 +188,7 @@ public sealed class SubscriberDirectory(
             .ToList();
 
         // Ordered by list name. The list id and the row id break a tie, so each row is on one page.
+        // The names are shown whatever the list's names setting is now: this page shows all data held.
         // Two subscriber rows that share the address can each be in the same list.
         var lists = await dbContext.ListSubscriptions
             .Where(m => ids.Contains(m.SubscriberId))

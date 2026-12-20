@@ -10,9 +10,10 @@ public sealed class ListWelcomeDetailsReader(IPortalDbContext dbContext) : IList
         Guid mailingListId, Guid subscriberId, CancellationToken cancellationToken = default)
     {
         // The list is read through the soft-delete filter: a deleted list has no welcome to send.
-        var name = await dbContext.MailingLists
-            .Where(l => l.Id == mailingListId).Select(l => l.Name).SingleOrDefaultAsync(cancellationToken);
-        if (name is null) return null;
+        var list = await dbContext.MailingLists
+            .Where(l => l.Id == mailingListId).Select(l => new { l.Name, l.NameCollection })
+            .SingleOrDefaultAsync(cancellationToken);
+        if (list is null) return null;
 
         // A membership of any confirmed row on the same address keeps the welcome, as the claim's
         // membership check counts the address and not the row. The names come only from this
@@ -28,8 +29,10 @@ public sealed class ListWelcomeDetailsReader(IPortalDbContext dbContext) : IList
             .Select(s => new { Own = s.SubscriberId == subscriberId, s.FirstName, s.LastName })
             .FirstOrDefaultAsync(cancellationToken);
         if (membership is null) return null;
-        return membership.Own
-            ? new ListWelcomeDetails(name, membership.FirstName, membership.LastName)
-            : new ListWelcomeDetails(name, null, null);
+        // A list that collects no names shows none, even names given while it still asked. A welcome
+        // held in the outbox is composed when it goes, so it follows the setting at that time.
+        return membership.Own && list.NameCollection != NameCollection.None
+            ? new ListWelcomeDetails(list.Name, membership.FirstName, membership.LastName)
+            : new ListWelcomeDetails(list.Name, null, null);
     }
 }

@@ -24,7 +24,10 @@ public sealed class SignupConfirmationGate(IPortalDbContext dbContext, TimeProvi
                 && t.Scope == ConfirmScope
                 && t.UsedAtUtc == null
                 && t.RevokedAtUtc == null
-                && t.ExpiresAtUtc != null && t.ExpiresAtUtc > now,
+                && t.ExpiresAtUtc != null && t.ExpiresAtUtc > now
+                // Minted for the address the row still has. A row that moved to another address
+                // since leaves the link with the old mailbox, which must not be mailed it.
+                && dbContext.Subscribers.Any(s => s.Id == t.SubscriberId && s.EmailNormalised == t.EmailNormalised),
             cancellationToken);
         if (!live) return false;
 

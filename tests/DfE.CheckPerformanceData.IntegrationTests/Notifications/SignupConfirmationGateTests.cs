@@ -40,13 +40,14 @@ public sealed class SignupConfirmationGateTests(PostgresFixture fixture) : IAsyn
     private static string NewHash() => SubscriberTokenService.HashForLookup(Guid.NewGuid().ToString("N"))!;
 
     private async Task<string> AddTokenAsync(
-        DateTime? usedAt = null, DateTime? revokedAt = null, TimeSpan? lifetime = null)
+        DateTime? usedAt = null, DateTime? revokedAt = null, TimeSpan? lifetime = null, string? address = null)
     {
         var hash = NewHash();
         await using var ctx = fixture.CreateContext();
         ctx.SubscriberTokens.Add(new SubscriberToken
         {
             Id = Guid.NewGuid(), SubscriberId = _subscriberId, TokenHash = hash,
+            EmailNormalised = address ?? _address,
             Scope = nameof(SubscriberTokenScope.ConfirmAddress),
             CreatedAtUtc = DateTime.UtcNow,
             ExpiresAtUtc = DateTime.UtcNow + (lifetime ?? TimeSpan.FromHours(1)),
@@ -141,6 +142,11 @@ public sealed class SignupConfirmationGateTests(PostgresFixture fixture) : IAsyn
     [Fact]
     public async Task ALiveLinkForAnUnsuppressedAddress_IsWanted() =>
         Assert.True(await WantedAsync(await AddTokenAsync()));
+
+    // The row moved to another address after the link was minted for the old one.
+    [Fact]
+    public async Task ALinkMintedForAnAddressTheRowHasLeft_IsNotWanted() =>
+        Assert.False(await WantedAsync(await AddTokenAsync(address: $"old-{Guid.NewGuid():N}@example.test")));
 
     [Fact]
     public async Task AnUnknownLink_IsNotWanted() =>

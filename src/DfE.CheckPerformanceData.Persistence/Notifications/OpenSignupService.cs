@@ -152,9 +152,14 @@ public sealed class OpenSignupService(
         // Then the subscriber row, so two confirms for one address (a double click, or two links
         // opened at once) take turns. Without it each holds its own link and then waits for the
         // other's when it revokes the address's other links: a deadlock.
-        await dbContext.Database.SqlQuery<int>($"""
-            SELECT 1 AS "Value" FROM subscribers WHERE id = {row.SubscriberId} FOR UPDATE
-            """).ToListAsync(cancellationToken);
+        var currentAddress = await dbContext.Database.SqlQuery<string>($"""
+            SELECT email_normalised AS "Value" FROM subscribers WHERE id = {row.SubscriberId} FOR UPDATE
+            """).SingleOrDefaultAsync(cancellationToken);
+
+        // The link was minted for one address. A row that has moved to another since (a sign-in
+        // moves it) is no longer that mailbox's, so the old mailbox's link joins nothing on it.
+        if (currentAddress is null || currentAddress != row.EmailNormalised)
+            return ConfirmSignupOutcome.Invalid;
 
         // Then the link itself, so an unsubscribe that revokes it (SubscriptionRemoval) and this
         // confirm cannot both go ahead. Locked after the list, in the same order as a list delete,

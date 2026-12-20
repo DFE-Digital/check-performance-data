@@ -167,6 +167,33 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
         Assert.True(await ctx.ListSubscriptions.AnyAsync(s => s.SubscriberId == subscriber.Id));
     }
 
+    // A link is bound to the address it was minted for. If the row moves to another address
+    // between the request and the click, the old mailbox's link must not join anything on the
+    // moved row.
+    [Fact]
+    public async Task Confirm_ForALinkMintedBeforeTheRowMoved_IsInvalid_AndJoinsNothing()
+    {
+        var address = NewAddress();
+        await using var ctx = fixture.CreateContext();
+        await Sut(ctx).RequestAsync(address, _listKey, NewClient());
+        var url = CapturedUrl(_mailer);
+        var movedTo = NewAddress();
+        await using (var move = fixture.CreateContext())
+        {
+            await move.Subscribers.Where(s => s.EmailNormalised == address)
+                .ExecuteUpdateAsync(set => set.SetProperty(s => s.EmailNormalised, movedTo));
+        }
+
+        await using var confirm = fixture.CreateContext();
+        var outcome = await Sut(confirm).ConfirmAsync(TokenFrom(url), null, null);
+
+        Assert.Equal(ConfirmSignupResult.LinkInvalid, outcome.Result);
+        await using var verify = fixture.CreateContext();
+        var subscriber = await verify.Subscribers.SingleAsync(s => s.EmailNormalised == movedTo);
+        Assert.False(await verify.ListSubscriptions.AnyAsync(s => s.SubscriberId == subscriber.Id));
+        Assert.Null(subscriber.ConfirmedAtUtc);
+    }
+
     private async Task<Guid> SeedSignedInRowAsync(string address)
     {
         var id = Guid.NewGuid();

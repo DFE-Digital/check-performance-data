@@ -37,10 +37,15 @@ public sealed class UnconfirmedSignupPurgeServiceTests(PostgresFixture fixture) 
         await ctx.EmailLogEntries.Where(e => _emails.Contains(e.Recipient)).ExecuteDeleteAsync();
     }
 
-    private async Task<UnconfirmedSignupPurgeResult> PurgeAsync(DateTime? cutoff = null)
+    private sealed class FixedClock(DateTime utc) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => new(utc, TimeSpan.Zero);
+    }
+
+    private async Task<UnconfirmedSignupPurgeResult> PurgeAsync(DateTime? cutoff = null, int batchSize = 500)
     {
         await using var ctx = fixture.CreateContext();
-        return await new UnconfirmedSignupPurgeService(ctx).PurgeAsync(cutoff ?? Cutoff);
+        return await new UnconfirmedSignupPurgeService(ctx, new FixedClock(Now), batchSize).PurgeAsync(cutoff ?? Cutoff);
     }
 
     private async Task<Guid> SeedAsync(
@@ -65,13 +70,14 @@ public sealed class UnconfirmedSignupPurgeServiceTests(PostgresFixture fixture) 
     }
 
     private async Task SeedTokenAsync(
-        Guid subscriberId, DateTime createdAtUtc, string scope = "ConfirmAddress", string? pendingFirstName = null)
+        Guid subscriberId, DateTime createdAtUtc, string scope = "ConfirmAddress", string? pendingFirstName = null,
+        DateTime? expiresAtUtc = null)
     {
         await using var ctx = fixture.CreateContext();
         ctx.SubscriberTokens.Add(new SubscriberToken
         {
             Id = Guid.NewGuid(), SubscriberId = subscriberId, TokenHash = Guid.NewGuid().ToString("N"),
-            Scope = scope, CreatedAtUtc = createdAtUtc, ExpiresAtUtc = createdAtUtc.AddDays(7),
+            Scope = scope, CreatedAtUtc = createdAtUtc, ExpiresAtUtc = expiresAtUtc ?? createdAtUtc.AddDays(7),
             PendingFirstName = pendingFirstName
         });
         await ctx.SaveChangesAsync();
@@ -246,6 +252,46 @@ public sealed class UnconfirmedSignupPurgeServiceTests(PostgresFixture fixture) 
         await PurgeAsync();
 
         Assert.True(await SubscriberExistsAsync(id));
+    }
+
+    // The wait setting can be shorter than the link lifetime. A link somebody can still click must
+    // not lose its sign-up.
+    [Fact]
+    public async Task AnOldSignupWhoseConfirmationLinkIsStillLive_IsKept()
+    {
+        var id = await SeedAsync(Now.AddDays(-9));
+        await SeedTokenAsync(id, Now.AddDays(-9), expiresAtUtc: Now.AddDays(3));
+
+        var result = await PurgeAsync();
+
+        Assert.True(await SubscriberExistsAsync(id));
+        Assert.Equal(0, result.Subscribers);
+        Assert.Equal(1, await TokenCountAsync(id));
+    }
+
+    [Fact]
+    public async Task AnOldPendingRequestWhoseLinkIsStillLive_IsKept()
+    {
+        var id = await SeedAsync(Now.AddDays(-60), confirmed: true);
+        await SeedTokenAsync(id, Now.AddDays(-30), pendingFirstName: "Pat", expiresAtUtc: Now.AddDays(1));
+
+        var result = await PurgeAsync();
+
+        Assert.Equal(0, result.PendingRequests);
+        Assert.Equal(1, await TokenCountAsync(id));
+    }
+
+    [Fact]
+    public async Task ABacklogLargerThanOneBatch_IsDeletedInBatches()
+    {
+        var ids = new List<Guid>();
+        for (var i = 0; i < 5; i++) ids.Add(await SeedAsync(Now.AddDays(-9)));
+
+        var result = await PurgeAsync(batchSize: 2);
+
+        Assert.Equal(5, result.Subscribers);
+        await using var ctx = fixture.CreateContext();
+        Assert.False(await ctx.Subscribers.AnyAsync(s => ids.Contains(s.Id)));
     }
 
     [Fact]

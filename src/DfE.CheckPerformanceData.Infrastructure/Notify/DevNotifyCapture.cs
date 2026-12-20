@@ -64,10 +64,14 @@ public sealed class DevNotifyCapture : IDevNotifyCapture
             _clock.GetUtcNow().UtcDateTime,
             templateId,
             clientReference,
+            // The address and a bulk confirmation's pupil names are never kept, as in the console log.
             (personalisation ?? new Dictionary<string, object>())
+                .Where(kv => !NotifyService.KeysNoConsoleLogShows.Contains(kv.Key))
                 .ToDictionary(kv => kv.Key, kv => kv.Value?.ToString()),
             oneClickUnsubscribeUrl);
 
+        // Read, add, write back: two emails to one address at the same moment can lose one. This
+        // is a test aid for .test addresses, where mail arrives one at a time, so it takes no lock.
         var kept = await ReadAsync(email, cancellationToken);
         var updated = new[] { captured }.Concat(kept).Take(MaxEmailsPerAddress).ToList();
 

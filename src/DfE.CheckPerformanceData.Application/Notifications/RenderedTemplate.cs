@@ -13,4 +13,13 @@ public sealed record RenderedTemplate
 
     /// <summary>False when at least one URL placeholder was rejected and must not be sent as-is.</summary>
     public bool IsSendable => RejectedLinks.Count == 0;
+
+    // The subject and body can hold token links, so the generated ToString shows them masked.
+    private bool PrintMembers(System.Text.StringBuilder builder)
+    {
+        builder.Append("Subject = ").Append(EmailLinkRedaction.Redact(Subject))
+            .Append(", Body = ").Append(EmailLinkRedaction.Redact(Body))
+            .Append(", RejectedLinks = ").Append(RejectedLinks.Count);
+        return true;
+    }
 }

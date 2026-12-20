@@ -127,6 +127,35 @@ public sealed class DevConsoleNotifyEmailClientTests
             Arg.Any<Func<object, Exception?, string>>());
     }
 
+    // A confirm, preferences or unsubscribe link carries a token that acts for the subscriber. The
+    // fake is also the channel on any host with no usable key, so Debug must not print the token.
+    [Fact]
+    public async Task SendEmailAsync_DebugPersonalisation_MasksTheTokenInALink()
+    {
+        var token = new string('A', 43);
+        await _sut.SendEmailAsync(
+            "alice@example.org",
+            "template-id",
+            new Dictionary<string, object>
+            {
+                ["confirm url"] = $"https://example.org/notifications/confirm/{token}",
+                ["body"] = $"Stop: https://example.org/notifications/unsubscribe/{token}"
+            });
+
+        _logger.DidNotReceive().Log(
+            Arg.Any<LogLevel>(),
+            Arg.Any<EventId>(),
+            Arg.Is<object>(o => o.ToString()!.Contains(token)),
+            Arg.Any<Exception>(),
+            Arg.Any<Func<object, Exception?, string>>());
+        _logger.Received(1).Log(
+            LogLevel.Debug,
+            Arg.Any<EventId>(),
+            Arg.Is<object>(o => o.ToString()!.Contains("/notifications/confirm/[redacted]")),
+            Arg.Any<Exception>(),
+            Arg.Any<Func<object, Exception?, string>>());
+    }
+
     [Fact]
     public async Task SendEmailAsync_InformationLevelSummary_NeverContainsAPersonalisationValue()
     {

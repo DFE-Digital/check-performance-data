@@ -1,3 +1,4 @@
+using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Application.Notify;
 using Microsoft.Extensions.Logging;
 
@@ -43,10 +44,15 @@ public sealed class DevConsoleNotifyEmailClient(
         // Everything a developer needs to follow a confirmation or unsubscribe link locally,
         // gated to Debug so it never ships at a deployed environment's default Information
         // level (see docs/technical/local-development/notify-configuration.md). The address and
-        // the pupil names of a bulk confirmation are withheld even here.
+        // the pupil names of a bulk confirmation are withheld even here, and the token in a
+        // confirm, preferences or unsubscribe link is masked: it acts for the subscriber, and this
+        // fake is also the channel on any host with no usable key. The links themselves can be
+        // followed from the development capture.
         var personalisationText = personalisation is { Count: > 0 }
             ? string.Join(", ", personalisation.Select(kv =>
-                NotifyService.KeysNoConsoleLogShows.Contains(kv.Key) ? $"{kv.Key}=(withheld)" : $"{kv.Key}={kv.Value}"))
+                NotifyService.KeysNoConsoleLogShows.Contains(kv.Key)
+                    ? $"{kv.Key}=(withheld)"
+                    : $"{kv.Key}={EmailLinkRedaction.Redact(kv.Value?.ToString())}"))
             : "(none)";
         logger.LogDebug(
             "[Notify:Fake] Personalisation for ***@{Domain}: {Personalisation}",

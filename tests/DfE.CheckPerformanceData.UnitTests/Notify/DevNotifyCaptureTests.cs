@@ -140,6 +140,24 @@ public sealed class DevNotifyCaptureTests
     }
 
     [Fact]
+    public async Task RecordAsync_NeverKeepsTheAddressOrPupilNameValues()
+    {
+        var capture = Capture();
+
+        await capture.RecordAsync("pat@school.test", "template-1",
+            new Dictionary<string, object>
+            {
+                ["subject"] = "Subject",
+                ["email address"] = "pat@school.test",
+                ["references"] = "REF1 - Jamie Pupilname - Add"
+            },
+            null, null, CancellationToken.None);
+
+        var kept = Assert.Single(await capture.ReadAsync("pat@school.test", CancellationToken.None));
+        Assert.Equal(["subject"], kept.Personalisation.Keys);
+    }
+
+    [Fact]
     public void IsAllowed_IsFalse_WithNoHostEnvironment()
     {
         Assert.False(DevNotifyCapture.IsAllowed(Config(true, "true"), null));

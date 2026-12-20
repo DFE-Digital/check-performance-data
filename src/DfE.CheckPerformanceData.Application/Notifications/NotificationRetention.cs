@@ -21,4 +21,13 @@ public static class NotificationRetention
 
     /// <summary>A cutoff of now or later would empty the whole email log.</summary>
     public const int EmailLogLeastDays = 1;
+
+    /// <summary>
+    /// Ten years. A value far above this makes the date sum throw on every purge, and no
+    /// retention period asked for is longer.
+    /// </summary>
+    public const int MostDays = 3650;
+
+    /// <summary>Ten years, for the same reason as <see cref="MostDays"/>.</summary>
+    public const int LinkLifetimeMostMonths = 120;
 }

@@ -99,4 +99,42 @@ public sealed class SettingServiceRetentionValueTests
 
         await _repository.Received(1).DeleteAsync(key);
     }
+
+    // A huge number makes AddDays or AddMonths throw on every purge or send, so there is a ceiling.
+    [Theory]
+    [InlineData("NotificationsSendRecipientRetentionDays", "3651", "Enter a whole number of days, no more than 3650")]
+    [InlineData("NotificationsHistoryRetentionDays", "99999", "Enter a whole number of days, no more than 3650")]
+    [InlineData("NotificationsEmailLogRetentionDays", "2147483647", "Enter a whole number of days, no more than 3650")]
+    [InlineData("NotificationsLinkLifetimeMonths", "121", "Enter a whole number of months from 1 to 120")]
+    [InlineData("NotificationsLinkLifetimeMonths", "9999", "Enter a whole number of months from 1 to 120")]
+    [InlineData("NotificationsLinkLifetimeMonths", "0", "Enter a whole number of months from 1 to 120")]
+    [InlineData("NotificationsLinkLifetimeMonths", "a year", "Enter a whole number of months from 1 to 120")]
+    public async Task Save_AValueAboveItsCeiling_OrBelowTheLinkLifetimeLeast_IsRefused(
+        string name, string value, string message)
+    {
+        var key = KeyNamed(name);
+
+        var ex = await Assert.ThrowsAsync<SettingValueException>(() => _sut.SaveAsync(key, value));
+
+        Assert.Equal(message, ex.Message);
+        await _repository.DidNotReceiveWithAnyArgs().UpsertAsync(default!, default!);
+    }
+
+    [Theory]
+    [InlineData("NotificationsSendRecipientRetentionDays", "3650")]
+    [InlineData("NotificationsHistoryRetentionDays", "3650")]
+    [InlineData("NotificationsEmailLogRetentionDays", "3650")]
+    [InlineData("NotificationsLinkLifetimeMonths", "1")]
+    [InlineData("NotificationsLinkLifetimeMonths", "120")]
+    public async Task Save_AValueAtItsCeiling_IsSaved(string name, string value)
+    {
+        var key = KeyNamed(name);
+
+        await _sut.SaveAsync(key, value);
+
+        await _repository.Received(1).UpsertAsync(key, value);
+    }
+
+    private static string KeyNamed(string name) =>
+        (string)typeof(SettingKeys).GetField(name)!.GetValue(null)!;
 }

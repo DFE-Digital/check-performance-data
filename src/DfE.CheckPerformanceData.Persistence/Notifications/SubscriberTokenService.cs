@@ -87,7 +87,8 @@ public sealed class SubscriberTokenService(
     {
         // A cleared or nonsense value must not give a link that never expires or is dead on arrival.
         var months = await settings.GetIntAsync(SettingKeys.NotificationsLinkLifetimeMonths);
-        return months > 0 ? months : DefaultLifetimeMonths;
+        // A value saved before the ceiling existed must not make AddMonths throw on every send.
+        return months > 0 ? Math.Min(months, NotificationRetention.LinkLifetimeMostMonths) : DefaultLifetimeMonths;
     }
 
     public async Task RevokeAsync(string token, CancellationToken cancellationToken = default)

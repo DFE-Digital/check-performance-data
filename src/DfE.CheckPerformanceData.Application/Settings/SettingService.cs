@@ -152,20 +152,32 @@ public sealed class SettingService(ISettingRepository repository) : ISettingServ
             throw new SettingValueException(key, "Enter a whole number from 1 (Monday) to 7 (Sunday) for the day");
 
         // Below these values the purge jobs delete nothing, so the data would be kept for ever.
-        if (key == SettingKeys.NotificationsSendRecipientRetentionDays
-            && !(int.TryParse(trimmed, out var recipientDays) && recipientDays >= NotificationRetention.SendRecipientLeastDays))
-            throw new SettingValueException(key,
-                $"Enter a whole number of days, {NotificationRetention.SendRecipientLeastDays} or more");
+        CheckRetentionDays(key, SettingKeys.NotificationsSendRecipientRetentionDays, trimmed,
+            NotificationRetention.SendRecipientLeastDays);
+        CheckRetentionDays(key, SettingKeys.NotificationsHistoryRetentionDays, trimmed,
+            NotificationRetention.HistoryLeastDays);
+        CheckRetentionDays(key, SettingKeys.NotificationsEmailLogRetentionDays, trimmed,
+            NotificationRetention.EmailLogLeastDays);
 
-        if (key == SettingKeys.NotificationsHistoryRetentionDays
-            && !(int.TryParse(trimmed, out var historyDays) && historyDays >= NotificationRetention.HistoryLeastDays))
+        // A link that never expires or is dead on arrival, or a value so large that the date sum
+        // throws on every send, is refused here.
+        if (key == SettingKeys.NotificationsLinkLifetimeMonths
+            && !(int.TryParse(trimmed, out var months)
+                 && months is >= 1 and <= NotificationRetention.LinkLifetimeMostMonths))
             throw new SettingValueException(key,
-                $"Enter a whole number of days, {NotificationRetention.HistoryLeastDays} or more");
+                $"Enter a whole number of months from 1 to {NotificationRetention.LinkLifetimeMostMonths}");
+    }
 
-        if (key == SettingKeys.NotificationsEmailLogRetentionDays
-            && !(int.TryParse(trimmed, out var logDays) && logDays >= NotificationRetention.EmailLogLeastDays))
-            throw new SettingValueException(key,
-                $"Enter a whole number of days, {NotificationRetention.EmailLogLeastDays} or more");
+    private static void CheckRetentionDays(string key, string retentionKey, string trimmed, int least)
+    {
+        if (key != retentionKey) return;
+
+        if (!(int.TryParse(trimmed, out var days) && days >= least))
+            throw new SettingValueException(key, $"Enter a whole number of days, {least} or more");
+
+        // A huge number makes AddDays throw on every purge.
+        if (days > NotificationRetention.MostDays)
+            throw new SettingValueException(key, $"Enter a whole number of days, no more than {NotificationRetention.MostDays}");
     }
 
     private static SettingDefinition Require(string key) =>

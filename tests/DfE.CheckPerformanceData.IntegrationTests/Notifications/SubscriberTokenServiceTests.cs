@@ -410,6 +410,22 @@ public sealed class SubscriberTokenServiceTests(PostgresFixture fixture) : IAsyn
         Assert.InRange(expiry!.Value, before.AddMonths(12), DateTime.UtcNow.AddMonths(12));
     }
 
+    // A setting saved before the ceiling existed, or written straight to the database, must not
+    // make AddMonths throw on every send.
+    [Fact]
+    public async Task Mint_WhenTheSettingIsAbsurdlyLarge_UsesTheCeiling()
+    {
+        var settings = NSubstitute.Substitute.For<DfE.CheckPerformanceData.Application.Settings.ISettingService>();
+        settings.GetIntAsync(DfE.CheckPerformanceData.Application.Settings.SettingKeys.NotificationsLinkLifetimeMonths).Returns(int.MaxValue);
+        await using var ctx = fixture.CreateContext();
+        var before = DateTime.UtcNow;
+
+        await new SubscriberTokenService(ctx, settings).MintAsync(_subscriberId, SubscriberTokenScope.UnsubscribeAll);
+
+        var expiry = await StoredExpiryAsync(ctx, SubscriberTokenScope.UnsubscribeAll);
+        Assert.InRange(expiry!.Value, before.AddMonths(120), DateTime.UtcNow.AddMonths(120));
+    }
+
     // A confirm link has its own, much shorter life, set by whoever sends it.
     [Fact]
     public async Task Mint_ForAConfirmLink_LeavesTheExpiryToTheCaller()

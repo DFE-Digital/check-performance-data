@@ -213,7 +213,7 @@ public static class SettingDefinitions
             "730",
             SettingKind.Int),
         new(SettingKeys.NotificationsLinkLifetimeMonths,
-            "Number of months the unsubscribe and preferences links in a sent email keep working. A link in an older email then shows a page that says it has expired. Applies to links in emails sent after the change.",
+            "Number of months the unsubscribe and preferences links in a sent email keep working. A link in an older email then shows a page that says it has expired. Use a whole number from 1 to 120. Applies to links in emails sent after the change.",
             "12",
             SettingKind.Int),
         new(SettingKeys.NotificationsDigestHour,

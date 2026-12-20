@@ -72,8 +72,7 @@ public sealed class EmailLogResender(
         if (renewed is null || HoldsMaskedLink(renewed))
         {
             // A renewer that left one link masked may have made the others, and no email holds them.
-            if (renewed is not null) await links.RevokeUnsentAsync(entry, renewed, CancellationToken.None);
-            await ReleaseAsync(entry, claimedBy, claimedAt, ct);
+            await NothingSentAsync(entry, renewed, claimedBy, claimedAt);
             return new EmailLogResendResult(
                 EmailLogResendStatus.NotResendable,
                 "The links in this email could not be made again, so it was not sent.");
@@ -95,8 +94,7 @@ public sealed class EmailLogResender(
             // exception that reaches here came before anything was sent: the template, the channel or
             // the database. The fresh links are revoked and the claim is given back, so no live
             // token waits in an email that never went and no cooldown sticks.
-            await links.RevokeUnsentAsync(entry, renewed, CancellationToken.None);
-            await ReleaseAsync(entry, claimedBy, claimedAt, CancellationToken.None);
+            await NothingSentAsync(entry, renewed, claimedBy, claimedAt);
             if (ex is OperationCanceledException) throw;
 
             _logger.LogWarning(
@@ -110,8 +108,7 @@ public sealed class EmailLogResender(
         // can rebuild it, nothing was sent: the fresh links are revoked and the claim is given back.
         if (attempt is null)
         {
-            await links.RevokeUnsentAsync(entry, renewed, CancellationToken.None);
-            await ReleaseAsync(entry, claimedBy, claimedAt, CancellationToken.None);
+            await NothingSentAsync(entry, renewed, claimedBy, claimedAt);
             return new EmailLogResendResult(EmailLogResendStatus.NotResendable, CannotRebuildRefusal);
         }
 
@@ -142,6 +139,34 @@ public sealed class EmailLogResender(
 
     private Task ReleaseAsync(EmailLogEntryView entry, string claimedBy, DateTime claimedAt, CancellationToken ct) =>
         log.ReleaseResendClaimAsync(entry.Id, claimedBy, claimedAt, entry.ResentAtUtc, entry.ResentBy, ct);
+
+    // After the guard passed, nothing was sent: the fresh links are revoked, the claim is given back
+    // and so is the test-send allowance. Each step runs on its own, whatever the caller's token says.
+    // The likely cause of a failure is the database, so one step failing must not skip the others.
+    private async Task NothingSentAsync(
+        EmailLogEntryView entry, EmailLogEntryView? renewed, string claimedBy, DateTime claimedAt)
+    {
+        if (renewed is not null)
+        {
+            await TryCleanUpAsync("revoke the fresh links", () => links.RevokeUnsentAsync(entry, renewed, CancellationToken.None));
+        }
+
+        await TryCleanUpAsync("give back the resend claim", () => ReleaseAsync(entry, claimedBy, claimedAt, CancellationToken.None));
+        await TryCleanUpAsync("give back the test-send allowance", () => guard.GiveBackAsync(entry));
+    }
+
+    private async Task TryCleanUpAsync(string step, Func<Task> cleanUp)
+    {
+        try
+        {
+            await cleanUp();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(
+                "A resend from the email log sent nothing, and could not {Step}. {ExceptionType}", step, ex.GetType().Name);
+        }
+    }
 
     private static bool HoldsMaskedLink(EmailLogEntryView entry) =>
         EmailLinkRedaction.HoldsMaskedLink(entry.Subject)

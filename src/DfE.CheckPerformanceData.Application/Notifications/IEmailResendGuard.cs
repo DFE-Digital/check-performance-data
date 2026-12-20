@@ -16,6 +16,13 @@ public interface IEmailResendGuard
     Task<string?> RefuseAsync(EmailLogEntryView entry, CancellationToken ct = default);
 
     /// <summary>
+    /// Gives back the test-send allowance that <see cref="RefuseAsync"/> took for
+    /// <paramref name="entry"/>, for a resend that then sent nothing. Does nothing when the check
+    /// refused the entry or took nothing for it, and nothing the second time.
+    /// </summary>
+    Task GiveBackAsync(EmailLogEntryView entry);
+
+    /// <summary>
     /// Records a resend that GOV.UK Notify accepted. When the row came from a send, and that send's
     /// row for this address failed, the send's row becomes sent with the new message id. "Retry
     /// failed" then does not send the email a second time, and the delivery status of the resend

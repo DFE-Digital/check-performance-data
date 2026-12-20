@@ -19,6 +19,10 @@ public sealed class EmailResendGuard(
 {
     private readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
 
+    // What the check took for each entry, so a resend that sends nothing can give it back. The guard
+    // is scoped to one request, so this holds the entries of that request only.
+    private readonly Dictionary<Guid, TestSendAllowance> taken = [];
+
     public async Task<string?> RefuseAsync(EmailLogEntryView entry, CancellationToken ct = default)
     {
         var address = EmailAddressNormaliser.Normalise(entry.Recipient);
@@ -47,13 +51,23 @@ public sealed class EmailResendGuard(
         }
 
         var hash = await hasher.HashAsync(address, ct);
-        if (await rateLimits.CheckAsync(userId, isSelf: false, hash, ct) is { } refusal)
+        var allowance = await rateLimits.AcquireAsync(userId, isSelf: false, hash, ct);
+        if (allowance.Refusal is { } refusal)
         {
             return "You have reached the limit on test and resent emails. Try again after " +
                    refusal.ResetsAtUtc.ToString("HH:mm 'UTC on' d MMMM yyyy", CultureInfo.InvariantCulture) + ".";
         }
 
+        taken[entry.Id] = allowance;
         return null;
+    }
+
+    public async Task GiveBackAsync(EmailLogEntryView entry)
+    {
+        if (taken.Remove(entry.Id, out var allowance))
+        {
+            await rateLimits.GiveBackAsync(allowance);
+        }
     }
 
     // The send's row is changed only while it is still Failed. A retry that queued it again since

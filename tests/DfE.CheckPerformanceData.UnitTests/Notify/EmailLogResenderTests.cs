@@ -235,6 +235,92 @@ public sealed class EmailLogResenderTests
         await _log.DidNotReceiveWithAnyArgs().ReleaseResendClaimAsync(default, default!, default, default, default, default);
     }
 
+    // --- The test-send allowance ---
+
+    // The guard takes the admin's test-send allowance. A path that then sends nothing gives it back,
+    // so a renewer fault or an outage does not use up the limits with no email sent.
+    [Theory]
+    [InlineData("renewal-null")]
+    [InlineData("masked")]
+    [InlineData("cannot-rebuild")]
+    [InlineData("throws")]
+    public async Task APathThatSendsNothing_AfterTheGuard_GivesBackTheAllowance(string path)
+    {
+        var entry = StoredGeneric();
+        switch (path)
+        {
+            case "renewal-null":
+                _links.RenewAsync(entry, Arg.Any<CancellationToken>()).Returns((EmailLogEntryView?)null);
+                break;
+            case "masked":
+                _links.RenewAsync(entry, Arg.Any<CancellationToken>())
+                    .Returns(entry with { UnsubscribeUrl = "/notifications/unsubscribe/" + EmailLinkRedaction.Marker });
+                break;
+            case "cannot-rebuild":
+                _links.RenewAsync(entry, Arg.Any<CancellationToken>())
+                    .Returns(entry with { Personalisation = new Dictionary<string, string?> { ["subject"] = "s" } });
+                break;
+            default:
+                _mailer.SendRenderedAsync(
+                        Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<string?>(),
+                        Arg.Any<CancellationToken>())
+                    .Returns<NotifySendOutcome>(_ => throw new InvalidOperationException("settings could not be read"));
+                break;
+        }
+
+        await _sut.ResendAsync(entry.Id, ResentBy);
+
+        await _guard.Received(1).GiveBackAsync(entry);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnAttemptThatReachedNotify_KeepsTheAllowance_SentOrFailed(bool succeeded)
+    {
+        var entry = StoredGeneric();
+        MailerReturns(succeeded
+            ? new NotifySendOutcome { Succeeded = true, MessageId = "m" }
+            : new NotifySendOutcome { Succeeded = false, Error = "Notify said no" });
+
+        await _sut.ResendAsync(entry.Id, ResentBy);
+
+        await _guard.DidNotReceiveWithAnyArgs().GiveBackAsync(default!);
+    }
+
+    [Fact]
+    public async Task AGuardRefusal_HasNoAllowanceToGiveBack()
+    {
+        var entry = StoredGeneric();
+        _guard.RefuseAsync(entry, Arg.Any<CancellationToken>()).Returns("Suppressed.");
+
+        await _sut.ResendAsync(entry.Id, ResentBy);
+
+        await _guard.DidNotReceiveWithAnyArgs().GiveBackAsync(default!);
+    }
+
+    // Each clean-up step runs on its own. The likely cause of a throw is the database, so the first
+    // step can fail too. The claim and the allowance must still come back, and the result says that
+    // nothing was sent.
+    [Fact]
+    public async Task WhenRevokingTheLinksFails_TheClaimAndTheAllowanceStillComeBack()
+    {
+        var entry = StoredGeneric();
+        _mailer.SendRenderedAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<string?>(),
+                Arg.Any<CancellationToken>())
+            .Returns<NotifySendOutcome>(_ => throw new InvalidOperationException("database down"));
+        _links.RevokeUnsentAsync(Arg.Any<EmailLogEntryView>(), Arg.Any<EmailLogEntryView>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromException(new InvalidOperationException("database down")));
+
+        var result = await _sut.ResendAsync(entry.Id, ResentBy);
+
+        Assert.Equal(EmailLogResendStatus.NotResendable, result.Status);
+        await _log.Received(1).ReleaseResendClaimAsync(
+            entry.Id, ResentBy, ClaimedAt, entry.ResentAtUtc, entry.ResentBy, Arg.Any<CancellationToken>());
+        await _guard.Received(1).GiveBackAsync(entry);
+    }
+
     // --- A send's failed row ---
 
     [Fact]

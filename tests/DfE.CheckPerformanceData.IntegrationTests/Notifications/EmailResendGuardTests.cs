@@ -153,6 +153,61 @@ public sealed class EmailResendGuardTests(PostgresFixture fixture) : IAsyncLifet
         Assert.Null(await Sut(ctx).RefuseAsync(Entry(email, clientReference: sendId.ToString())));
     }
 
+    // With the real limiter: a resend that sent nothing gives its allowance back, so the admin's
+    // next resend still fits a limit of one an hour.
+    [Fact]
+    public async Task AnAllowanceGivenBack_IsThereForTheNextResend()
+    {
+        var email = NewAddress();
+        await AddSubscriberAsync(email, follows: true);
+        var sendId = await AddSendAsync();
+        await using var ctx = fixture.CreateContext();
+        var guard = RealLimiterSut(ctx, userId: $"admin-{Guid.NewGuid():N}", perUserPerHour: 1, perAddressPerDay: 50);
+        var first = Entry(email, clientReference: sendId.ToString());
+
+        Assert.Null(await guard.RefuseAsync(first));
+        await guard.GiveBackAsync(first);
+
+        Assert.Null(await guard.RefuseAsync(Entry(email, clientReference: sendId.ToString())));
+        Assert.NotNull(await guard.RefuseAsync(Entry(email, clientReference: sendId.ToString())));
+    }
+
+    // A refusal by the address limit spends none of the admin's own allowance.
+    [Fact]
+    public async Task AnAddressLimitRefusal_LeavesTheAdminsAllowanceUnspent()
+    {
+        var first = NewAddress();
+        var second = NewAddress();
+        await AddSubscriberAsync(first, follows: true);
+        await AddSubscriberAsync(second, follows: true);
+        var sendId = await AddSendAsync();
+        await using var ctx = fixture.CreateContext();
+        _hasher.HashAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(ci => "HASH-" + ci.Arg<string>());
+        var guard = RealLimiterSut(ctx, userId: $"admin-{Guid.NewGuid():N}", perUserPerHour: 2, perAddressPerDay: 1);
+
+        Assert.Null(await guard.RefuseAsync(Entry(first, clientReference: sendId.ToString())));
+        Assert.NotNull(await guard.RefuseAsync(Entry(first, clientReference: sendId.ToString())));
+
+        Assert.Null(await guard.RefuseAsync(Entry(second, clientReference: sendId.ToString())));
+    }
+
+    private EmailResendGuard RealLimiterSut(
+        DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx, string userId, int perUserPerHour, int perAddressPerDay)
+    {
+        var currentUser = Substitute.For<ICurrentUserService>();
+        currentUser.UserId.Returns(userId);
+        var abuse = new NotificationAbuseSettings
+        {
+            TestSendsPerUserPerWindow = perUserPerHour, TestSendsPerUserPerDay = 100,
+            TestSendsPerAddressPerDay = perAddressPerDay, TestSendsPerEnvironmentPerDay = 100_000
+        };
+        var limiter = new PostgresRateLimiter(ctx, _hasher);
+        return new EmailResendGuard(
+            ctx, new TestSendRateLimits(limiter, abuse, new NotificationHostEnvironment($"env-{Guid.NewGuid():N}", false)),
+            _hasher, currentUser);
+    }
+
     // A list welcome names its list, and no page.
     private async Task<(Guid ListId, Guid SendId)> AddListWelcomeAsync(Guid? memberId)
     {

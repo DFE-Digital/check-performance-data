@@ -128,12 +128,12 @@ public sealed class DevNotifyEmailsControllerTests
     }
 
     [Fact]
-    public void Emails_IsAGetUnderDev()
+    public void Emails_IsAGetAtTheRouteTheE2ETestsUse()
     {
         var get = typeof(DevNotifyEmailsController).GetMethod(nameof(DevNotifyEmailsController.Emails))!
             .GetCustomAttribute<HttpMethodAttribute>();
 
         Assert.IsType<HttpGetAttribute>(get);
-        Assert.StartsWith("dev/", get!.Template);
+        Assert.Equal("dev/notify/emails", get!.Template);
     }
 }

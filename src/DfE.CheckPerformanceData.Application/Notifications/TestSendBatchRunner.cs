@@ -47,7 +47,8 @@ public sealed class TestSendBatchRunner(TestSendRateLimits rateLimits, IRecipien
                 continue;
             }
 
-            var hash = await hasher.HashAsync(address, cancellationToken);
+            // Keyed on the mailbox, so aliases of one inbox share one address allowance.
+            var hash = await hasher.HashAsync(EmailAddressNormaliser.MailboxKey(address), cancellationToken);
             var refusal = await rateLimits.CheckAsync(userId, isSelf: false, hash, cancellationToken);
 
             if (refusal is null)
@@ -64,9 +65,14 @@ public sealed class TestSendBatchRunner(TestSendRateLimits rateLimits, IRecipien
                 continue;
             }
 
+            // The rest are not tried, but an address that is suppressed is still told so: it was
+            // never going to be sent to, and "rate limited" would be the wrong reason.
             for (var j = i + 1; j < addresses.Count; j++)
             {
-                outcomes.Add(new TestSendBatchOutcome<TResult>(addresses[j], default, refusal));
+                var tailAnswer = await answerWithoutSending(addresses[j], cancellationToken);
+                outcomes.Add(tailAnswer is not null
+                    ? new TestSendBatchOutcome<TResult>(addresses[j], tailAnswer, null)
+                    : new TestSendBatchOutcome<TResult>(addresses[j], default, refusal));
             }
 
             break;

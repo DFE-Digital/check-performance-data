@@ -192,6 +192,20 @@ public sealed class EmailResendGuardTests(PostgresFixture fixture) : IAsyncLifet
         Assert.Null(await guard.RefuseAsync(Entry(second, clientReference: sendId.ToString())));
     }
 
+    // Aliases of one mailbox are one inbox, so they share one address allowance.
+    [Fact]
+    public async Task AliasesOfOneMailbox_ShareTheAddressAllowance()
+    {
+        var local = Guid.NewGuid().ToString("N");
+        await using var ctx = fixture.CreateContext();
+        _hasher.HashAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(ci => "HASH-" + ci.Arg<string>());
+        var guard = RealLimiterSut(ctx, userId: $"admin-{Guid.NewGuid():N}", perUserPerHour: 10, perAddressPerDay: 1);
+
+        Assert.Null(await guard.RefuseAsync(Entry($"{local}@school.test")));
+        Assert.NotNull(await guard.RefuseAsync(Entry($"{local}+alias@school.test")));
+    }
+
     private EmailResendGuard RealLimiterSut(
         DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext ctx, string userId, int perUserPerHour, int perAddressPerDay)
     {

@@ -290,7 +290,12 @@ public sealed class TemplateTestSendService : ITemplateTestSendService
             return new TemplateTestSendResult { Status = TemplateTestSendStatus.LinkRejected, MaskedRecipient = masked };
         }
 
-        var refusal = await _rateLimits.CheckAsync(sender.UserId, isSelf, hash, cancellationToken);
+        // The address allowance is keyed on the mailbox, so aliases of one inbox share it. The audit
+        // row keeps the hash of the address as typed.
+        var limiterHash = hash is null
+            ? null
+            : await _hasher.HashAsync(EmailAddressNormaliser.MailboxKey(normalised), cancellationToken);
+        var refusal = await _rateLimits.CheckAsync(sender.UserId, isSelf, limiterHash, cancellationToken);
         if (refusal is not null)
         {
             _logger.LogWarning(

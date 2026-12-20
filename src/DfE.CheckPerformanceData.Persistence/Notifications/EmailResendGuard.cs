@@ -50,7 +50,8 @@ public sealed class EmailResendGuard(
             return "Your sign-in has no user id, so the email cannot be resent.";
         }
 
-        var hash = await hasher.HashAsync(address, ct);
+        // Keyed on the mailbox, so aliases of one inbox share one address allowance.
+        var hash = await hasher.HashAsync(EmailAddressNormaliser.MailboxKey(address), ct);
         var allowance = await rateLimits.AcquireAsync(userId, isSelf: false, hash, ct);
         if (allowance.Refusal is { } refusal)
         {

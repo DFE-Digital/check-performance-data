@@ -88,6 +88,40 @@ public sealed class TestSendBatchRunnerTests
         Assert.Equal(["a@example.com", "b@example.com", "c@example.com"], results.Select(r => r.Address));
     }
 
+
+    // Aliases of one mailbox are one inbox, so the address limit counts them together.
+    [Fact]
+    public async Task AliasesOfOneMailbox_ShareTheAddressLimit()
+    {
+        Refuse("test-send:addr-day:hash-of-a@example.com", DateTime.UtcNow.AddHours(1));
+        var sent = new List<string>();
+
+        var results = await Sut().RunAsync(
+            ["a+one@example.com", "A.b@example.com", "a@example.com"], "u1",
+            (address, ct) => { sent.Add(address); return Task.FromResult($"sent:{address}"); });
+
+        Assert.Equal(["A.b@example.com"], sent);
+        Assert.Equal(TemplateTestLimit.Address, results[0].Refusal!.Limit);
+        Assert.Equal(TemplateTestLimit.Address, results[2].Refusal!.Limit);
+    }
+
+    // After a user-level refusal, an address that is suppressed is still reported as suppressed,
+    // not as rate-limited.
+    [Fact]
+    public async Task AfterAUserLimitRefusal_ASuppressedAddressIsStillAnsweredAsSuppressed()
+    {
+        Refuse("test-send:user-hour:", DateTime.UtcNow.AddMinutes(45));
+
+        var results = await Sut().RunAsync(
+            ["a@example.com", "blocked@example.com", "c@example.com"], "u1",
+            (address, ct) => Task.FromResult($"sent:{address}"),
+            (address, ct) => Task.FromResult<string?>(address == "blocked@example.com" ? "suppressed" : null));
+
+        Assert.Equal("suppressed", results[1].Result);
+        Assert.Null(results[1].Refusal);
+        Assert.Equal(TemplateTestLimit.UserHour, results[0].Refusal!.Limit);
+        Assert.Equal(TemplateTestLimit.UserHour, results[2].Refusal!.Limit);
+    }
     [Fact]
     public async Task EnvironmentRefusalPartway_StopsAndRefusesTheRemainder_ButKeepsEarlierSends()
     {

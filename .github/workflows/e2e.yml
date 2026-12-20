@@ -190,20 +190,22 @@ jobs:
 
       # The email journeys prove follow, publish, digest and unsubscribe end to end. They need the
       # test database and the worker, which a deployed review app does not give this runner, so
-      # they skip here. A skip is a named gap, not a pass: say which journeys did not run.
+      # they skip here. A skip is a named gap, not a pass: say which journeys did not run. Other
+      # tests that read or plant rows skip here too. They are not named, but the total counts them.
       - name: Name the email journeys that did not run
         if: always() && steps.target.outputs.found == 'true'
         shell: pwsh
         run: |
           if (-not (Test-Path TestResults/e2e.trx)) { exit 0 }
           [xml]$trx = Get-Content TestResults/e2e.trx
-          $skipped = @($trx.TestRun.Results.UnitTestResult |
-            Where-Object { $_.outcome -eq 'NotExecuted' -and $_.testName -match 'JourneyE2ETests' } |
-            ForEach-Object { $_.testName })
+          $notRun = @($trx.TestRun.Results.UnitTestResult | Where-Object { $_.outcome -eq 'NotExecuted' })
+          $skipped = @($notRun | Where-Object { $_.testName -match 'JourneyE2ETests' } | ForEach-Object { $_.testName })
           if ($skipped.Count -eq 0) { exit 0 }
-          $text = "Email journeys that did not run on this review app: " + ($skipped -join ', ')
+          $text = "Email journeys that did not run on this review app: " + ($skipped -join ', ') +
+            ". $($notRun.Count) tests did not run in all."
           Write-Host "::warning title=Email journeys skipped::$text"
-          "### Email journeys not run`n`n" + (($skipped | ForEach-Object { "- $_" }) -join "`n") |
+          "### Email journeys not run`n`n" + (($skipped | ForEach-Object { "- $_" }) -join "`n") +
+            "`n`n$($notRun.Count) tests did not run in all. The others read or plant rows in the test database." |
             Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
       # Failures are only the change's if the review app was there, on this commit, the whole

@@ -430,6 +430,61 @@ public sealed class SubscriberTokenServiceTests(PostgresFixture fixture) : IAsyn
         Assert.True(await ctx.ListSubscriptions.AnyAsync(s => s.MailingListId == listId));
     }
 
+    // The removal and the used stamp are one unit. If the stamp cannot be saved, the removal is
+    // undone, so a later firing of the same request still has the whole job to do.
+    [Fact]
+    public async Task Redeem_WhenTheUsedStampCannotBeSaved_RemovesNothing()
+    {
+        var pageId = await SeedFollowedPageAsync();
+        await using var mint = fixture.CreateContext();
+        var token = await Sut(mint).MintAsync(
+            _subscriberId, SubscriberTokenScope.UnsubscribePage, pageNodeId: pageId);
+
+        await using (var failing = fixture.CreateContext())
+        {
+            failing.SavingChanges += (_, _) => throw new InvalidOperationException("stamp failed");
+            await Assert.ThrowsAsync<InvalidOperationException>(() => Sut(failing).RedeemAsync(token));
+        }
+
+        await using var verify = fixture.CreateContext();
+        Assert.True(await verify.PageSubscriptions.AnyAsync(
+            s => s.SubscriberId == _subscriberId && s.PageNodeId == pageId));
+        var hash = SubscriberTokenService.HashForLookup(token);
+        Assert.Null(await verify.SubscriberTokens.Where(t => t.TokenHash == hash)
+            .Select(t => t.UsedAtUtc).SingleAsync());
+    }
+
+    // Two requests for one link overlap. The second read the link as unused, then waited while the
+    // first used it and the person joined the page again. It must read the link again once it has
+    // the lock, find it used, and leave the new membership alone.
+    [Fact]
+    public async Task Redeem_ThatWaitsWhileTheLinkIsUsed_AndThePersonRejoins_KeepsTheMembership()
+    {
+        var pageId = await SeedFollowedPageAsync();
+        await using var mint = fixture.CreateContext();
+        var token = await Sut(mint).MintAsync(
+            _subscriberId, SubscriberTokenScope.UnsubscribePage, pageNodeId: pageId);
+        var hash = SubscriberTokenService.HashForLookup(token);
+
+        await using var holder = fixture.CreateContext();
+        await using var tx = await holder.Database.BeginTransactionAsync();
+        await holder.Database.ExecuteSqlAsync(
+            $"UPDATE subscriber_tokens SET used_at_utc = now() WHERE token_hash = {hash}");
+
+        await using var waiting = fixture.CreateContext();
+        var redeem = Task.Run(() => Sut(waiting).RedeemAsync(token));
+        await Task.Delay(1500);
+        Assert.False(redeem.IsCompleted);
+
+        // The first request has removed the follow and the person has followed again.
+        await tx.CommitAsync();
+        Assert.True(await redeem);
+
+        await using var verify = fixture.CreateContext();
+        Assert.True(await verify.PageSubscriptions.AnyAsync(
+            s => s.SubscriberId == _subscriberId && s.PageNodeId == pageId));
+    }
+
     [Fact]
     public async Task RedeemingAPageUnsubscribe_StopsThatPageForEveryRowWithTheSameAddress()
     {

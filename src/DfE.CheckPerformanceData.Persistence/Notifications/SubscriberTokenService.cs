@@ -158,11 +158,34 @@ public sealed class SubscriberTokenService(
         var row = await FindUnsubscribeAsync(token, cancellationToken);
         if (row is null) return false;
 
-        // A used link reports success again but removes nothing again. The first use removed
-        // everything it names, and the stamp is saved with that removal, so a repeat firing has
-        // nothing left to do. Acting again would end a follow or a membership the person has made
-        // since, for the whole life of the link, on a request that needs no sign-in.
+        // A used link reports success again but acts on nothing again. The first use did all the
+        // work, and the stamp is committed with it, so a repeat firing has nothing left to do.
+        // Acting again would end a follow or a membership the person has made since, for the whole
+        // life of the link, on a request that needs no sign-in.
         if (row.UsedAtUtc is not null) return true;
+
+        // The work and the stamp are one transaction, and the link is locked first. Two requests
+        // for one link take turns, and the second reads the stamp again once it has the lock. A
+        // failure between the work and the stamp undoes the work, so the link is never effective
+        // yet unmarked.
+        return await dbContext.ExecuteInTransactionAsync(
+            () => RedeemLockedAsync(row, cancellationToken), cancellationToken);
+    }
+
+    private async Task<bool> RedeemLockedAsync(SubscriberToken row, CancellationToken cancellationToken)
+    {
+        var state = await dbContext.Database.SqlQuery<LockedTokenState>($"""
+            SELECT used_at_utc AS "UsedAtUtc", revoked_at_utc AS "RevokedAtUtc" FROM subscriber_tokens
+            WHERE id = {row.Id}
+            FOR UPDATE
+            """).SingleOrDefaultAsync(cancellationToken);
+
+        // Purged or revoked while this request waited: the link is no longer valid.
+        if (state is null || state.RevokedAtUtc is not null) return false;
+
+        // Used while this request waited. The first use did the work, and whatever the person has
+        // joined since is theirs.
+        if (state.UsedAtUtc is not null) return true;
 
         // Every scope acts on every row on the address the link was sent to, not just the row the
         // token was minted for. Two DfE Sign-in accounts on one mailbox can both follow a page or
@@ -201,6 +224,8 @@ public sealed class SubscriberTokenService(
         await dbContext.SaveChangesAsync(cancellationToken);
         return true;
     }
+
+    private sealed record LockedTokenState(DateTime? UsedAtUtc, DateTime? RevokedAtUtc);
 
     // ── Internals ───────────────────────────────────────────────────────────
 

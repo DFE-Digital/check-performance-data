@@ -48,6 +48,20 @@ public sealed class NotifyServiceResendTests
 
     // The shared log sinks must never hold a recipient's address (AGENTS.md: no personal data in
     // logs). The failure line names a masked form instead.
+    // A journey email that went is reported as Sent even when its log row cannot be written. The
+    // email log resender treats an exception as "nothing was sent", so this path must never throw.
+    [Fact]
+    public async Task AResendThatWent_IsSent_EvenWhenTheLogCannotBeWritten()
+    {
+        _log.RecordAsync(Arg.Any<EmailLogRecord>(), Arg.Any<CancellationToken>())
+            .ThrowsAsync(new InvalidOperationException("database down"));
+
+        var result = await Sut().ResendAsync(Recipient, "SubmissionConfirmed", StoredValues);
+
+        Assert.Equal(EmailLogOutcome.Sent, result.Outcome);
+        await _client.Received(1).SendEmailAsync(Recipient, Arg.Any<string>(), Arg.Any<Dictionary<string, object>>());
+    }
+
     [Fact]
     public async Task Failure_LogsAMaskedAddress_NeverTheAddress()
     {

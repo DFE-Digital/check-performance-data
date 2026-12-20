@@ -541,6 +541,33 @@ public sealed class NotificationMailerEmailLogTests
         Assert.Equal(EmailLogOutcome.Failed, Assert.Single(_rows).Outcome);
     }
 
+    // An email that went is reported as Sent even when its log row cannot be written. The email log
+    // resender relies on this: an exception that reaches it means nothing was sent, so it revokes the
+    // fresh links. A resend that went must never throw.
+    [Theory]
+    [InlineData("list")]
+    [InlineData("follow")]
+    [InlineData("welcome")]
+    public async Task AResendThatWent_IsSent_EvenWhenTheLogCannotBeWritten(string kind)
+    {
+        ClientReturns("message-went");
+        PublishedFollowTemplate();
+        PublishedWelcomeTemplate();
+        _log.RecordAsync(Arg.Any<EmailLogRecord>(), Arg.Any<CancellationToken>())
+            .ThrowsAsync(new InvalidOperationException("database down"));
+        var sut = Sut();
+
+        var result = kind switch
+        {
+            "list" => await sut.ResendListConfirmationAsync("alice@example.org", StoredListValues),
+            "follow" => await sut.ResendPageFollowConfirmationAsync("alice@example.org", StoredFollowValues),
+            _ => await sut.ResendPageFollowWelcomeAsync("alice@example.org", StoredWelcomeValues)
+        };
+
+        Assert.Equal(EmailLogOutcome.Sent, result.Outcome);
+        Assert.Equal("message-went", result.NotifyMessageId);
+    }
+
     [Fact]
     public async Task ResendListConfirmation_Sent_UsesTheConfiguredTemplateAndTheStoredValues()
     {

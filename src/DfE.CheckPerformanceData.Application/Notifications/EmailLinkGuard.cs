@@ -1,5 +1,3 @@
-using System.Globalization;
-
 namespace DfE.CheckPerformanceData.Application.Notifications;
 
 /// <summary>
@@ -38,12 +36,9 @@ public static class EmailLinkGuard
         // Control characters and Unicode format characters (zero-width space, joiners, bidi
         // overrides) are invisible in a rendered email but still part of the URL — a host that
         // looks safe to a reviewer could hide one of these splitting it apart.
-        foreach (var ch in value)
+        foreach (var rune in value.EnumerateRunes())
         {
-            if (char.IsControl(ch) || CharUnicodeInfo.GetUnicodeCategory(ch) == UnicodeCategory.Format)
-            {
-                return false;
-            }
+            if (NotifyMarkdownEscaper.IsHidden(rune)) return false;
         }
 
         // A base that is set but is not an absolute address is a misconfiguration. Fail closed

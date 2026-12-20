@@ -231,4 +231,33 @@ public class NotifyMarkdownEscaperTests
     {
         Assert.Equal(expected, NotifyMarkdownEscaper.Flatten(value));
     }
+
+    // A hidden character inside "://" must not hide the scheme separator from the escape: it is
+    // dropped, and what is left would otherwise be a live link.
+    [Theory]
+    [InlineData("https:​//evil.example", "https\\://evil\\.example")]
+    [InlineData("https:/​/evil.example", "https\\://evil\\.example")]
+    [InlineData("https:⁠­//evil.example", "https\\://evil\\.example")]
+    public void Escape_StillEscapesASchemeSeparator_WhenAHiddenCharacterSplitsIt(string value, string expected)
+    {
+        Assert.Equal(expected, NotifyMarkdownEscaper.Escape(value));
+    }
+
+    // Tag characters (U+E0001, U+E0020 to U+E007F) and musical format characters (U+1D173 to U+1D17A)
+    // are above U+FFFF, so each is two surrogate chars that no per-char category test can see.
+    [Theory]
+    [InlineData("a\U000E0041b", "ab")]
+    [InlineData("a\U000E0001b", "ab")]
+    [InlineData("a\U0001D173b", "ab")]
+    public void EscapeAndFlatten_RemoveFormatCharactersAboveTheBasicPlane(string value, string expected)
+    {
+        Assert.Equal(expected, NotifyMarkdownEscaper.Escape(value));
+        Assert.Equal(expected, NotifyMarkdownEscaper.Flatten(value));
+    }
+
+    [Fact]
+    public void Escape_KeepsAVisibleCharacterAboveTheBasicPlane()
+    {
+        Assert.Equal("a\U0001F600b", NotifyMarkdownEscaper.Escape("a\U0001F600b"));
+    }
 }

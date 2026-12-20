@@ -35,14 +35,42 @@ public static class NotifyMarkdownEscaper
 
     // Control characters (C0, DEL and C1) and every Unicode Format character (bidirectional marks,
     // overrides and isolates, zero-width spaces and joiners, the word joiner, the byte-order mark,
-    // the Arabic letter mark, the soft hyphen) are invisible in an email but change what a reader
-    // sees or split a word a filter would match. EmailLinkGuard refuses the same set in a link.
-    // Line breaks are handled by the callers before this is asked.
-    private static bool IsHidden(char ch) =>
-        char.IsControl(ch) || CharUnicodeInfo.GetUnicodeCategory(ch) == UnicodeCategory.Format;
+    // the Arabic letter mark, the soft hyphen, and the tag characters in plane 14) are invisible in
+    // an email but change what a reader sees or split a word a filter would match. Judged per Rune,
+    // because a character above U+FFFF is two surrogate chars and neither half is a Format
+    // character on its own. EmailLinkGuard refuses the same set in a link.
+    internal static bool IsHidden(Rune rune) =>
+        Rune.IsControl(rune) || Rune.GetUnicodeCategory(rune) == UnicodeCategory.Format;
 
     // The Unicode line and paragraph separators end a line like a newline does.
-    private static bool IsLineBreak(char ch) => ch is '\r' or '\n' or '\u2028' or '\u2029';
+    private static bool IsLineBreak(Rune rune) =>
+        rune.Value is 0x0D or 0x0A or 0x2028 or 0x2029;
+
+    // The first pass for both Escape and Flatten: drop hidden characters and turn each run of line
+    // breaks into one space. It runs BEFORE any escaping, so a hidden character cannot sit inside
+    // "://" and hide it from the escape ("https:" + zero-width space + "//").
+    private static string StripHiddenAndLineBreaks(string value)
+    {
+        var builder = new StringBuilder(value.Length);
+
+        foreach (var rune in value.EnumerateRunes())
+        {
+            // A newline inside an interpolated value can end the construct it sits in, turning one
+            // line of a bulleted list into several or closing a blockquote early. Collapsed to a
+            // space, because a page title spanning lines is not something any email wants.
+            if (IsLineBreak(rune))
+            {
+                if (builder.Length > 0 && builder[^1] != ' ') builder.Append(' ');
+                continue;
+            }
+
+            if (IsHidden(rune)) continue;
+
+            builder.Append(rune.ToString());
+        }
+
+        return builder.ToString();
+    }
 
     /// <summary>
     /// Returns <paramref name="value"/> with every Markdown-significant character escaped, and
@@ -52,26 +80,16 @@ public static class NotifyMarkdownEscaper
     {
         if (string.IsNullOrEmpty(value)) return string.Empty;
 
-        var builder = new StringBuilder(value.Length + 16);
+        var clean = StripHiddenAndLineBreaks(value);
+        var builder = new StringBuilder(clean.Length + 16);
 
-        for (var i = 0; i < value.Length; i++)
+        for (var i = 0; i < clean.Length; i++)
         {
-            var ch = value[i];
-
-            // A newline inside an interpolated value can end the construct it sits in — turning
-            // one line of a bulleted list into several, or closing a blockquote early. Collapsed to
-            // a space, because a page title spanning lines is not something any email wants.
-            if (IsLineBreak(ch))
-            {
-                if (builder.Length > 0 && builder[^1] != ' ') builder.Append(' ');
-                continue;
-            }
-
-            if (IsHidden(ch)) continue;
+            var ch = clean[i];
 
             // "://" is what makes a mail client turn bare text into a link, so the colon of a scheme
             // separator is escaped. A colon anywhere else is left alone.
-            var startsSchemeSeparator = ch == ':' && value.AsSpan(i + 1).StartsWith("//");
+            var startsSchemeSeparator = ch == ':' && clean.AsSpan(i + 1).StartsWith("//");
 
             if (startsSchemeSeparator || Significant.Contains(ch)) builder.Append('\\');
             builder.Append(ch);
@@ -90,21 +108,6 @@ public static class NotifyMarkdownEscaper
     {
         if (string.IsNullOrEmpty(value)) return string.Empty;
 
-        var builder = new StringBuilder(value.Length);
-
-        foreach (var ch in value)
-        {
-            if (IsLineBreak(ch))
-            {
-                if (builder.Length > 0 && builder[^1] != ' ') builder.Append(' ');
-                continue;
-            }
-
-            if (IsHidden(ch)) continue;
-
-            builder.Append(ch);
-        }
-
-        return builder.ToString().Trim();
+        return StripHiddenAndLineBreaks(value).Trim();
     }
 }

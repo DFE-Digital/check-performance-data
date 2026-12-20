@@ -72,4 +72,15 @@ public sealed class EmailLinkGuardTests
     {
         Assert.False(EmailLinkGuard.TryCheck(value, "https://cpd.example.gov.uk/", out _));
     }
+
+    // A tag character is invisible and lies above U+FFFF, so only a Rune-based test sees it.
+    [Theory]
+    [InlineData("https://cpd.example.gov.uk/x\U000E0041")]
+    [InlineData("https://cpd.example.gov.uk/\U000E0001x")]
+    [InlineData("https://cpd.example.gov.uk/x\U0001D173")]
+    [InlineData("https://cpd.example.gov.uk/x​")]
+    public void TryCheck_RejectsAHiddenCharacter_IncludingOnesAboveTheBasicPlane(string value)
+    {
+        Assert.False(EmailLinkGuard.TryCheck(value, "https://cpd.example.gov.uk/", out _));
+    }
 }

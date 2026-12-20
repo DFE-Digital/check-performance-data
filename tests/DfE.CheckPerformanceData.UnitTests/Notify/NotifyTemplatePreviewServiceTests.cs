@@ -67,6 +67,43 @@ public sealed class NotifyTemplatePreviewServiceTests
         await _client.Received(1).GeneratePreviewAsync(Arg.Any<string>(), Arg.Any<Dictionary<string, object>>());
     }
 
+    // Notify renders the words inside a template, so a preview made against one template must not
+    // be served after the configured template id changes.
+    [Fact]
+    public async Task AChangedTemplateId_IsPreviewedAfresh()
+    {
+        ClientReturns(new NotifyPreviewResult { Subject = "s", Body = "b" });
+        var id = Guid.NewGuid();
+
+        await Sut(templateId: Guid.NewGuid().ToString()).PreviewAsync(id, 0, "sample", Composed());
+        await Sut(templateId: Guid.NewGuid().ToString()).PreviewAsync(id, 0, "sample", Composed());
+
+        await _client.Received(2).GeneratePreviewAsync(Arg.Any<string>(), Arg.Any<Dictionary<string, object>>());
+    }
+
+    [Fact]
+    public async Task ManyPreviewsStartedTogether_MakeOneNotifyCall()
+    {
+        var tcs = new TaskCompletionSource<NotifyPreviewResult>();
+        _client.GeneratePreviewAsync(Arg.Any<string>(), Arg.Any<Dictionary<string, object>>())
+            .Returns(_ => tcs.Task);
+        var sut = Sut();
+        var id = Guid.NewGuid();
+        using var start = new ManualResetEventSlim();
+
+        var previews = Enumerable.Range(0, 32).Select(_ => Task.Run(() =>
+        {
+            start.Wait();
+            return sut.PreviewAsync(id, 0, "sample", Composed());
+        })).ToArray();
+        start.Set();
+        await Task.Delay(100);
+        tcs.SetResult(new NotifyPreviewResult { Subject = "s", Body = "b" });
+        await Task.WhenAll(previews);
+
+        await _client.Received(1).GeneratePreviewAsync(Arg.Any<string>(), Arg.Any<Dictionary<string, object>>());
+    }
+
     [Fact]
     public async Task ASavedDraftWithDifferentWords_IsPreviewedAfresh()
     {

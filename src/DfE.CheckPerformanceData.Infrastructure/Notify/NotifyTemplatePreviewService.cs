@@ -18,6 +18,8 @@ public sealed class NotifyTemplatePreviewService : IEmailTemplatePreviewService
     private static readonly TimeSpan DegradedExpiry = TimeSpan.FromSeconds(15);
     private static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(5);
 
+    private static readonly object CreateGate = new();
+
     private readonly INotifyRuntime _runtime;
     private readonly IMemoryCache _cache;
     private readonly ILogger<NotifyTemplatePreviewService> _logger;
@@ -62,25 +64,35 @@ public sealed class NotifyTemplatePreviewService : IEmailTemplatePreviewService
             return Degraded(composed, channel.MockReason?.ToString() ?? "not configured");
         }
 
-        var cacheKey = ContentCacheKey(versionId, sampleKey, composed);
+        var cacheKey = ContentCacheKey(versionId, sampleKey, composed, channel.TemplateId!);
 
         // Lazy<Task<T>> inside GetOrCreate: two concurrent requests for the same key share one
         // in-flight Notify call rather than racing to populate the cache independently. Only the
         // Notify outcome is cached, not composed — every caller builds its own EmailTemplatePreview
         // from its own (current) composed value, so a shared cache entry can never hand one caller
         // another caller's words.
-        var lazy = _cache.GetOrCreate(cacheKey, entry =>
+        // IMemoryCache.GetOrCreate is not atomic: two callers that both miss would each create a
+        // Lazy and make their own Notify call. The check and the insert of the Lazy (no I/O inside
+        // it) run under one lock instead. The service is scoped, so the lock is static; the cache is
+        // the shared, singleton place the in-flight fetch lives.
+        Lazy<Task<PreviewOutcome>>? lazy;
+        lock (CreateGate)
         {
-            // The entry's own expiry is set once the call resolves (success vs degraded get
-            // different lifetimes); a short placeholder keeps a failed attempt from being pinned
-            // in the cache forever if nothing ever reassigns it.
-            entry.AbsoluteExpirationRelativeToNow = SuccessExpiry;
-            // CancellationToken.None: this fetch is shared by every caller waiting on this cache
-            // key, so it must not be tied to whichever caller happened to start it — that caller
-            // aborting must not fail the others. A caller stops waiting on it, without cancelling
-            // it for anyone else, via WaitAsync below.
-            return new Lazy<Task<PreviewOutcome>>(() => FetchAsync(channel, composed, cacheKey));
-        })!;
+            if (!_cache.TryGetValue(cacheKey, out lazy) || lazy is null)
+            {
+                // CancellationToken.None: this fetch is shared by every caller waiting on this cache
+                // key, so it must not be tied to whichever caller happened to start it — that caller
+                // aborting must not fail the others. A caller stops waiting on it, without cancelling
+                // it for anyone else, via WaitAsync below.
+                Lazy<Task<PreviewOutcome>>? own = null;
+                own = new Lazy<Task<PreviewOutcome>>(() => FetchAsync(channel, composed, cacheKey, own!));
+                lazy = own;
+                // The entry's own expiry is set once the call resolves (success vs degraded get
+                // different lifetimes); this one keeps a failed attempt from being pinned in the
+                // cache forever if nothing ever reassigns it.
+                _cache.Set(cacheKey, lazy, new MemoryCacheEntryOptions { AbsoluteExpirationRelativeToNow = SuccessExpiry });
+            }
+        }
 
         var outcome = await lazy.Value.WaitAsync(cancellationToken);
 
@@ -95,11 +107,13 @@ public sealed class NotifyTemplatePreviewService : IEmailTemplatePreviewService
             };
     }
 
-    private static string ContentCacheKey(Guid versionId, string sampleKey, RenderedTemplate composed)
+    // The template id is part of the key: Notify renders the words inside that template, so a
+    // preview made against one template must not be served for another.
+    private static string ContentCacheKey(Guid versionId, string sampleKey, RenderedTemplate composed, string templateId)
     {
         var hash = Convert.ToHexString(
             SHA256.HashData(Encoding.UTF8.GetBytes(composed.Subject + "\n" + composed.Body)));
-        return $"email-template-preview:{versionId:N}:{sampleKey}:{hash}";
+        return $"email-template-preview:{templateId}:{versionId:N}:{sampleKey}:{hash}";
     }
 
     // What the shared, cached fetch produced: either Notify's own result, or the reason it wasn't
@@ -107,7 +121,8 @@ public sealed class NotifyTemplatePreviewService : IEmailTemplatePreviewService
     // Composed — that must never come from the cache.
     private sealed record PreviewOutcome(NotifyPreviewResult? Result, string? DegradedReason);
 
-    private async Task<PreviewOutcome> FetchAsync(NotifyChannel channel, RenderedTemplate composed, string cacheKey)
+    private async Task<PreviewOutcome> FetchAsync(
+        NotifyChannel channel, RenderedTemplate composed, string cacheKey, Lazy<Task<PreviewOutcome>> own)
     {
         try
         {
@@ -121,18 +136,26 @@ public sealed class NotifyTemplatePreviewService : IEmailTemplatePreviewService
             // default timeout is 100 seconds, which would hang the admin page well past anything
             // an administrator would wait for.
             var call = channel.Client.GeneratePreviewAsync(channel.TemplateId!, personalisation);
-            var timeout = Task.Delay(_timeout);
+            using var stopTimer = new CancellationTokenSource();
+            var timeout = Task.Delay(_timeout, stopTimer.Token);
             var winner = await Task.WhenAny(call, timeout);
 
             if (winner != call)
             {
                 _logger.LogWarning("GOV.UK Notify template preview timed out after {Timeout}.", _timeout);
-                Recache(cacheKey, DegradedExpiry);
+                // Nobody awaits the abandoned call now. Read its fault when it arrives, so a late
+                // failure is not reported as an unobserved task exception.
+                _ = call.ContinueWith(
+                    static t => _ = t.Exception, CancellationToken.None,
+                    TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
+                Recache(cacheKey, own, DegradedExpiry);
                 return new PreviewOutcome(null, "timeout");
             }
 
+            // The call won, so the timer is no longer needed.
+            await stopTimer.CancelAsync();
             var result = await call;
-            Recache(cacheKey, SuccessExpiry);
+            Recache(cacheKey, own, SuccessExpiry);
             return new PreviewOutcome(result, null);
         }
         catch (Exception ex)
@@ -141,7 +164,7 @@ public sealed class NotifyTemplatePreviewService : IEmailTemplatePreviewService
             _logger.LogWarning(
                 "GOV.UK Notify template preview failed. {ExceptionType}: {Error}",
                 ex.GetType().Name, SendErrorText.Redact(ex.Message));
-            Recache(cacheKey, DegradedExpiry);
+            Recache(cacheKey, own, DegradedExpiry);
             return new PreviewOutcome(null, "error");
         }
     }
@@ -149,11 +172,16 @@ public sealed class NotifyTemplatePreviewService : IEmailTemplatePreviewService
     // Re-sets the cache entry's expiry now the outcome (and therefore the right lifetime) is
     // known. GetOrCreate's entry.AbsoluteExpirationRelativeToNow is fixed at creation time, before
     // the call resolves, so the shorter degraded lifetime has to be applied here instead.
-    private void Recache(string cacheKey, TimeSpan expiry)
+    // Only this fetch's own entry is re-timed: if it has expired and another fetch has cached a
+    // newer one under the same key, that one keeps its own lifetime.
+    private void Recache(string cacheKey, Lazy<Task<PreviewOutcome>> own, TimeSpan expiry)
     {
-        if (_cache.TryGetValue(cacheKey, out Lazy<Task<PreviewOutcome>>? lazy) && lazy is not null)
+        lock (CreateGate)
         {
-            _cache.Set(cacheKey, lazy, new MemoryCacheEntryOptions { AbsoluteExpirationRelativeToNow = expiry });
+            if (_cache.TryGetValue(cacheKey, out Lazy<Task<PreviewOutcome>>? cached) && ReferenceEquals(cached, own))
+            {
+                _cache.Set(cacheKey, own, new MemoryCacheEntryOptions { AbsoluteExpirationRelativeToNow = expiry });
+            }
         }
     }
 

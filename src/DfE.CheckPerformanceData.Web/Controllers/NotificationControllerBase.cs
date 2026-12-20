@@ -16,9 +16,11 @@ namespace DfE.CheckPerformanceData.Web.Controllers;
 /// <remarks>
 /// Two rules shape these controllers:
 /// <list type="bullet">
-/// <item>Subscriptions are always resolved from the caller's OWN subject claim. No action takes a
-/// subscriber id, a user id or an email address from the request. There is therefore no parameter
-/// an attacker could change to read or alter somebody else's subscriptions.</item>
+/// <item>A signed-in caller's subscriptions are always resolved from their OWN subject claim. No
+/// signed-in action takes a subscriber id, a user id or an email address from the request, so there
+/// is no parameter an attacker could change to read or alter somebody else's subscriptions. The two
+/// anonymous sign-up forms do take a typed address, but only to send it a confirmation link: nothing
+/// changes until that address's owner follows the link.</item>
 /// <item>Every accepted mutation redirects (303) rather than rendering. These are POST endpoints
 /// reached from a content page, and a rendered response would leave the browser able to replay the
 /// POST on refresh. A refused request (a validation error, a limit, a list that is not offered)

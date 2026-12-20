@@ -92,4 +92,14 @@ public sealed class PrivacyNoticeViewTests
 	{
 		Assert.Contains("email address and name, if you sign up for email updates", ReadPrivacyView());
 	}
+
+	[Fact]
+	public void TheNoticeCoversTheEmailLogTheDoNotSendListAndTheInFlightWait()
+	{
+		var html = SeededHtml();
+
+		Assert.Contains("for 90 days", html);
+		Assert.Contains("do-not-send list", html);
+		Assert.Contains("we wait until it has finished", html);
+	}
 }

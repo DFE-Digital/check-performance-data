@@ -185,5 +185,13 @@ public sealed class SettingDefinitionsTests
         Assert.NotNull(definition);
         Assert.Contains("90", definition!.Description);
     }
-}
 
+    [Theory]
+    [InlineData(SettingKeys.NotificationsEmailLogRetentionDays)]
+    [InlineData(SettingKeys.NotificationsSendRecipientRetentionDays)]
+    [InlineData(SettingKeys.NotificationsUnconfirmedSignupPurgeDays)]
+    public void RetentionSettingsTheNoticeStates_PointToTheNotice(string key)
+    {
+        Assert.Contains("privacy notice", SettingDefinitions.Find(key)!.Description);
+    }
+}

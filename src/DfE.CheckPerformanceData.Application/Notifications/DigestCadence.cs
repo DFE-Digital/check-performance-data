@@ -25,6 +25,8 @@ public static class DigestCadence
     {
         Weekly => 2,
         Daily => 1,
-        _ => 0
+        Immediate => 0,
+        // An unknown value ranks below Immediate, so it never ties with it and never wins.
+        _ => -1
     };
 }

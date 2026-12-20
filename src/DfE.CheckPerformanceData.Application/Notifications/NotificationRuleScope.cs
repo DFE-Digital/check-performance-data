@@ -12,9 +12,9 @@ public static class NotificationRuleScope
     private const int MaxLength = 2048;
 
     // The same shape as a page-tree path. Duplicated rather than referenced because Application
-    // cannot see Web's PageNodePathValidator.
+    // cannot see Web's PageNodePathValidator. \z, not $: $ also matches before a final newline.
     private static readonly Regex PathPattern =
-        new(@"^[a-z0-9]+(-[a-z0-9]+)*(/[a-z0-9]+(-[a-z0-9]+)*)*$",
+        new(@"^[a-z0-9]+(-[a-z0-9]+)*(/[a-z0-9]+(-[a-z0-9]+)*)*\z",
             RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     /// <summary>

@@ -158,4 +158,34 @@ public sealed class SubscriberNameRulesTests
 
         Assert.Equal(new SubscriberNames(null, null), names);
     }
+
+    [Theory]
+    [InlineData(".")]
+    [InlineData("-")]
+    [InlineData("' -.")]
+    public void Required_ANameWithNoLetterIsRefused(string typed)
+    {
+        var result = SubscriberNameRules.Validate(NameCollection.Required, typed, "Quennell");
+
+        Assert.False(result.IsValid);
+        var error = Assert.Single(result.Errors);
+        Assert.Equal("FirstName", error.Field);
+        Assert.Contains("at least one letter", error.Message);
+    }
+
+    [Fact]
+    public void Optional_ANameWithNoLetterIsRefused()
+    {
+        var result = SubscriberNameRules.Validate(NameCollection.Optional, "Zebedee", "-");
+
+        Assert.False(result.IsValid);
+        Assert.Equal("LastName", Assert.Single(result.Errors).Field);
+    }
+
+    [Theory]
+    [InlineData("J.R.")]
+    [InlineData("O'Brien")]
+    [InlineData("Anne-Marie")]
+    public void ANameWithLettersAndPunctuationStillPasses(string typed) =>
+        Assert.True(SubscriberNameRules.Validate(NameCollection.Required, typed, "Quennell").IsValid);
 }

@@ -17,6 +17,7 @@ public sealed class DigestCadenceTests
     [Theory]
     [InlineData("weekly", DigestCadence.Daily, DigestCadence.Daily)]
     [InlineData(DigestCadence.Immediate, "Monthly", DigestCadence.Immediate)]
+    [InlineData("Monthly", DigestCadence.Immediate, DigestCadence.Immediate)]
     public void LessFrequent_AnUnknownValueNeverWins(string first, string second, string expected) =>
         Assert.Equal(expected, DigestCadence.LessFrequent(first, second));
 }

@@ -101,6 +101,15 @@ public static class SubscriberNameRules
             return;
         }
 
+        // Marks, spaces, hyphens, apostrophes and full stops are allowed, but a name of only those
+        // (".", "-") is not a name.
+        if (!normalised.Any(char.IsLetter))
+        {
+            errors.Add(new NameFieldError(
+                field, $"{(field == "FirstName" ? "First" : "Last")} name must include at least one letter"));
+            return;
+        }
+
         if (!TryMatch(DomainLike, normalised, out var domainLike) || domainLike)
         {
             errors.Add(new NameFieldError(

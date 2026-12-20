@@ -1,0 +1,20 @@
+@{
+    var flash = TempData["EmailLogResult"] as string;
+    var flashKind = TempData["EmailLogResultKind"] as string;
+}
+@if (!string.IsNullOrEmpty(flash))
+{
+    var isSuccess = flashKind == "success";
+    <div class="govuk-notification-banner @(isSuccess ? "govuk-notification-banner--success" : "")"
+         role="@(isSuccess ? "alert" : "region")"
+         aria-labelledby="email-log-flash-title" data-module="govuk-notification-banner">
+        <div class="govuk-notification-banner__header">
+            <h2 class="govuk-notification-banner__title" id="email-log-flash-title">
+                @(isSuccess ? "Success" : "Important")
+            </h2>
+        </div>
+        <div class="govuk-notification-banner__content">
+            <p class="govuk-notification-banner__heading">@flash</p>
+        </div>
+    </div>
+}

@@ -44,6 +44,9 @@ public sealed class SettingRepository(IPortalDbContext context) : ISettingReposi
             }
         });
 
+    public Task LockWritesAsync() =>
+        context.Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock(hashtextextended('settings-write', 0))");
+
     public async Task DeleteAsync(string key)
     {
         var existing = await context.Settings.FirstOrDefaultAsync(s => s.Key == key);

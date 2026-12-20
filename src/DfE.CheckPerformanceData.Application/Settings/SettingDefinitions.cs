@@ -1,3 +1,6 @@
+using System.Globalization;
+using DfE.CheckPerformanceData.Application.Notifications;
+
 namespace DfE.CheckPerformanceData.Application.Settings;
 
 // Stable keys for the settings known to the application. Settings not declared here are
@@ -38,6 +41,16 @@ public static class SettingKeys
     public const string ZendeskUseFake = "Zendesk:UseFake";
     public const string EgressUseDevOutbox = "Egress:UseDevOutbox";
     public const string NotifyUseFake = "Notify:UseFake";
+    public const string NotificationsMaxRecipientsPerSend = "Notifications:MaxRecipientsPerSend";
+    public const string NotificationsSendsPerMinute = "Notifications:SendsPerMinute";
+    public const string NotificationsEmailLogRetentionDays = "Notifications:EmailLogRetentionDays";
+    public const string NotificationsSendRecipientRetentionDays = "Notifications:SendRecipientRetentionDays";
+    public const string NotificationsHistoryRetentionDays = "Notifications:HistoryRetentionDays";
+    public const string NotificationsLinkLifetimeMonths = "Notifications:LinkLifetimeMonths";
+    public const string NotificationsUnconfirmedSignupPurgeEnabled = "Notifications:UnconfirmedSignupPurgeEnabled";
+    public const string NotificationsDigestHour = "Notifications:DigestHour";
+    public const string NotificationsDigestWeekday = "Notifications:DigestWeekday";
+    public const string NotificationsUnconfirmedSignupPurgeDays = "Notifications:UnconfirmedSignupPurgeDays";
 
     // Site-wide CSS and JavaScript for the public pages. Edited on their own admin page rather
     // than the general settings list, because the values are large and need their own permission.
@@ -141,10 +154,11 @@ public static class SettingDefinitions
             "Dead-letter queue count at which the health strip turns red (the dead-letter queue is rising).",
             "5",
             SettingKind.Int),
-        new(SettingKeys.NotifyUseFake,
-            "When true, the Notify email service is replaced with a dev-only fake that logs email details to the console instead of sending real emails. Defaults to true when not configured.",
-            "true",
-            SettingKind.Bool),
+        // Notify:UseFake is deliberately NOT declared here. The fake/real choice is made once at
+        // composition time from IConfiguration (NotifyServiceRegistration.ShouldUseFake), so a
+        // control on this screen would save, redisplay and change nothing — the same reasoning as
+        // SearchAnalytics:SessionIdleMinutes above. SettingKeys.NotifyUseFake is kept: the
+        // registration still reads that key name from configuration.
         new(SettingKeys.SearchDebugOn,
             "When true, per-hit rank breakdowns and per-exclusion filter breadcrumbs are logged at Info level and the /search page renders the internal rank as an HTML comment. Editors and ops use it to debug why a page didn't appear. Off by default.",
             "false",
@@ -178,6 +192,48 @@ public static class SettingDefinitions
             "Per-event throughput estimate (seconds) used to render the initial ETA on the dev-only Seed sample search data modal. Updated with an EMA blend after each non-cancelled seed so it converges on the actual host's throughput. Default is deliberately high so first-run estimates look conservative rather than optimistic.",
             "0.1",
             SettingKind.String),
+        new(SettingKeys.NotificationsMaxRecipientsPerSend,
+            "The most people a single notification may email without the sender ticking an explicit confirmation. A larger send is refused until they do, and is logged.",
+            "5000",
+            SettingKind.Int),
+        new(SettingKeys.NotificationsSendsPerMinute,
+            "Most emails the notification worker hands to GOV.UK Notify in any 60 seconds, across all workers. Notify allows 3,000 a minute for the whole service, and sign-up confirmations share it.",
+            "600",
+            SettingKind.Int),
+        new(SettingKeys.NotificationsEmailLogRetentionDays,
+            "Number of days a row in the email log is kept before it is deleted. The log holds recipient addresses and the full content of each email. The least it can be is 1. The privacy notice states this period, so update the notice if you change it.",
+            "90",
+            SettingKind.Int),
+        new(SettingKeys.NotificationsSendRecipientRetentionDays,
+            "Number of days after a notification send finishes that the service keeps a row for each person it emailed. The send history and statistics read these rows. The send itself stays until Notifications:HistoryRetentionDays. The least it can be is 30. The privacy notice states this period, so update the notice if you change it.",
+            "400",
+            SettingKind.Int),
+        new(SettingKeys.NotificationsHistoryRetentionDays,
+            "Number of days after a notification send finishes that the service keeps its record (subject, date and recipient count), and the number of days it keeps each sign-up and unsubscribe event. The send history and statistics read these records. A send record stays while it has a row for any person. The least it can be is 400.",
+            "730",
+            SettingKind.Int),
+        new(SettingKeys.NotificationsLinkLifetimeMonths,
+            "Number of months the unsubscribe and preferences links in a sent email keep working. A link in an older email then shows a page that says it has expired. Use a whole number from 1 to 120. Applies to links in emails sent after the change.",
+            "12",
+            SettingKind.Int),
+        new(SettingKeys.NotificationsDigestHour,
+            "The hour of the day, in UK time, at which the service queues the daily and weekly summary emails. Use a whole number from 0 to 23. The settings page refuses any other value.",
+            DigestSchedule.DefaultHour.ToString(CultureInfo.InvariantCulture),
+            SettingKind.Int),
+        new(SettingKeys.NotificationsDigestWeekday,
+            "The day of the week on which the service queues the weekly summary emails: 1 is Monday and 7 is Sunday. The settings page refuses any other value.",
+            DigestSchedule.DefaultWeekday.ToString(CultureInfo.InvariantCulture),
+            SettingKind.Int),
+        new(SettingKeys.NotificationsUnconfirmedSignupPurgeEnabled,
+            "Whether sign-ups and page follows that nobody confirmed are deleted automatically. Edited under Email settings.",
+            "true",
+            SettingKind.Bool,
+            ManagedElsewhere: true),
+        new(SettingKeys.NotificationsUnconfirmedSignupPurgeDays,
+            "Number of days to wait before an unconfirmed sign-up is deleted. Edited under Email settings. The privacy notice states this period, so update the notice if you change it.",
+            "7",
+            SettingKind.Int,
+            ManagedElsewhere: true),
         new(SettingKeys.SiteCss,
             "Custom CSS served to every public page. Edited under Site CSS and JavaScript.",
             "",

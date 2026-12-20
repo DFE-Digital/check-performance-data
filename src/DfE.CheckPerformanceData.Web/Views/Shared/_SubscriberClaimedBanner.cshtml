@@ -1,0 +1,25 @@
+@using DfE.CheckPerformanceData.Infrastructure.Authentication
+@{
+    // Set in the sign-in callback when the person's email updates were linked to their account.
+    // The sign-in callback leaves a protected cookie. It is removed as the response that shows this
+    // banner starts; a page that does not show the banner leaves it. The dev impersonation move uses
+    // TempData. Either way the banner shows once. It shows the person's own address to that person only.
+    // The layouts keep third-party scripts off this response (ThirdPartyScripts.Suppressed), and
+    // data-clarity-mask hides the text from session recording too.
+    var claimedEmail = SubscriberClaimNotice.Take(Context) ?? TempData[SubscriberClaimNotice.TempDataKey] as string;
+}
+@if (!string.IsNullOrEmpty(claimedEmail))
+{
+    <div class="govuk-notification-banner govuk-notification-banner--success" role="alert"
+         aria-labelledby="subscriber-claimed-banner-title" data-module="govuk-notification-banner"
+         data-testid="subscriber-claimed-banner" data-clarity-mask="true">
+        <div class="govuk-notification-banner__header">
+            <h2 class="govuk-notification-banner__title" id="subscriber-claimed-banner-title">Success</h2>
+        </div>
+        <div class="govuk-notification-banner__content">
+            <p class="govuk-notification-banner__heading">
+                We linked your email updates for @claimedEmail to your account.
+            </p>
+        </div>
+    </div>
+}

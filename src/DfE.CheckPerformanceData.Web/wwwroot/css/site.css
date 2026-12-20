@@ -52,6 +52,32 @@
   margin-bottom: 20px;
 }
 
+/* Measured live at 375px: a table inside a plain .moj-scrollable-pane still added its own
+   width to the page's own scrollWidth in Chromium, even though nothing overflowing was
+   visibly drawn outside the pane — the same effect search-analytics.css's .sa-table-scroll
+   already works around. contain: layout gives the pane its own formatting context so its
+   contents can never affect an ancestor's size or scrollable area. Opt-in via this second
+   class, rather than added to .moj-scrollable-pane itself, so the existing pupil-data tables
+   that already rely on the plain pane are untouched. */
+.moj-scrollable-pane--contained {
+  contain: layout;
+}
+
+/* A send subject, page title or template name is free text someone else wrote, with no length
+   limit and no guarantee it contains a place to break — an unbroken token (a long URL, say) must
+   still be fully reachable at narrow widths rather than being cut off at the edge of the
+   viewport. */
+.notification-send-wrap-text {
+  overflow-wrap: anywhere;
+}
+
+/* An email body or personalisation value from the email log is shown exactly as it was stored,
+   line breaks included, as text rather than markup. */
+.email-log-body {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* ==========================================================================
    Check your pupil data — Summary tab
    ========================================================================== */
@@ -1893,6 +1919,86 @@ body.js-enabled .rules-condition__apply {
   }
 }
 
+/* Notification button. This is a bordered, link-coloured control. It is not the solid green
+   govuk-button. It uses the standard GDS yellow focus state. The markup is an anchor or a form
+   button, and both use the same classes.
+
+   The anchor needs two extra declarations. A button is inline-block and has no underline by
+   default. An anchor has neither. Without them, the border wraps the text badly and the label
+   keeps its underline.
+
+   Do not add rules for js-personalisation-enhancement. No script adds the --visible class that
+   would reveal the button, so those rules would hide it for good. */
+/* Content widgets stack directly on top of each other. The gap must be on the wrapper, because
+   the button has margin: 0. 15px is the GDS spacing step. */
+.gem-c-single-page-notification-button {
+  margin-bottom: 15px;
+}
+
+.gem-c-single-page-notification-button__submit {
+  padding: 10px;
+  margin: 0;
+  border: 1px solid #484949;
+  color: var(--govuk-link-colour, #1a65a6);
+  cursor: pointer;
+  background: none;
+  font-family: "GDS Transport", arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  font-weight: 400;
+  font-size: 1rem;
+  line-height: 1.25;
+}
+
+/* The anchor variant. See the note above. */
+a.gem-c-single-page-notification-button__submit {
+  display: inline-block;
+  text-decoration: none;
+}
+
+.gem-c-single-page-notification-button__submit:focus {
+  border-color: rgba(0, 0, 0, 0);
+  outline: 3px solid rgba(0, 0, 0, 0);
+  color: var(--govuk-focus-text-colour, #0b0c0c);
+  background-color: var(--govuk-focus-colour, #ffdd00);
+  box-shadow: 0 -2px var(--govuk-focus-colour, #ffdd00), 0 4px var(--govuk-focus-text-colour, #0b0c0c);
+  text-decoration: none;
+}
+
+/* Keep the yellow focus block whole when the label wraps to a second line. */
+@supports not (text-wrap: balance) {
+  .gem-c-single-page-notification-button__submit:focus {
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
+  }
+}
+
+.gem-c-single-page-notification-button__submit:hover {
+  background-color: #f3f3f3;
+  color: var(--govuk-link-hover-colour, #0f385c);
+}
+
+.gem-c-single-page-notification-button__submit:hover:focus {
+  color: var(--govuk-text-colour, #0b0c0c);
+  box-shadow: 0 3px var(--govuk-text-colour, #0b0c0c);
+}
+
+/* The icon is near-black, not link blue. It then reads as an icon, not as link text. The SVG
+   path uses currentColor. */
+.gem-c-single-page-notification-button__icon {
+  color: #0b0c0c;
+  vertical-align: top;
+  margin-right: 5px;
+}
+
+@media print {
+  .gem-c-single-page-notification-button__submit {
+    font-family: sans-serif;
+    font-size: 14pt;
+    line-height: 1.2;
+  }
+}
+
 /* Content-page breadcrumbs sit tight against the phase banner. main-wrapper padding-top is
    pinned near-zero because the govuk-frontend default reserves 40px above the breadcrumb — no
    amount of breadcrumb margin can undo a parent's padding. Uses :has() (Chrome 105+, Firefox
@@ -2317,6 +2423,12 @@ dialog.seed-progress-modal {
   line-height: 1.4;
   color: #0b0c0c;
   white-space: pre;
+}
+
+/* A wide table scrolls inside its own region instead of pushing the page sideways on a phone. */
+.app-table-scroll {
+  overflow-x: auto;
+  max-width: 100%;
 }
 
 /* Monospace editor for the site CSS and JavaScript admin page. */
@@ -2792,6 +2904,17 @@ dialog.seed-progress-modal {
   color: #0b0c0c;
   box-shadow: 0 -2px #ffdd00, 0 4px #0b0c0c;
   text-decoration: none;
+}
+
+/* Spam trap field on the forms open to people who are not signed in. Off-screen rather than
+   display: none, because some bots skip fields that are not rendered. */
+.app-spam-trap {
+  position: absolute;
+  left: -10000px;
+  top: auto;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
 }
 
 /* Contact us form honeypot. People cannot see this input; bots fill it in. A class, not an

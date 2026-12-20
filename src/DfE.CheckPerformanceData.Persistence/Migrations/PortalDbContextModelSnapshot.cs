@@ -20,7 +20,7 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
 #pragma warning disable 612, 618
             modelBuilder
                 .HasAnnotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityByDefaultColumn)
-                .HasAnnotation("ProductVersion", "10.0.15")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             modelBuilder.Entity("DfE.CheckPerformance.Persistence.Entities.AuditEntry", b =>
@@ -1736,6 +1736,334 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                     b.ToTable("egress_run_outputs", (string)null);
                 });
 
+            modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.EmailLogEntry", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("ClientReference")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("client_reference");
+
+                    b.Property<Guid?>("ConfirmTokenId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("confirm_token_id");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at_utc");
+
+                    b.Property<string>("DeliveryStatus")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)")
+                        .HasColumnName("delivery_status");
+
+                    b.Property<DateTime?>("DeliveryStatusAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("delivery_status_at_utc");
+
+                    b.Property<string>("NotifyMessageId")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("notify_message_id");
+
+                    b.Property<string>("Outcome")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("outcome");
+
+                    b.Property<string>("OutcomeDetail")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)")
+                        .HasColumnName("outcome_detail");
+
+                    b.Property<string>("PersonalisationJson")
+                        .IsRequired()
+                        .HasColumnType("jsonb")
+                        .HasColumnName("personalisation");
+
+                    b.Property<string>("Recipient")
+                        .IsRequired()
+                        .HasMaxLength(320)
+                        .HasColumnType("character varying(320)")
+                        .HasColumnName("recipient");
+
+                    b.Property<Guid?>("ResendOfId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("resend_of_id");
+
+                    b.Property<DateTime?>("ResentAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("resent_at_utc");
+
+                    b.Property<string>("ResentBy")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("resent_by");
+
+                    b.Property<string>("SentBy")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("sent_by");
+
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("source");
+
+                    b.Property<string>("Subject")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("subject");
+
+                    b.Property<string>("TemplateId")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("template_id");
+
+                    b.Property<string>("TemplateKey")
+                        .IsRequired()
+                        .HasMaxLength(60)
+                        .HasColumnType("character varying(60)")
+                        .HasColumnName("template_key");
+
+                    b.Property<string>("UnsubscribeUrl")
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)")
+                        .HasColumnName("unsubscribe_url");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ClientReference")
+                        .HasDatabaseName("ix_email_log_entries_client_reference");
+
+                    b.HasIndex("CreatedAtUtc")
+                        .IsDescending()
+                        .HasDatabaseName("ix_email_log_entries_created_at_utc");
+
+                    b.HasIndex("NotifyMessageId")
+                        .HasDatabaseName("ix_email_log_entries_notify_message_id");
+
+                    b.HasIndex("Recipient")
+                        .HasDatabaseName("ix_email_log_entries_recipient");
+
+                    b.HasIndex("ResendOfId")
+                        .HasDatabaseName("ix_email_log_entries_resend_of_id");
+
+                    b.HasIndex("Outcome", "CreatedAtUtc")
+                        .HasDatabaseName("ix_email_log_entries_outcome_created_at_utc");
+
+                    b.ToTable("email_log_entries", (string)null);
+
+                    b.HasAnnotation("Cpd:ExcludedFromAutoAudit", true);
+                });
+
+            modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.EmailTemplate", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTime?>("ArchivedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("archived_at_utc");
+
+                    b.Property<string>("ArchivedBy")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("archived_by");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at_utc");
+
+                    b.Property<string>("CreatedBy")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("created_by");
+
+                    b.Property<string>("Description")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)")
+                        .HasColumnName("description");
+
+                    b.Property<string>("Key")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("key");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("name");
+
+                    b.Property<string>("Trigger")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasDefaultValue("PagePublished")
+                        .HasColumnName("trigger");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at_utc");
+
+                    b.Property<string>("UpdatedBy")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("updated_by");
+
+                    b.Property<uint>("xmin")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Key")
+                        .IsUnique()
+                        .HasDatabaseName("ux_email_templates_key");
+
+                    b.ToTable("email_templates", (string)null);
+                });
+
+            modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.EmailTemplateEvent", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("Action")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("action");
+
+                    b.Property<string>("Actor")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("actor");
+
+                    b.Property<string>("Detail")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)")
+                        .HasColumnName("detail");
+
+                    b.Property<Guid>("EmailTemplateId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("email_template_id");
+
+                    b.Property<DateTime>("OccurredAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("occurred_at_utc");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("EmailTemplateId", "OccurredAtUtc")
+                        .HasDatabaseName("ix_email_template_events_template_time");
+
+                    b.ToTable("email_template_events", (string)null);
+                });
+
+            modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.EmailTemplateVersion", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("Body")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("body");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at_utc");
+
+                    b.Property<string>("CreatedBy")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("created_by");
+
+                    b.Property<DateTime?>("DeletedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("deleted_at_utc");
+
+                    b.Property<string>("DeletedBy")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("deleted_by");
+
+                    b.Property<Guid>("EmailTemplateId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("email_template_id");
+
+                    b.Property<int>("MinorVersion")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0)
+                        .HasColumnName("minor_version");
+
+                    b.Property<DateTime?>("PublishFromUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("publish_from_utc");
+
+                    b.Property<DateTime?>("PublishToUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("publish_to_utc");
+
+                    b.Property<DateTime?>("PublishedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("published_at_utc");
+
+                    b.Property<string>("PublishedBy")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("published_by");
+
+                    b.Property<string>("Subject")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("subject");
+
+                    b.Property<DateTime?>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at_utc");
+
+                    b.Property<string>("UpdatedBy")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("updated_by");
+
+                    b.Property<int>("VersionId")
+                        .HasColumnType("integer")
+                        .HasColumnName("version_id");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("EmailTemplateId", "PublishFromUtc")
+                        .HasDatabaseName("ix_email_template_versions_template_window");
+
+                    b.HasIndex("EmailTemplateId", "VersionId")
+                        .IsUnique()
+                        .HasDatabaseName("ux_email_template_versions_template_version");
+
+                    b.ToTable("email_template_versions", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_email_template_versions_window", "publish_to_utc IS NULL OR (publish_from_utc IS NOT NULL AND publish_to_utc >= publish_from_utc)");
+                        });
+                });
+
             modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.HomeBanner", b =>
                 {
                     b.Property<int>("Id")
@@ -1834,6 +2162,122 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                         .IsUnique();
 
                     b.ToTable("HomeBannerVersions");
+                });
+
+            modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.ListSubscription", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at_utc");
+
+                    b.Property<string>("FirstName")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)")
+                        .HasColumnName("first_name")
+                        .HasAnnotation("Cpd:PersonalData", true);
+
+                    b.Property<string>("LastName")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)")
+                        .HasColumnName("last_name")
+                        .HasAnnotation("Cpd:PersonalData", true);
+
+                    b.Property<Guid>("MailingListId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("mailing_list_id");
+
+                    b.Property<Guid?>("SourcePageNodeId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("source_page_node_id");
+
+                    b.Property<Guid>("SubscriberId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("subscriber_id");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("MailingListId")
+                        .HasDatabaseName("ix_list_subscriptions_mailing_list_id");
+
+                    b.HasIndex("SubscriberId", "MailingListId")
+                        .IsUnique()
+                        .HasDatabaseName("ux_list_subscriptions_subscriber_list");
+
+                    b.ToTable("list_subscriptions", (string)null);
+                });
+
+            modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.MailingList", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at_utc");
+
+                    b.Property<string>("CreatedBy")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("created_by");
+
+                    b.Property<DateTime?>("DeletedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("deleted_at_utc");
+
+                    b.Property<string>("DeletedBy")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("deleted_by");
+
+                    b.Property<string>("Description")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)")
+                        .HasColumnName("description");
+
+                    b.Property<bool>("IsActive")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(true)
+                        .HasColumnName("is_active");
+
+                    b.Property<string>("Key")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("key");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("name");
+
+                    b.Property<string>("NameCollection")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasDefaultValue("None")
+                        .HasColumnName("name_collection");
+
+                    b.Property<uint>("xmin")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Key")
+                        .IsUnique()
+                        .HasDatabaseName("ux_mailing_lists_key");
+
+                    b.ToTable("mailing_lists", (string)null);
                 });
 
             modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.MediaAsset", b =>
@@ -2103,6 +2547,514 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.NotificationDigestItem", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at_utc");
+
+                    b.Property<Guid?>("DigestRecipientId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("digest_recipient_id");
+
+                    b.Property<Guid>("NotificationSendId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("notification_send_id");
+
+                    b.Property<Guid>("PageSubscriptionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("page_subscription_id");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("DigestRecipientId")
+                        .HasDatabaseName("ix_notification_digest_items_digest_recipient_id");
+
+                    b.HasIndex("NotificationSendId")
+                        .HasDatabaseName("ix_notification_digest_items_ungathered")
+                        .HasFilter("digest_recipient_id IS NULL");
+
+                    b.HasIndex("PageSubscriptionId", "NotificationSendId")
+                        .IsUnique()
+                        .HasDatabaseName("ux_notification_digest_items_subscription_send");
+
+                    b.HasIndex(new[] { "NotificationSendId" }, "ix_notification_digest_items_notification_send_id");
+
+                    b.ToTable("notification_digest_items", (string)null);
+                });
+
+            modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.NotificationDigestRun", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("Cadence")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("cadence");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at_utc");
+
+                    b.Property<Guid?>("NotificationSendId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("notification_send_id");
+
+                    b.Property<DateOnly>("PeriodDate")
+                        .HasColumnType("date")
+                        .HasColumnName("period_date");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Cadence", "PeriodDate")
+                        .IsUnique()
+                        .HasDatabaseName("ux_notification_digest_runs_cadence_period");
+
+                    b.ToTable("notification_digest_runs", (string)null);
+                });
+
+            modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.NotificationRateLimit", b =>
+                {
+                    b.Property<string>("Key")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("key");
+
+                    b.Property<int>("Count")
+                        .HasColumnType("integer")
+                        .HasColumnName("count");
+
+                    b.Property<DateTime>("WindowStartUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("window_start_utc");
+
+                    b.HasKey("Key");
+
+                    b.HasIndex("WindowStartUtc")
+                        .HasDatabaseName("ix_notification_rate_limits_window");
+
+                    b.ToTable("notification_rate_limits", (string)null);
+                });
+
+            modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.NotificationRule", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("Audience")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("audience");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at_utc");
+
+                    b.Property<string>("CreatedBy")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("created_by");
+
+                    b.Property<string>("EmailTemplateKey")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("email_template_key");
+
+                    b.Property<bool>("IsEnabled")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_enabled");
+
+                    b.Property<string>("Key")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("key");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("name");
+
+                    b.Property<string>("ScopeListKey")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasDefaultValue("")
+                        .HasColumnName("scope_list_key");
+
+                    b.Property<string>("ScopePathPrefix")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(2048)
+                        .HasColumnType("character varying(2048)")
+                        .HasDefaultValue("")
+                        .HasColumnName("scope_path_prefix");
+
+                    b.Property<string>("Trigger")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("trigger");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at_utc");
+
+                    b.Property<string>("UpdatedBy")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("updated_by");
+
+                    b.Property<uint>("xmin")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Key")
+                        .IsUnique()
+                        .HasDatabaseName("ux_notification_rules_key");
+
+                    b.HasIndex("Trigger", "IsEnabled")
+                        .HasDatabaseName("ix_notification_rules_trigger_enabled");
+
+                    b.HasIndex("Trigger", "ScopePathPrefix", "ScopeListKey")
+                        .IsUnique()
+                        .HasDatabaseName("ux_notification_rules_enabled_scope")
+                        .HasFilter("is_enabled");
+
+                    b.ToTable("notification_rules", (string)null);
+                });
+
+            modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.NotificationSend", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTime?>("CancelledAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("cancelled_at_utc");
+
+                    b.Property<string>("CancelledBy")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("cancelled_by");
+
+                    b.Property<DateTime?>("CompletedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("completed_at_utc");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at_utc");
+
+                    b.Property<string>("CreatedBy")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("created_by");
+
+                    b.Property<DateTime?>("DeliveryNextCheckAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("delivery_next_check_at_utc");
+
+                    b.Property<DateTime?>("DeliveryReconciledAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("delivery_reconciled_at_utc");
+
+                    b.Property<Guid?>("EmailTemplateVersionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("email_template_version_id");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("kind");
+
+                    b.Property<Guid?>("MailingListId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("mailing_list_id");
+
+                    b.Property<Guid?>("PageNodeId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("page_node_id");
+
+                    b.Property<Guid?>("PageNodeVersionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("page_node_version_id");
+
+                    b.Property<int>("RecipientCount")
+                        .HasColumnType("integer")
+                        .HasColumnName("recipient_count");
+
+                    b.Property<DateTime?>("RecipientsPurgedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("recipients_purged_at_utc");
+
+                    b.Property<string>("RuleKey")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("rule_key");
+
+                    b.Property<string>("Subject")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("subject");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CreatedAtUtc")
+                        .HasDatabaseName("ix_notification_sends_created_at_utc");
+
+                    b.HasIndex("EmailTemplateVersionId")
+                        .HasDatabaseName("ix_notification_sends_email_template_version_id");
+
+                    b.HasIndex("PageNodeId")
+                        .HasDatabaseName("ix_notification_sends_page_node_id");
+
+                    b.HasIndex("PageNodeVersionId")
+                        .IsUnique()
+                        .HasDatabaseName("ux_notification_sends_page_node_version_announced")
+                        .HasFilter("page_node_version_id IS NOT NULL AND cancelled_at_utc IS NULL");
+
+                    b.HasIndex("DeliveryNextCheckAtUtc", "CreatedAtUtc")
+                        .HasDatabaseName("ix_notification_sends_delivery_due")
+                        .HasFilter("delivery_reconciled_at_utc IS NULL")
+                        .HasAnnotation("Npgsql:IndexNullSortOrder", new[] { NullSortOrder.NullsFirst, NullSortOrder.NullsLast });
+
+                    b.HasIndex(new[] { "Id" }, "ix_notification_sends_incomplete")
+                        .HasFilter("completed_at_utc IS NULL");
+
+                    b.HasIndex(new[] { "CreatedAtUtc" }, "ix_notification_sends_open")
+                        .HasFilter("completed_at_utc IS NULL AND cancelled_at_utc IS NULL");
+
+                    b.HasIndex(new[] { "Id" }, "ix_notification_sends_stopped")
+                        .HasFilter("cancelled_at_utc IS NOT NULL");
+
+                    b.ToTable("notification_sends", (string)null);
+                });
+
+            modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.NotificationSendRecipient", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<int>("Attempts")
+                        .HasColumnType("integer")
+                        .HasColumnName("attempts");
+
+                    b.Property<Guid?>("ClaimToken")
+                        .HasColumnType("uuid")
+                        .HasColumnName("claim_token");
+
+                    b.Property<DateTime?>("ClaimedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("claimed_at_utc");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at_utc");
+
+                    b.Property<string>("DeliveryStatus")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("delivery_status");
+
+                    b.Property<DateTime?>("DeliveryStatusAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("delivery_status_at_utc");
+
+                    b.Property<DateTime?>("FirstFailedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("first_failed_at_utc");
+
+                    b.Property<string>("LastError")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)")
+                        .HasColumnName("last_error");
+
+                    b.Property<bool>("Mocked")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("mocked");
+
+                    b.Property<DateTime?>("NextAttemptAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("next_attempt_at_utc");
+
+                    b.Property<Guid>("NotificationSendId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("notification_send_id");
+
+                    b.Property<string>("NotifyMessageId")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("notify_message_id");
+
+                    b.Property<DateTime?>("SentAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("sent_at_utc");
+
+                    b.Property<string>("SentToEmail")
+                        .HasMaxLength(320)
+                        .HasColumnType("character varying(320)")
+                        .HasColumnName("sent_to_email")
+                        .HasAnnotation("Cpd:PersonalData", true);
+
+                    b.Property<string>("SkipReason")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("skip_reason");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("status");
+
+                    b.Property<Guid?>("SubscriberId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("subscriber_id");
+
+                    b.Property<string>("UnconfirmedClientReference")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("unconfirmed_client_reference");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("NotifyMessageId")
+                        .HasDatabaseName("ix_notification_send_recipients_notify_message_id");
+
+                    b.HasIndex("SentAtUtc")
+                        .HasDatabaseName("ix_notification_send_recipients_sent_at_utc")
+                        .HasFilter("sent_at_utc IS NOT NULL");
+
+                    b.HasIndex("NotificationSendId", "SubscriberId")
+                        .IsUnique()
+                        .HasDatabaseName("ux_notification_send_recipients_send_subscriber");
+
+                    b.HasIndex("Status", "NextAttemptAtUtc")
+                        .HasDatabaseName("ix_notification_send_recipients_claimable")
+                        .HasFilter("status = 'Pending'");
+
+                    b.HasIndex("SubscriberId", "SentAtUtc")
+                        .HasDatabaseName("ix_notification_send_recipients_subscriber_sent");
+
+                    b.HasIndex(new[] { "ClaimedAtUtc" }, "ix_notification_send_recipients_claimed_at_utc");
+
+                    b.HasIndex(new[] { "NotificationSendId" }, "ix_notification_send_recipients_in_flight")
+                        .HasFilter("status IN ('Pending', 'Sending')");
+
+                    b.HasIndex(new[] { "CreatedAtUtc" }, "ix_notification_send_recipients_in_flight_created_at")
+                        .HasFilter("status IN ('Pending', 'Sending')");
+
+                    b.HasIndex(new[] { "ClaimedAtUtc" }, "ix_notification_send_recipients_sending")
+                        .HasFilter("status = 'Sending'");
+
+                    b.ToTable("notification_send_recipients", (string)null);
+                });
+
+            modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.NotifyServiceSettingsRow", b =>
+                {
+                    b.Property<short>("Id")
+                        .HasColumnType("smallint")
+                        .HasColumnName("id");
+
+                    b.Property<string>("ApiKeyLast4")
+                        .HasMaxLength(4)
+                        .HasColumnType("character(4)")
+                        .HasColumnName("api_key_last4")
+                        .IsFixedLength();
+
+                    b.Property<string>("ApiKeyName")
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)")
+                        .HasColumnName("api_key_name");
+
+                    b.Property<string>("ApiKeyProtected")
+                        .HasColumnType("text")
+                        .HasColumnName("api_key_protected");
+
+                    b.Property<DateTime?>("ApiKeySetAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("api_key_set_at_utc");
+
+                    b.Property<string>("ApiKeySetBy")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)")
+                        .HasColumnName("api_key_set_by");
+
+                    b.Property<Guid?>("GenericEmailTemplateId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("generic_email_template_id");
+
+                    b.Property<DateTime?>("OutboxPausedUntilUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("outbox_paused_until_utc");
+
+                    b.Property<Guid?>("ReplyToId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("reply_to_id");
+
+                    b.Property<bool>("SendingEnabled")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("sending_enabled");
+
+                    b.Property<DateTime?>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at_utc");
+
+                    b.Property<string>("UpdatedBy")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)")
+                        .HasColumnName("updated_by");
+
+                    b.Property<int>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0)
+                        .HasColumnName("version");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("notify_service_settings", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_notify_service_settings_single_row", "id = 1");
+                        });
+
+                    b.HasAnnotation("Cpd:ExcludedFromAutoAudit", true);
+
+                    b.HasData(
+                        new
+                        {
+                            Id = (short)1,
+                            SendingEnabled = false,
+                            Version = 0
+                        });
+                });
+
             modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.OrganisationLogin", b =>
                 {
                     b.Property<Guid>("Id")
@@ -2133,6 +3085,50 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                     b.HasIndex("OrganisationUrn", "LoggedInAtUtc");
 
                     b.ToTable("OrganisationLogins");
+                });
+
+            modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.PageFollowerList", b =>
+                {
+                    b.Property<Guid>("PageNodeId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("page_node_id");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("name");
+
+                    b.Property<string>("NameNormalised")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("name_normalised");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at_utc");
+
+                    b.Property<string>("UpdatedBy")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("updated_by");
+
+                    b.Property<uint>("xmin")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.HasKey("PageNodeId");
+
+                    b.HasIndex("NameNormalised")
+                        .IsUnique()
+                        .HasDatabaseName("ux_page_follower_lists_name_normalised");
+
+                    b.ToTable("page_follower_lists", (string)null);
+
+                    b.HasAnnotation("Cpd:ExcludedFromAutoAudit", true);
                 });
 
             modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.PageNode", b =>
@@ -2293,6 +3289,71 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                     b.ToTable("PageNodeVersions");
                 });
 
+            modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.PageSubscription", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at_utc");
+
+                    b.Property<string>("FirstName")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)")
+                        .HasColumnName("first_name")
+                        .HasAnnotation("Cpd:PersonalData", true);
+
+                    b.Property<string>("LastName")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)")
+                        .HasColumnName("last_name")
+                        .HasAnnotation("Cpd:PersonalData", true);
+
+                    b.Property<Guid>("PageNodeId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("page_node_id");
+
+                    b.Property<Guid>("SubscriberId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("subscriber_id");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PageNodeId")
+                        .HasDatabaseName("ix_page_subscriptions_page_node_id");
+
+                    b.HasIndex("SubscriberId", "PageNodeId")
+                        .IsUnique()
+                        .HasDatabaseName("ux_page_subscriptions_subscriber_page");
+
+                    b.ToTable("page_subscriptions", (string)null);
+                });
+
+            modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.ProtectedKey", b =>
+                {
+                    b.Property<string>("Purpose")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("purpose");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at_utc");
+
+                    b.Property<string>("ProtectedValue")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("protected_value");
+
+                    b.HasKey("Purpose");
+
+                    b.ToTable("protected_keys", (string)null);
+
+                    b.HasAnnotation("Cpd:ExcludedFromAutoAudit", true);
+                });
+
             modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.QueueMessageEntity", b =>
                 {
                     b.Property<Guid>("Id")
@@ -2385,6 +3446,274 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                     b.HasKey("Key");
 
                     b.ToTable("Settings");
+                });
+
+            modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.Subscriber", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTime?>("ConfirmedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("confirmed_at_utc");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at_utc");
+
+                    b.Property<string>("DigestCadence")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasDefaultValue("Immediate")
+                        .HasColumnName("digest_cadence");
+
+                    b.Property<string>("DisplayName")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("display_name")
+                        .HasAnnotation("Cpd:PersonalData", true);
+
+                    b.Property<string>("EmailNormalised")
+                        .IsRequired()
+                        .HasMaxLength(320)
+                        .HasColumnType("character varying(320)")
+                        .HasColumnName("email_normalised")
+                        .HasAnnotation("Cpd:PersonalData", true);
+
+                    b.Property<DateTime?>("LastSeenAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("last_seen_at_utc");
+
+                    b.Property<string>("OrganisationLaestab")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("organisation_laestab")
+                        .HasAnnotation("Cpd:PersonalData", true);
+
+                    b.Property<string>("OrganisationName")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("organisation_name")
+                        .HasAnnotation("Cpd:PersonalData", true);
+
+                    b.Property<string>("OrganisationTypeId")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("organisation_type_id");
+
+                    b.Property<string>("OrganisationUrn")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("organisation_urn")
+                        .HasAnnotation("Cpd:PersonalData", true);
+
+                    b.Property<string>("Origin")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("origin");
+
+                    b.Property<DateTime?>("SuppressedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("suppressed_at_utc");
+
+                    b.Property<DateTime?>("SuppressionClearedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("suppression_cleared_at_utc");
+
+                    b.Property<string>("SuppressionReason")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("suppression_reason");
+
+                    b.Property<string>("Ukprn")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("ukprn")
+                        .HasAnnotation("Cpd:PersonalData", true);
+
+                    b.Property<string>("UserSub")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("user_sub")
+                        .HasAnnotation("Cpd:PersonalData", true);
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SuppressedAtUtc")
+                        .HasDatabaseName("ix_subscribers_suppressed_at_utc");
+
+                    b.HasIndex("UserSub")
+                        .IsUnique()
+                        .HasDatabaseName("ux_subscribers_user_sub")
+                        .HasFilter("user_sub IS NOT NULL");
+
+                    b.HasIndex(new[] { "EmailNormalised" }, "ix_subscribers_email_normalised");
+
+                    b.HasIndex(new[] { "EmailNormalised" }, "ux_subscribers_email_anonymous")
+                        .IsUnique()
+                        .HasFilter("user_sub IS NULL");
+
+                    b.ToTable("subscribers", (string)null);
+                });
+
+            modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.SubscriberToken", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at_utc");
+
+                    b.Property<DateTime?>("EmailFailedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("email_failed_at_utc");
+
+                    b.Property<string>("EmailNormalised")
+                        .IsRequired()
+                        .HasMaxLength(320)
+                        .HasColumnType("character varying(320)")
+                        .HasColumnName("email_normalised")
+                        .HasAnnotation("Cpd:PersonalData", true);
+
+                    b.Property<DateTime?>("EmailedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("emailed_at_utc");
+
+                    b.Property<DateTime?>("ExpiresAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("expires_at_utc");
+
+                    b.Property<Guid?>("MailingListId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("mailing_list_id");
+
+                    b.Property<Guid?>("PageNodeId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("page_node_id");
+
+                    b.Property<string>("PendingFirstName")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)")
+                        .HasColumnName("pending_first_name")
+                        .HasAnnotation("Cpd:PersonalData", true);
+
+                    b.Property<string>("PendingLastName")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)")
+                        .HasColumnName("pending_last_name")
+                        .HasAnnotation("Cpd:PersonalData", true);
+
+                    b.Property<Guid?>("PendingSourcePageNodeId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("pending_source_page_node_id");
+
+                    b.Property<DateTime?>("RevokedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("revoked_at_utc");
+
+                    b.Property<string>("Scope")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)")
+                        .HasColumnName("scope");
+
+                    b.Property<Guid>("SubscriberId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("subscriber_id");
+
+                    b.Property<string>("TokenHash")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("token_hash");
+
+                    b.Property<DateTime?>("UsedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("used_at_utc");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("EmailNormalised")
+                        .HasDatabaseName("ix_subscriber_tokens_email_normalised");
+
+                    b.HasIndex("ExpiresAtUtc")
+                        .HasDatabaseName("ix_subscriber_tokens_expires_at_utc");
+
+                    b.HasIndex("SubscriberId")
+                        .HasDatabaseName("ix_subscriber_tokens_subscriber_id");
+
+                    b.HasIndex("TokenHash")
+                        .IsUnique()
+                        .HasDatabaseName("ux_subscriber_tokens_token_hash");
+
+                    b.ToTable("subscriber_tokens", (string)null);
+
+                    b.HasAnnotation("Cpd:ExcludedFromAutoAudit", true);
+                });
+
+            modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.SubscriptionEvent", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("id")
+                        .HasAnnotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityByDefaultColumn);
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)")
+                        .HasColumnName("kind");
+
+                    b.Property<Guid?>("MailingListId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("mailing_list_id");
+
+                    b.Property<DateTime>("OccurredAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("occurred_at_utc");
+
+                    b.Property<Guid?>("PageNodeId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("page_node_id");
+
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasDefaultValue("user")
+                        .HasColumnName("source");
+
+                    b.Property<Guid?>("SubscriberId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("subscriber_id");
+
+                    b.Property<string>("Target")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)")
+                        .HasColumnName("target");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OccurredAtUtc")
+                        .HasDatabaseName("ix_subscription_events_occurred_at_utc");
+
+                    b.HasIndex("SubscriberId", "OccurredAtUtc")
+                        .HasDatabaseName("ix_subscription_events_subscriber_occurred");
+
+                    b.HasIndex("SubscriberId", "PageNodeId", "OccurredAtUtc")
+                        .HasDatabaseName("ix_subscription_events_removed_page_lookup")
+                        .HasFilter("kind = 'Removed' AND target = 'Page'");
+
+                    b.ToTable("subscription_events", (string)null);
                 });
 
             modelBuilder.Entity("DfE.CheckPerformance.Persistence.Entities.SearchEventResult", b =>
@@ -2554,6 +3883,38 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.EmailLogEntry", b =>
+                {
+                    b.HasOne("DfE.CheckPerformanceData.Persistence.Entities.EmailLogEntry", null)
+                        .WithMany()
+                        .HasForeignKey("ResendOfId")
+                        .OnDelete(DeleteBehavior.SetNull);
+                });
+
+            modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.EmailTemplateEvent", b =>
+                {
+                    b.HasOne("DfE.CheckPerformanceData.Persistence.Entities.EmailTemplate", "EmailTemplate")
+                        .WithMany()
+                        .HasForeignKey("EmailTemplateId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_email_template_events_email_templates");
+
+                    b.Navigation("EmailTemplate");
+                });
+
+            modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.EmailTemplateVersion", b =>
+                {
+                    b.HasOne("DfE.CheckPerformanceData.Persistence.Entities.EmailTemplate", "EmailTemplate")
+                        .WithMany("Versions")
+                        .HasForeignKey("EmailTemplateId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_email_template_versions_email_templates");
+
+                    b.Navigation("EmailTemplate");
+                });
+
             modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.HomeBannerVersion", b =>
                 {
                     b.HasOne("DfE.CheckPerformanceData.Persistence.Entities.HomeBanner", "HomeBanner")
@@ -2563,6 +3924,27 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                         .IsRequired();
 
                     b.Navigation("HomeBanner");
+                });
+
+            modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.ListSubscription", b =>
+                {
+                    b.HasOne("DfE.CheckPerformanceData.Persistence.Entities.MailingList", "MailingList")
+                        .WithMany("Subscriptions")
+                        .HasForeignKey("MailingListId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_list_subscriptions_mailing_lists");
+
+                    b.HasOne("DfE.CheckPerformanceData.Persistence.Entities.Subscriber", "Subscriber")
+                        .WithMany("ListSubscriptions")
+                        .HasForeignKey("SubscriberId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_list_subscriptions_subscribers");
+
+                    b.Navigation("MailingList");
+
+                    b.Navigation("Subscriber");
                 });
 
             modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.MediaAsset", b =>
@@ -2626,6 +4008,65 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                     b.Navigation("ContentBlock");
                 });
 
+            modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.NotificationDigestItem", b =>
+                {
+                    b.HasOne("DfE.CheckPerformanceData.Persistence.Entities.NotificationSendRecipient", "DigestRecipient")
+                        .WithMany()
+                        .HasForeignKey("DigestRecipientId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .HasConstraintName("fk_notification_digest_items_recipients");
+
+                    b.HasOne("DfE.CheckPerformanceData.Persistence.Entities.NotificationSend", "NotificationSend")
+                        .WithMany()
+                        .HasForeignKey("NotificationSendId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_notification_digest_items_sends");
+
+                    b.HasOne("DfE.CheckPerformanceData.Persistence.Entities.PageSubscription", "PageSubscription")
+                        .WithMany()
+                        .HasForeignKey("PageSubscriptionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_notification_digest_items_page_subscriptions");
+
+                    b.Navigation("DigestRecipient");
+
+                    b.Navigation("NotificationSend");
+
+                    b.Navigation("PageSubscription");
+                });
+
+            modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.NotificationSendRecipient", b =>
+                {
+                    b.HasOne("DfE.CheckPerformanceData.Persistence.Entities.NotificationSend", "NotificationSend")
+                        .WithMany("Recipients")
+                        .HasForeignKey("NotificationSendId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_notification_send_recipients_sends");
+
+                    b.HasOne("DfE.CheckPerformanceData.Persistence.Entities.Subscriber", "Subscriber")
+                        .WithMany()
+                        .HasForeignKey("SubscriberId")
+                        .OnDelete(DeleteBehavior.SetNull)
+                        .HasConstraintName("fk_notification_send_recipients_subscribers");
+
+                    b.Navigation("NotificationSend");
+
+                    b.Navigation("Subscriber");
+                });
+
+            modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.PageFollowerList", b =>
+                {
+                    b.HasOne("DfE.CheckPerformanceData.Persistence.Entities.PageNode", null)
+                        .WithMany()
+                        .HasForeignKey("PageNodeId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_page_follower_lists_page_nodes");
+                });
+
             modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.PageNode", b =>
                 {
                     b.HasOne("DfE.CheckPerformanceData.Persistence.Entities.PageNode", null)
@@ -2649,6 +4090,37 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                         .OnDelete(DeleteBehavior.SetNull);
 
                     b.Navigation("PageNode");
+                });
+
+            modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.PageSubscription", b =>
+                {
+                    b.HasOne("DfE.CheckPerformanceData.Persistence.Entities.PageNode", null)
+                        .WithMany()
+                        .HasForeignKey("PageNodeId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_page_subscriptions_page_nodes");
+
+                    b.HasOne("DfE.CheckPerformanceData.Persistence.Entities.Subscriber", "Subscriber")
+                        .WithMany("PageSubscriptions")
+                        .HasForeignKey("SubscriberId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_page_subscriptions_subscribers");
+
+                    b.Navigation("Subscriber");
+                });
+
+            modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.SubscriberToken", b =>
+                {
+                    b.HasOne("DfE.CheckPerformanceData.Persistence.Entities.Subscriber", "Subscriber")
+                        .WithMany("Tokens")
+                        .HasForeignKey("SubscriberId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_subscriber_tokens_subscribers");
+
+                    b.Navigation("Subscriber");
                 });
 
             modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.CheckingExercise", b =>
@@ -2685,9 +4157,19 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                     b.Navigation("Outputs");
                 });
 
+            modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.EmailTemplate", b =>
+                {
+                    b.Navigation("Versions");
+                });
+
             modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.HomeBanner", b =>
                 {
                     b.Navigation("Versions");
+                });
+
+            modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.MailingList", b =>
+                {
+                    b.Navigation("Subscriptions");
                 });
 
             modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.MediaAsset", b =>
@@ -2695,9 +4177,23 @@ namespace DfE.CheckPerformanceData.Persistence.Migrations
                     b.Navigation("Versions");
                 });
 
+            modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.NotificationSend", b =>
+                {
+                    b.Navigation("Recipients");
+                });
+
             modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.PageNode", b =>
                 {
                     b.Navigation("Versions");
+                });
+
+            modelBuilder.Entity("DfE.CheckPerformanceData.Persistence.Entities.Subscriber", b =>
+                {
+                    b.Navigation("ListSubscriptions");
+
+                    b.Navigation("PageSubscriptions");
+
+                    b.Navigation("Tokens");
                 });
 #pragma warning restore 612, 618
         }

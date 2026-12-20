@@ -56,13 +56,42 @@ public sealed class PostChallengeReturnUrlTests
         Assert.Null(PostChallengeReturnUrl.For(Request(method, referer: $"https://{Host}/CheckYourPupilData/x")));
     }
 
-    private static HttpRequest Request(string method, string? referer)
+    // Every page under /notifications is sent Referrer-Policy: no-referrer, so a form posted from
+    // one carries no Referer at all. The person goes back to their email preferences, not to the
+    // landing page. A Referer from this site, when there is one, still wins.
+    [Theory]
+    [InlineData("/notifications/page/follow")]
+    [InlineData("/notifications/list/join")]
+    [InlineData("/notifications/stop-all")]
+    [InlineData("/Notifications/list/leave")]
+    public void Post_ToANotificationsAction_WithNoReferer_ReturnsToTheEmailPreferences(string path)
+    {
+        Assert.Equal("/notifications", PostChallengeReturnUrl.For(Request("POST", referer: null, path)));
+    }
+
+    [Fact]
+    public void Post_ToANotificationsAction_WithASameSiteReferer_ReturnsToThatPage()
+    {
+        var request = Request("POST", $"https://{Host}/guidance/ks4", "/notifications/page/follow");
+
+        Assert.Equal("/guidance/ks4", PostChallengeReturnUrl.For(request));
+    }
+
+    [Theory]
+    [InlineData("/notificationsx/other")]
+    [InlineData("/CheckYourPupilData/x/nextstep")]
+    public void Post_ToAnythingElse_WithNoReferer_StillReturnsToTheLandingPage(string path)
+    {
+        Assert.Equal("/LandingPage", PostChallengeReturnUrl.For(Request("POST", referer: null, path)));
+    }
+
+    private static HttpRequest Request(string method, string? referer, string? path = null)
     {
         var context = new DefaultHttpContext();
         context.Request.Method = method;
         context.Request.Scheme = "https";
         context.Request.Host = new HostString(Host);
-        context.Request.Path = "/CheckYourPupilData/3b40f427-4ef4-492b-b1b3-3acda14765e5/nextstep";
+        context.Request.Path = path ?? "/CheckYourPupilData/3b40f427-4ef4-492b-b1b3-3acda14765e5/nextstep";
         if (referer is not null) context.Request.Headers.Referer = referer;
         return context.Request;
     }

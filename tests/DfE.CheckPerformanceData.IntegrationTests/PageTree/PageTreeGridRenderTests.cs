@@ -120,6 +120,39 @@ public sealed class PageTreeGridRenderTests
         Assert.DoesNotContain("data-module=\"govuk-button\"", html);
     }
 
+    private static PageTreeGridViewModel FollowerGrid(params (string Title, int Followers)[] rows) => new()
+    {
+        SelectedId = null, SelectedTitle = "All pages", CurrentPage = 1, TotalPages = 1,
+        TotalCount = rows.Length, PageSize = 20,
+        Children = rows.Select((r, i) => new PageTreeGridRowViewModel
+        {
+            Id = Guid.NewGuid(), Title = r.Title, Segment = $"s{i}", Path = $"s{i}",
+            PageType = "content", HasLiveVersion = true, FollowerCount = r.Followers
+        }).ToList()
+    };
+
+    [Fact]
+    public async Task Grid_HasAFollowersColumnBetweenPathAndActions()
+    {
+        var html = await RenderIndexAsync(FollowerGrid(("Busy page", 1234)));
+
+        var path = html.IndexOf(">Path</th>", StringComparison.Ordinal);
+        var followers = html.IndexOf(">Followers</th>", StringComparison.Ordinal);
+        var actions = html.IndexOf(">Actions</th>", StringComparison.Ordinal);
+        Assert.True(path >= 0 && followers > path && actions > followers,
+            "Followers header must sit between Path and Actions");
+        Assert.Contains("govuk-table__cell--numeric", html);
+        Assert.Contains(">1,234<", html);
+    }
+
+    [Fact]
+    public async Task Grid_ShowsZeroForAPageWithNoFollowers()
+    {
+        var html = await RenderIndexAsync(FollowerGrid(("Quiet page", 0)));
+
+        Assert.Matches(@"govuk-table__cell--numeric[^>]*>\s*0\s*<", html);
+    }
+
     [Fact]
     public async Task RendersBreadcrumb_WithAncestorLinks_AndCurrentAsPlainText()
     {

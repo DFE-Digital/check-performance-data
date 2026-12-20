@@ -67,6 +67,19 @@
     color: #505a5f;
 }
 
+/* A tile with nothing to switch to — the notification statistics tiles are always-visible
+   figures, not a tab control. Plain <div>, no aria-pressed, no data-sa-tile: the tile-switcher
+   JS only binds elements carrying that attribute, so a static tile is simply never touched. */
+.sa-tile--static {
+    cursor: default;
+}
+
+.sa-tile__hint {
+    margin-top: 4px;
+    margin-bottom: 0;
+    color: #505a5f;
+}
+
 /* --- Chart panel ---------------------------------------------------------- */
 
 .sa-chart-panel {
@@ -346,4 +359,25 @@
 .sa-onpage-path {
     overflow-wrap: anywhere;
     word-break: break-word;
+}
+
+/* A wide table (several text and numeric columns together) does not fit a phone viewport even
+   with every column at its narrowest — wrapping it lets the table itself scroll horizontally
+   rather than the whole page, which is what happens without a wrapper: the table sets the page's
+   minimum width and every other row-width element on the page (health checks, tiles, charts)
+   gets dragged sideways with it.
+   overflow-x alone was not enough on its own: measured live, the page still reported a
+   horizontal scrollbar at 375px with overflow-x: auto but no contain, even though nothing
+   overflowing was visibly drawn outside this element. contain: layout makes this element's box
+   fully self-contained, so its contents can never affect an ancestor's size or scrollable area. */
+.sa-table-scroll {
+    overflow-x: auto;
+    contain: layout;
+}
+
+/* Inside a <details> box, contain: layout turns this element into the block formatting context
+   that GOV.UK's own `.govuk-details__text > :last-child { margin-bottom: 0 }` rule expects to
+   reach the table — without it, the table's own bottom margin shows again as a gap beneath it. */
+.sa-table-scroll > .govuk-table {
+    margin-bottom: 0;
 }

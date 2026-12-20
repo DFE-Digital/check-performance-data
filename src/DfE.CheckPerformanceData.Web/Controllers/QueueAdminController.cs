@@ -6,6 +6,7 @@ using DfE.CheckPerformance.Persistence.Entities;
 using DfE.CheckPerformanceData.Web.Admin;
 using DfE.CheckPerformanceData.Web.Admin.Nav;
 using DfE.CheckPerformanceData.Web.Controllers.ViewModels;
+using DfE.CheckPerformanceData.Web.Extensions;
 using Microsoft.AspNetCore.Mvc;
 
 namespace DfE.CheckPerformanceData.Web.Controllers;
@@ -53,8 +54,10 @@ public sealed class QueueAdminController : Controller
         };
 
     [HttpGet("admin/queues")]
+    [RequiresNoStore]
     public async Task<IActionResult> Index(CancellationToken cancellationToken = default)
     {
+        Response.NoStore();
         var depths = await _queueAdminService.GetQueueDepthsAsync(cancellationToken);
         var dlqCount = await _queueAdminService.GetDlqCountAsync(cancellationToken);
 
@@ -94,8 +97,10 @@ public sealed class QueueAdminController : Controller
     }
 
     [HttpGet("admin/queues/list/{queueName}")]
+    [RequiresNoStore]
     public async Task<IActionResult> QueueList(string queueName, int page = 1, CancellationToken cancellationToken = default)
     {
+        Response.NoStore();
         if (!WorkingQueues.TryGetValue(queueName, out var displayName))
             return NotFound();
 
@@ -135,8 +140,10 @@ public sealed class QueueAdminController : Controller
     }
 
     [HttpGet("admin/queues/list/{queueName}/{id:guid}")]
+    [RequiresNoStore]
     public async Task<IActionResult> WorkingMessage(string queueName, Guid id, CancellationToken cancellationToken = default)
     {
+        Response.NoStore();
         if (!WorkingQueues.TryGetValue(queueName, out _))
             return NotFound();
 
@@ -176,8 +183,10 @@ public sealed class QueueAdminController : Controller
     }
 
     [HttpGet("admin/queues/dlq")]
+    [RequiresNoStore]
     public async Task<IActionResult> Dlq(CancellationToken cancellationToken = default)
     {
+        Response.NoStore();
         var messages = await _queueAdminService.GetDlqMessagesAsync(cancellationToken);
         if (_settingService is null)
             return View(new DlqListViewModel { Messages = messages });
@@ -196,8 +205,10 @@ public sealed class QueueAdminController : Controller
     }
 
     [HttpGet("admin/queues/dlq/{id:guid}")]
+    [RequiresNoStore]
     public async Task<IActionResult> Message(Guid id, CancellationToken cancellationToken = default)
     {
+        Response.NoStore();
         var message = await _queueAdminService.GetDlqMessageAsync(id, cancellationToken);
         if (message is null)
             return NotFound();

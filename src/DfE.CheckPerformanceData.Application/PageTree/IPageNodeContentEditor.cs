@@ -24,7 +24,9 @@ public interface IPageNodeContentEditor
 
     Task MoveToAsync(Guid nodeId, IReadOnlyList<TreeStep> fromPath, IReadOnlyList<TreeStep> toPath, string? userId);
 
-    // #475: saves the working draft with no edit. It writes the same content, heading anchors and
-    // plain-text search body as an edit. The editor's Save button calls it.
+    /// <summary>
+    /// Persists the working draft unchanged, re-deriving the plain-text search body and heading
+    /// anchors. Used by the editor's Save button, which changes no widget.
+    /// </summary>
     Task SaveDraftAsync(Guid nodeId, string? userId);
 }

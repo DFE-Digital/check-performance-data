@@ -1,0 +1,45 @@
+@model DfE.CheckPerformanceData.Web.Models.Notifications.NotificationPreferencesViewModel
+@{
+    ViewData["Title"] = "Stop all email notifications";
+    var total = Model.Preferences.Pages.Count + Model.Preferences.Lists.Count;
+}
+@*
+    The confirmation step for stopping everything. A page rather than a dialog: the GOV.UK Design
+    System has no modal component, and this needs room to say exactly how much is about to go.
+*@
+<div class="govuk-grid-row">
+    <div class="govuk-grid-column-two-thirds">
+        <h1 class="govuk-heading-xl">Stop all email notifications</h1>
+
+        @if (total == 0)
+        {
+            <p class="govuk-body">You are not signed up to any email notifications.</p>
+            <a class="govuk-link" href="/notifications">Back to your email notifications</a>
+        }
+        else
+        {
+            <p class="govuk-body">
+                This will unsubscribe you from
+                <strong>@total</strong>
+                @(total == 1 ? "thing" : "things")
+                — @Model.Preferences.Pages.Count
+                @(Model.Preferences.Pages.Count == 1 ? "page" : "pages")
+                and @Model.Preferences.Lists.Count
+                @(Model.Preferences.Lists.Count == 1 ? "mailing list" : "mailing lists").
+            </p>
+            <p class="govuk-body">
+                You can sign up again at any time, but we will not be able to restore this list for you.
+            </p>
+
+            <form method="post" action="/notifications/stop-all">
+                @Html.AntiForgeryToken()
+                <div class="govuk-button-group">
+                    <button type="submit" class="govuk-button govuk-button--warning" data-module="govuk-button">
+                        Stop all email notifications
+                    </button>
+                    <a class="govuk-link" href="/notifications">Cancel</a>
+                </div>
+            </form>
+        }
+    </div>
+</div>

@@ -1,0 +1,106 @@
+@using DfE.CheckPerformanceData.Web.Models.NotifySettings
+@model NotifyApiKeyFormModel
+@{
+    ViewData["Title"] = Model.HasExistingKey ? "Replace the GOV.UK Notify API key"
+        : Model.ConfiguredKeyLast4 is not null ? "Change the GOV.UK Notify API key"
+        : "Add a GOV.UK Notify API key";
+    ViewData["HasError"] = Model.ApiKeyError is not null;
+}
+
+@section BackLink {
+    <a href="/admin/notifications/settings" class="govuk-back-link">Back to email settings</a>
+}
+
+@if (Model.ApiKeyError is not null)
+{
+    <div class="govuk-error-summary" data-module="govuk-error-summary">
+        <div role="alert">
+            <h2 class="govuk-error-summary__title">There is a problem</h2>
+            <div class="govuk-error-summary__body">
+                <ul class="govuk-list govuk-error-summary__list">
+                    <li><a href="#ApiKey">@Model.ApiKeyError</a></li>
+                </ul>
+            </div>
+        </div>
+    </div>
+}
+
+<h1 class="govuk-heading-l">@ViewData["Title"]</h1>
+
+<p class="govuk-body">
+    Create a key in GOV.UK Notify under API integration, then API keys. A live key can email
+    anyone. A team and guest list key can only email your team and guest list.
+</p>
+
+@if (Model.StoredKeyLast4 is not null)
+{
+    <div class="govuk-inset-text">
+        @if (Model.StoredKeyUnreadable)
+        {
+            <p class="govuk-body">
+                The key entered on this page, ending in '@Model.StoredKeyLast4', cannot be read. Enter the key again.
+            </p>
+        }
+        else
+        {
+            <p class="govuk-body">Emails use the key entered on this page, ending in '@Model.StoredKeyLast4'.</p>
+        }
+        @if (Model.ConfiguredKeyLast4 is not null)
+        {
+            <p class="govuk-body">
+                This environment's configuration also has a key, ending in '@Model.ConfiguredKeyLast4'.
+                A key entered on this page overrides it.
+            </p>
+            <p class="govuk-body">
+                <a class="govuk-link" href="/admin/notifications/settings/api-key/remove">Remove the key entered on this page</a>
+                to use the key from this environment's configuration again.
+            </p>
+        }
+        else
+        {
+            <p class="govuk-body">
+                <a class="govuk-link" href="/admin/notifications/settings/api-key/remove">Remove the key entered on this page</a>.
+                This environment's configuration has no key, so emails will not send until you add one.
+            </p>
+        }
+    </div>
+}
+else if (Model.ConfiguredKeyLast4 is not null)
+{
+    <div class="govuk-inset-text">
+        <p class="govuk-body">
+            Emails use the key from this environment's configuration, ending in '@Model.ConfiguredKeyLast4'.
+        </p>
+        <p class="govuk-body">
+            A key you save here overrides it. To use the key from this environment's configuration
+            again, remove the key you saved here.
+        </p>
+    </div>
+}
+
+<form method="post" action="/admin/notifications/settings/api-key">
+    @Html.AntiForgeryToken()
+    <input type="hidden" name="version" value="@Model.Version" />
+
+    <div class="govuk-form-group @(Model.ApiKeyError is not null ? "govuk-form-group--error" : "")">
+        <label class="govuk-label govuk-label--s" for="ApiKey">API key</label>
+        <div id="ApiKey-hint" class="govuk-hint">
+            The key is stored encrypted. It cannot be shown again after you save it.
+        </div>
+        @if (Model.ApiKeyError is not null)
+        {
+            <p class="govuk-error-message" id="ApiKey-error"><span class="govuk-visually-hidden">Error:</span> @Model.ApiKeyError</p>
+        }
+        @* Never re-rendered on error — no value attribute, ever. *@
+        <input class="govuk-input @(Model.ApiKeyError is not null ? "govuk-input--error" : "")"
+               id="ApiKey" name="apiKey" type="password" autocomplete="off" spellcheck="false"
+               aria-describedby="ApiKey-hint@(Model.ApiKeyError is not null ? " ApiKey-error" : "")" />
+    </div>
+
+    <div class="govuk-button-group">
+        <button class="govuk-button" data-module="govuk-button" type="submit" data-prevent-double-click="true">
+            Save API key
+        </button>
+        <a class="govuk-link" href="/admin/notifications/settings">Cancel</a>
+    </div>
+</form>

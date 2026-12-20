@@ -1,0 +1,376 @@
+@using DfE.CheckPerformanceData.Web.Extensions
+@using DfE.CheckPerformanceData.Web.Models.EmailTemplates
+@model EmailTemplateEditViewModel
+@{
+    ViewData["Title"] = Model.Name;
+    ViewData["HasError"] = Model.Errors.Count > 0;
+    var subjectError = Model.Errors.FirstOrDefault(e => e.Field == "Subject")?.Message;
+    var bodyError = Model.Errors.FirstOrDefault(e => e.Field == "Body")?.Message;
+    // Test sends render the stored draft, so the version to point at is whatever is currently
+    // saved — the draft if there is one, else the published version. Neither exists only for a
+    // template that has never been saved at all.
+    var testSendVersion = Model.DraftVersion ?? Model.PublishedVersion;
+}
+
+@section BackLink {
+    <a href="/admin/notifications/templates" class="govuk-back-link">Email templates</a>
+}
+
+@section PageBanner {
+    @if (TempData["EmailTemplateResult"] is string banner)
+    {
+        <div class="govuk-notification-banner govuk-notification-banner--success" role="alert"
+             aria-labelledby="govuk-notification-banner-title" data-module="govuk-notification-banner">
+            <div class="govuk-notification-banner__header">
+                <h2 class="govuk-notification-banner__title" id="govuk-notification-banner-title">Success</h2>
+            </div>
+            <div class="govuk-notification-banner__content">
+                <p class="govuk-notification-banner__heading">@banner</p>
+            </div>
+        </div>
+    }
+}
+
+@if (Model.Errors.Count > 0)
+{
+    <div class="govuk-error-summary" data-module="govuk-error-summary">
+        <div role="alert">
+            <h2 class="govuk-error-summary__title">There is a problem</h2>
+            <div class="govuk-error-summary__body">
+                <ul class="govuk-list govuk-error-summary__list">
+                    @foreach (var error in Model.Errors)
+                    {
+                        <li><a href="#@error.Field">@error.Message</a></li>
+                    }
+                </ul>
+            </div>
+        </div>
+    </div>
+}
+
+<span class="govuk-caption-l">Email template</span>
+<h1 class="govuk-heading-l">@Model.Name</h1>
+
+@if (Model.IsArchived)
+{
+    <partial name="_ArchivedTemplateNotice" model="new ArchivedNoticeModel(Model.ArchivedAtUtc, Model.ArchivedBy)" />
+}
+
+<p>
+    @if (Model.IsArchived)
+    {
+        <strong class="govuk-tag govuk-tag--grey">Archived</strong>
+    }
+    else if (Model.PublishedVersion is null && Model.NextScheduledVersion is not null)
+    {
+        <strong class="govuk-tag govuk-tag--blue">Scheduled &ndash; version @Model.NextScheduledVersion from @Model.NextScheduledFromUtc.ToUtcString()</strong>
+    }
+    else if (Model.PublishedVersion is null)
+    {
+        <strong class="govuk-tag govuk-tag--red">Not in use</strong>
+    }
+    else
+    {
+        <strong class="govuk-tag govuk-tag--green">In use &ndash; version @Model.PublishedVersion</strong>
+        @if (Model.NextScheduledVersion is not null)
+        {
+            <strong class="govuk-tag govuk-tag--blue">Version @Model.NextScheduledVersion scheduled</strong>
+        }
+    }
+    @if (Model.HasUnpublishedDraft)
+    {
+        <strong class="govuk-tag govuk-tag--yellow">Unpublished changes</strong>
+    }
+</p>
+
+<dl class="govuk-summary-list">
+    <div class="govuk-summary-list__row">
+        <dt class="govuk-summary-list__key">Key</dt>
+        <dd class="govuk-summary-list__value"><code>@Model.Key</code></dd>
+    </div>
+    <div class="govuk-summary-list__row">
+        <dt class="govuk-summary-list__key">Used for</dt>
+        <dd class="govuk-summary-list__value">@Model.TriggerLabel</dd>
+    </div>
+    <div class="govuk-summary-list__row">
+        <dt class="govuk-summary-list__key">In use</dt>
+        <dd class="govuk-summary-list__value">
+            @if (Model.PublishedVersion is null)
+            {
+                <text>No version in use</text>
+            }
+            else
+            {
+                <text>Version @Model.PublishedVersion, since @Model.LiveFromUtc.ToUtcString()</text>
+                @if (Model.LiveToUtc is not null)
+                {
+                    <text> until @Model.LiveToUtc.ToUtcString()</text>
+                }
+                else
+                {
+                    <text>, with no end date</text>
+                }
+            }
+        </dd>
+    </div>
+    @if (Model.NextScheduledVersion is not null)
+    {
+        <div class="govuk-summary-list__row">
+            <dt class="govuk-summary-list__key">Scheduled</dt>
+            <dd class="govuk-summary-list__value">
+                Version @Model.NextScheduledVersion from @Model.NextScheduledFromUtc.ToUtcString()
+            </dd>
+        </div>
+    }
+    <div class="govuk-summary-list__row">
+        <dt class="govuk-summary-list__key">Draft</dt>
+        <dd class="govuk-summary-list__value">
+            @if (Model.HasUnpublishedDraft)
+            {
+                @:Version @Model.DraftVersion – last saved @(Model.DraftSavedAtUtc?.ToString("dd MMM yyyy HH:mm") ?? "just now") by @EmailTemplateVersionsViewModel.DisplayUser(Model.DraftSavedBy)
+            }
+            else
+            {
+                @:No unpublished changes
+            }
+        </dd>
+    </div>
+    <div class="govuk-summary-list__row">
+        <dt class="govuk-summary-list__key">Description</dt>
+        <dd class="govuk-summary-list__value">@(Model.Description ?? "—")</dd>
+    </div>
+</dl>
+
+<p class="govuk-body">
+    @if (!Model.IsArchived)
+    {
+        <a class="govuk-link" href="/admin/notifications/templates/@Model.Id/details">Change name and description</a>
+        <text>·</text>
+    }
+    <a class="govuk-link" href="/admin/notifications/templates/@Model.Id/versions">Version history</a>
+</p>
+
+@if (testSendVersion is not null && !Model.IsArchived)
+{
+    <p class="govuk-body">
+        <a class="govuk-button govuk-button--secondary" role="button" draggable="false" data-module="govuk-button"
+           href="/admin/notifications/templates/@Model.Id/versions/@testSendVersion/test">Send a test email</a>
+    </p>
+    <p class="govuk-hint">Unsaved changes are not included in the test.</p>
+}
+
+<partial name="_TemplateMarkdownWarnings" model="Model.MarkdownWarnings" />
+
+<form method="post" action="@(Model.IsArchived ? null : $"/admin/notifications/templates/{Model.Id}/save")">
+    @if (!Model.IsArchived)
+    {
+        @Html.AntiForgeryToken()
+        @* The revision the words below were read at. Rendered from the model, not from posted
+           values, so a page shown again after an error keeps the revision it was opened at. *@
+        @if (Model.RevisionVersion is { } revisionVersion && Model.RevisionMinor is { } revisionMinor)
+        {
+            <input type="hidden" name="RevisionVersion" value="@revisionVersion" />
+            <input type="hidden" name="RevisionMinor" value="@revisionMinor" />
+        }
+    }
+<fieldset class="govuk-fieldset" disabled="@Model.IsArchived">
+
+    <div class="govuk-form-group @(subjectError is not null ? "govuk-form-group--error" : "")">
+        <label class="govuk-label govuk-label--s" for="Subject">Subject</label>
+        <div id="Subject-hint" class="govuk-hint">Keep it short so it is not cut off in an inbox.</div>
+        @if (subjectError is not null)
+        {
+            <p class="govuk-error-message" id="Subject-error"><span class="govuk-visually-hidden">Error:</span> @subjectError</p>
+        }
+        <div class="govuk-character-count" data-module="govuk-character-count" data-maxlength="500">
+            <input class="govuk-input govuk-js-character-count" id="Subject" name="Subject" value="@Model.Subject"
+                   aria-describedby="Subject-hint Subject-info@(subjectError is not null ? " Subject-error" : "")" disabled="@Model.IsArchived" />
+            <div id="Subject-info" class="govuk-hint govuk-character-count__message">You can enter up to 500 characters</div>
+        </div>
+    </div>
+
+    <div class="govuk-form-group @(bodyError is not null ? "govuk-form-group--error" : "")">
+        <label class="govuk-label govuk-label--s" for="Body">Email</label>
+        <div id="Body-hint" class="govuk-hint">
+            Written in GOV.UK Notify formatting. Placeholders in double curly brackets are filled in for each person. To say something else when a
+            person has no value for a placeholder, add it after a vertical bar, for example
+            <code>{{FirstName|there}}</code>.
+        </div>
+        @if (bodyError is not null)
+        {
+            <p class="govuk-error-message" id="Body-error"><span class="govuk-visually-hidden">Error:</span> @bodyError</p>
+        }
+        <textarea class="govuk-textarea" id="Body" name="Body" rows="18"
+                  aria-describedby="Body-hint@(bodyError is not null ? " Body-error" : "")" disabled="@Model.IsArchived">@Model.Body</textarea>
+    </div>
+
+    <details class="govuk-details" data-module="govuk-details">
+        <summary class="govuk-details__summary">
+            <span class="govuk-details__summary-text">Placeholders you can use in this email</span>
+        </summary>
+        <div class="govuk-details__text">
+            <table class="govuk-table">
+                <thead class="govuk-table__head">
+                    <tr class="govuk-table__row">
+                        <th scope="col" class="govuk-table__header">Placeholder</th>
+                        <th scope="col" class="govuk-table__header">What it becomes</th>
+                        <th scope="col" class="govuk-table__header">Required</th>
+                    </tr>
+                </thead>
+                <tbody class="govuk-table__body">
+                    @foreach (var placeholder in Model.Placeholders)
+                    {
+                        <tr class="govuk-table__row">
+                            <td class="govuk-table__cell"><code>{{@placeholder.Name}}</code></td>
+                            <td class="govuk-table__cell">@placeholder.Description</td>
+                            <td class="govuk-table__cell">@(placeholder.RequiredToPublish ? "Yes" : "")</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </details>
+
+    <details class="govuk-details" data-module="govuk-details">
+        <summary class="govuk-details__summary">
+            <span class="govuk-details__summary-text">How to format the email</span>
+        </summary>
+        <div class="govuk-details__text">
+            <ul class="govuk-list govuk-list--bullet">
+                <li><code># </code> heading</li>
+                <li><code>* </code> bullet</li>
+                <li><code>[link text](address)</code> link</li>
+                <li><code>^ </code> inset text</li>
+                <li><code>---</code> horizontal line</li>
+            </ul>
+        </div>
+    </details>
+
+    @if (!Model.IsArchived)
+    {
+    <div class="govuk-button-group">
+        <button class="govuk-button govuk-button--secondary" data-module="govuk-button" type="submit">Save draft</button>
+        <button class="govuk-button govuk-button--secondary" data-module="govuk-button" type="submit"
+                formaction="/admin/notifications/templates/@Model.Id/save-and-preview">Save and preview</button>
+        @if (Model.CanPublish)
+        {
+            <button class="govuk-button" data-module="govuk-button" type="submit" data-prevent-double-click="true"
+                    formaction="/admin/notifications/templates/@Model.Id/publish">Publish now</button>
+            <button class="govuk-button govuk-button--secondary" data-module="govuk-button" type="submit" data-prevent-double-click="true"
+                    formaction="/admin/notifications/templates/@Model.Id/save-and-schedule">Schedule</button>
+        }
+    </div>
+
+    @if (Model.CanPublish)
+    {
+        <p class="govuk-hint">
+            Publish now saves what is on this page and uses it for emails from now on. Schedule lets
+            you choose when it starts and stops. Emails already sent or being sent are not affected.
+        </p>
+    }
+    else
+    {
+        <div class="govuk-inset-text">
+            You can save drafts of this email. Someone with permission to publish email templates needs to publish it before it is sent.
+        </div>
+    }
+    }
+</fieldset>
+</form>
+
+<h2 class="govuk-heading-m">Recent test sends</h2>
+<vc:recent-template-test-sends template-id="Model.Id" />
+
+@if (Model.IsArchived)
+{
+    @if (Model.CanPublish)
+    {
+        <h2 class="govuk-heading-m">Restore this template</h2>
+        <p class="govuk-body">Restoring puts it back in the template list. Its versions stay as they are.</p>
+        @* Without JavaScript this link opens a confirmation page. With it, the script opens the dialog below. *@
+        <a href="/admin/notifications/templates/@Model.Id/restore" id="restore-template-button" role="button" draggable="false"
+           class="govuk-button" data-module="govuk-button"
+           data-testid="restore-template-button">Restore template<span class="govuk-visually-hidden"> @Model.Name</span></a>
+
+        <dialog id="restore-template-modal"
+                class="govuk-modal-dialogue__box seed-progress-modal"
+                aria-labelledby="restore-template-modal-title"
+                aria-describedby="restore-template-modal-body"
+                aria-modal="true"
+                tabindex="-1"
+                data-testid="restore-template-modal">
+            <div class="govuk-modal-dialogue__header">
+                <button type="button" class="govuk-modal-dialogue__close" aria-label="Close"
+                        data-element="govuk-modal-dialogue-close" data-modal-close>&times;</button>
+            </div>
+            <div class="govuk-modal-dialogue__content">
+                <h2 class="govuk-modal-dialogue__heading govuk-heading-l" id="restore-template-modal-title">Restore '@Model.Name'?</h2>
+                <p class="govuk-body" id="restore-template-modal-body">It will be back in the template list and can be used in email rules again.</p>
+                <form method="post" action="/admin/notifications/templates/@Model.Id/restore">
+                    @Html.AntiForgeryToken()
+                    <div class="govuk-button-group">
+                        <button type="submit" class="govuk-button" data-module="govuk-button"
+                                data-prevent-double-click="true" data-testid="restore-template-confirm">Yes, restore template</button>
+                        <button type="button" class="govuk-button govuk-button--secondary" data-module="govuk-button"
+                                data-testid="restore-template-cancel" data-modal-close>Cancel</button>
+                    </div>
+                </form>
+            </div>
+        </dialog>
+    }
+}
+else if (Model.CanArchiveTemplate)
+{
+    <h2 class="govuk-heading-m">Archive this template</h2>
+    <p class="govuk-body">Nothing uses this template, so you can archive it.</p>
+    @* Without JavaScript this link opens a confirmation page. With it, the script opens the dialog below. *@
+    <a href="/admin/notifications/templates/@Model.Id/archive" id="archive-template-button" role="button" draggable="false"
+       class="govuk-button govuk-button--warning" data-module="govuk-button"
+       data-testid="archive-template-button">Archive template<span class="govuk-visually-hidden"> @Model.Name</span></a>
+
+    <dialog id="archive-template-modal"
+            class="govuk-modal-dialogue__box seed-progress-modal"
+            aria-labelledby="archive-template-modal-title"
+            aria-describedby="archive-template-modal-body"
+            aria-modal="true"
+            tabindex="-1"
+            data-testid="archive-template-modal">
+        <div class="govuk-modal-dialogue__header">
+            <button type="button" class="govuk-modal-dialogue__close" aria-label="Close"
+                    data-element="govuk-modal-dialogue-close" data-modal-close>&times;</button>
+        </div>
+        <div class="govuk-modal-dialogue__content">
+            <h2 class="govuk-modal-dialogue__heading govuk-heading-l" id="archive-template-modal-title">Archive '@Model.Name'?</h2>
+            <p class="govuk-body" id="archive-template-modal-body">People will no longer get emails from it, and it will be hidden from the template list and email rules. Past emails in the email log keep the template name.</p>
+            <form method="post" action="/admin/notifications/templates/@Model.Id/archive">
+                @Html.AntiForgeryToken()
+                <div class="govuk-button-group">
+                    <button type="submit" class="govuk-button govuk-button--warning" data-module="govuk-button"
+                            data-prevent-double-click="true" data-testid="archive-template-confirm">Yes, archive template</button>
+                    <button type="button" class="govuk-button govuk-button--secondary" data-module="govuk-button"
+                            data-testid="archive-template-cancel" data-modal-close>Cancel</button>
+                </div>
+            </form>
+        </div>
+    </dialog>
+}
+else if (Model.CannotArchiveReasons.Count > 0)
+{
+    <h2 class="govuk-heading-m">Archive this template</h2>
+    <div class="govuk-inset-text" id="archive-template" data-testid="archive-template-reasons">
+        You cannot archive this template because:
+        <ul class="govuk-list govuk-list--bullet">
+            @foreach (var reason in Model.CannotArchiveReasons)
+            {
+                <li>@reason</li>
+            }
+        </ul>
+    </div>
+}
+
+@section Scripts {
+    @if (Model.CanArchiveTemplate || (Model.IsArchived && Model.CanPublish))
+    {
+        <script src="~/js/email-template-archive.js" asp-append-version="true" defer></script>
+    }
+}

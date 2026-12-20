@@ -868,6 +868,35 @@ public sealed class AccessibilityAuditViewTests
 				< view.IndexOf("Model.IsPreview", StringComparison.Ordinal));
 	}
 
+	// ── Page followers screens ────────────────────────────────────────────────────────
+
+	[Theory]
+	[InlineData("Views/PageFollowerAdmin/Index.cshtml")]
+	[InlineData("Views/PageFollowerAdmin/Detail.cshtml")]
+	[InlineData("Views/Shared/Notifications/_PageFollowers.cshtml")]
+	public void PageFollowerViews_UseNoEmptyLinks_AndPaginateWithTheWindowHelper(string relativePath)
+	{
+		var view = ReadView(relativePath.Split('/'));
+
+		Assert.DoesNotContain("href=\"#\"", view);
+		if (view.Contains("<govuk-pagination>", StringComparison.Ordinal))
+		{
+			Assert.Contains("PaginationWindow.Build", view);
+		}
+	}
+
+	[Fact]
+	public void PageFollowersPartial_GivesEveryCheckboxARealLabel_AndKeepsTheTwoFormsApart()
+	{
+		var view = ReadView("Views", "Shared", "Notifications", "_PageFollowers.cshtml");
+
+		Assert.Contains("<label class=\"govuk-label govuk-checkboxes__label\" for=\"follower-@i\"", view);
+		Assert.Contains("govuk-visually-hidden\">Select @row.Email", view);
+		// The filter form closes before the unsubscribe form opens.
+		Assert.True(
+			view.IndexOf("</form>", StringComparison.Ordinal) < view.LastIndexOf("<form method=\"post\"", StringComparison.Ordinal));
+	}
+
 	// ── Media library index ─────────────────────────────────────────────────────────────
 
 	[Fact]
@@ -1289,6 +1318,166 @@ public sealed class AccessibilityAuditViewTests
 	}
 
 	[Fact]
+	public void NotificationRuleForm_TriggerRadiosAndListSelect_HaveLabelsAndAFieldset()
+	{
+		var view = ReadView("Views", "NotificationRules", "Edit.cshtml");
+
+		Assert.Contains("<legend", view);
+		Assert.Contains("for=\"ScopeListKey\"", view);
+		Assert.Contains("id=\"ScopeListKey\"", view);
+		Assert.Contains("for=\"Trigger-PagePublished\"", view);
+		Assert.Contains("for=\"Trigger-ListJoined\"", view);
+		Assert.Contains("id=\"Trigger-PagePublished\"", view);
+		Assert.Contains("id=\"Trigger-ListJoined\"", view);
+	}
+
+	// ── Notification views: title, button link, link target and time rules ─────────────
+
+	private static IEnumerable<(string Name, string Source)> AllViews()
+	{
+		var repoRoot = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(ThisFilePath())!, "..", "..", ".."));
+		var views = Path.Combine(repoRoot, "src", "DfE.CheckPerformanceData.Web", "Views");
+		return Directory.EnumerateFiles(views, "*.cshtml", SearchOption.AllDirectories)
+			.Select(path => (Path.GetRelativePath(views, path).Replace(Path.DirectorySeparatorChar, '/'), File.ReadAllText(path)));
+	}
+
+	[Fact]
+	public void EveryLinkStyledAsAButton_HasTheButtonAttributes()
+	{
+		var anchor = new System.Text.RegularExpressions.Regex(
+			"<a\\b[^>]*govuk-button[^>]*>", System.Text.RegularExpressions.RegexOptions.Singleline);
+		var offenders = AllViews()
+			.Where(view => anchor.Matches(view.Source).Any(m =>
+				!m.Value.Contains("role=\"button\"") || !m.Value.Contains("draggable=\"false\"")
+				|| !m.Value.Contains("data-module=\"govuk-button\"")))
+			.Select(view => view.Name).ToList();
+
+		Assert.True(offenders.Count == 0, "Link buttons without role, draggable and data-module: " + string.Join(", ", offenders));
+	}
+
+	private static readonly string[] NotificationAreas =
+	[
+		"ContentPage/", "DevImpersonationEmail/", "EmailLog/", "EmailTemplateTestSend/", "EmailTemplatesAdmin/", "MailingListAdmin/",
+		"NotificationRules/", "NotificationSends/", "NotificationStats/", "NotificationSuppressions/", "Notifications/",
+		"NotifySettings/", "NotifyTestEmail/", "PageFollowerAdmin/", "PageTreeAdmin/PublishAndNotify", "SubscriberAdmin/",
+	];
+
+	[Fact]
+	public void ViewsThatShowAnErrorSummaryFromTheirModel_TellTheLayoutSoTheTitleGetsItsPrefix()
+	{
+		// An error summary driven by ModelState gets the "Error: " title prefix for free. One driven by a
+		// view model property needs ViewData["HasError"]. Partials share the host page's title.
+		var offenders = AllViews()
+			.Where(view => !Path.GetFileName(view.Name).StartsWith('_')
+				&& NotificationAreas.Any(area => view.Name.StartsWith(area, StringComparison.Ordinal))
+				&& view.Source.Contains("govuk-error-summary")
+				&& !view.Source.Contains("HasError")
+				&& !view.Source.Contains("ModelState"))
+			.Select(view => view.Name).ToList();
+
+		Assert.True(offenders.Count == 0, "Error summary without HasError: " + string.Join(", ", offenders));
+	}
+
+	[Fact]
+	public void NoViewHardCodesTheErrorTitlePrefix()
+	{
+		var offenders = AllViews()
+			.Where(view => System.Text.RegularExpressions.Regex.IsMatch(view.Source, """ViewData\["Title"\][^;]*"Error: """))
+			.Select(view => view.Name).ToList();
+
+		Assert.True(offenders.Count == 0, "The layout adds the prefix; remove it from: " + string.Join(", ", offenders));
+	}
+
+	[Fact]
+	public void Unsubscribe_ConfirmationHoldsAPostFormToTheSameUrl()
+	{
+		var view = ReadView("Views", "Notifications", "Unsubscribe.cshtml");
+
+		Assert.Contains("<form method=\"post\" action=\"/notifications/unsubscribe/@Model.Token\">", view);
+	}
+
+	[Fact]
+	public void Unsubscribe_TitleMatchesTheH1InEveryState()
+	{
+		var view = ReadView("Views", "Notifications", "Unsubscribe.cshtml");
+
+		Assert.DoesNotContain("ViewData[\"Title\"] = \"Stop these emails\";", view);
+		Assert.Contains("Model.Target is null ? \"This link has already been used or is no longer valid\"", string.Join(" ", view.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)));
+		Assert.DoesNotContain("already unsubscribed", view);
+		Assert.Contains("\"Stop these emails\"", view);
+	}
+
+	[Fact]
+	public void SubscriberPerson_FollowedPageLinkGoesToTheEditPageSubscribersTab()
+	{
+		var view = ReadView("Views", "SubscriberAdmin", "Person.cshtml");
+
+		Assert.Contains("href=\"/admin/pages/@followedPage.PageId/edit#subscribers\"", view);
+		Assert.DoesNotContain("/admin/pages/@followedPage.PageId#subscribers", view);
+	}
+
+	[Fact]
+	public void Person_EmailsSection_WithTwoEmailsSharingASubject_GivesEachLinkADistinctAccessibleName()
+	{
+		// Two emails can carry the same subject, so the subject alone makes two links with one name.
+		// A visually hidden suffix with the send time tells them apart for a screen reader.
+		var view = ReadView("Views", "SubscriberAdmin", "Person.cshtml");
+		var link = view.Split('\n').Single(l => l.Contains("/admin/notifications/email-log/@email.Id"));
+
+		Assert.Contains("@email.Subject<span class=\"govuk-visually-hidden\">", link);
+		Assert.Contains("@email.CreatedAtUtc", link);
+		Assert.Contains("</span></a>", link);
+	}
+
+	[Fact]
+	public void AdminViewsShowUtc_NotLondonTime()
+	{
+		// Admin and operations pages show UTC. No view may format an instant as London time, except
+		// the views below. The template schedule form takes UK wall-clock input and keeps UK time.
+		// The home banner pages and the page version history table are older views that edit and
+		// show UK wall-clock publish windows. They are exempt until their owners change them.
+		var exempt = new HashSet<string>
+		{
+			"EmailTemplatesAdmin/Schedule.cshtml",
+			"HomeBanners/Edit.cshtml",
+			"HomeBanners/Index.cshtml",
+			"HomeBanners/Versions.cshtml",
+			"PageTreeAdmin/_VersionHistoryList.cshtml"
+		};
+
+		var offenders = AllViews()
+			.Where(view => !exempt.Contains(view.Name)
+				&& (view.Source.Contains("ToLondonString") || view.Source.Contains("(UK time)")))
+			.Select(view => view.Name).ToList();
+
+		Assert.True(offenders.Count == 0, "Views using UK time: " + string.Join(", ", offenders));
+	}
+
+	[Theory]
+	[InlineData("Index.cshtml")]
+	[InlineData("TokenPreferences.cshtml")]
+	public void PreferencesPages_HowOften_IsAFieldsetWithALegendAndLabelledRadios(string viewName)
+	{
+		var page = ReadView("Views", "Notifications", viewName);
+		var partial = ReadView("Views", "Shared", "_HowOften.cshtml");
+
+		Assert.Contains("<partial name=\"_HowOften\"", page);
+		Assert.Contains("<fieldset class=\"govuk-fieldset\"", partial);
+		Assert.Contains("How often do you want emails about pages?", partial);
+		Assert.Contains("class=\"govuk-label govuk-radios__label\" for=\"@id\"", partial);
+		Assert.Contains("aria-describedby=\"@hintId\"", partial);
+	}
+
+	[Fact]
+	public void FollowPage_RateLimitedEmailField_HasAnInlineMessageAndDescribedBy()
+	{
+		var view = ReadView("Views", "Notifications", "FollowPage.cshtml");
+
+		Assert.Contains("id=\"email-limit-error\"", view);
+		Assert.Contains("aria-describedby=\"@(invalid ? \"email-error\" : limited ? \"email-limit-error\" : null)\"", view);
+	}
+
+	[Fact]
 	public void AntiforgeryFailurePage_TitleMatchesItsOneH1_AndLinksBackToTheForm()
 	{
 		var view = ReadView("Views", "Shared", "AntiforgeryFailure.cshtml");
@@ -1297,6 +1486,17 @@ public sealed class AccessibilityAuditViewTests
 		Assert.Single(System.Text.RegularExpressions.Regex.Matches(view, "<h1[ >]"));
 		Assert.Contains(">Your session has changed</h1>", view);
 		Assert.Contains("href=\"@Model.ReturnUrl\"", view);
+	}
+
+	[Fact]
+	public void NotifyFakeTag_IsATextTag_NotColourOnly()
+	{
+		// The tag says in words that the console fake is in use, so the state does not rely on colour.
+		var view = ReadView("Views", "Shared", "_NotifyFakeTag.cshtml");
+
+		Assert.Contains("<strong class=\"govuk-tag", view);
+		Assert.Contains("@NotifyFakeLabel.Text", view);
+		Assert.DoesNotContain("aria-hidden", view);
 	}
 
 	// ── Contact us form honeypot ──────────────────────────────────────────────────────
@@ -1335,5 +1535,41 @@ public sealed class AccessibilityAuditViewTests
 		var wrapper = view.IndexOf("<div class=\"govuk-file-upload-wrapper\" data-module=\"govuk-file-upload\">", StringComparison.Ordinal);
 		var input = view.IndexOf("type=\"file\"", StringComparison.Ordinal);
 		Assert.True(wrapper >= 0 && wrapper < input);
+	}
+
+	// ── Notification admin pages: the title and the h1 hold the same words ─────────────
+
+	[Fact]
+	public void NotifySendingPage_BuildsItsTitleAndHeadingFromOneString()
+	{
+		var view = ReadView("Views", "NotifySettings", "Sending.cshtml");
+
+		Assert.Contains("ViewData[\"Title\"] = heading;", view);
+		Assert.Contains("<h1 class=\"govuk-fieldset__heading\">@heading</h1>", view);
+	}
+
+	[Fact]
+	public void TemplatePreviewPage_BuildsItsTitleAndHeadingFromOneString_DraftMarkerIncluded()
+	{
+		var view = ReadView("Views", "EmailTemplatesAdmin", "Preview.cshtml");
+
+		Assert.Contains("ViewData[\"Title\"] = heading;", view);
+		Assert.Contains("<h1 class=\"govuk-heading-l\">@heading</h1>", view);
+		Assert.Contains("(draft)", view);
+	}
+
+	[Fact]
+	public void NotificationListLinks_CarryAVisuallyHiddenRowSuffix()
+	{
+		foreach (var (folder, file) in new[]
+		{
+			("NotificationSends", "Index.cshtml"),
+			("PageFollowerAdmin", "Detail.cshtml"),
+			("NotificationStats", "Index.cshtml")
+		})
+		{
+			var view = ReadView("Views", folder, file);
+			Assert.Contains("<span class=\"govuk-visually-hidden\"> sent @", view);
+		}
 	}
 }

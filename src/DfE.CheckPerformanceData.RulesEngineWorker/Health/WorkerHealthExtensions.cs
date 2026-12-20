@@ -12,6 +12,8 @@ namespace DfE.CheckPerformanceData.RulesEngineWorker.Health;
 /// process is up; readiness aggregates the data-plane checks (database/queue reachability
 /// and the rules provider) so a crash-looping or DB-isolated worker is detected by the
 /// orchestrator instead of being invisible until a deploy timeout.
+/// It also reports the notification outbox backlog, which is only ever Degraded (see
+/// <see cref="NotificationBacklogHealthCheck"/>).
 /// </summary>
 public static class WorkerHealthExtensions
 {
@@ -25,7 +27,12 @@ public static class WorkerHealthExtensions
     {
         services.AddHealthChecks()
             .AddCheck<QueueHealthCheck>("queue", tags: new[] { ReadyTag })
-            .AddCheck<RulesProviderHealthCheck>("rules-readiness", tags: new[] { ReadyTag });
+            .AddCheck<RulesProviderHealthCheck>("rules-readiness", tags: new[] { ReadyTag })
+            // Degraded, never Unhealthy, even when the check itself throws: a held, paused or
+            // slow outbox must not take the worker out of service. Degraded still answers 200.
+            .AddCheck<NotificationBacklogHealthCheck>(
+                NotificationBacklogHealthCheck.CheckName, failureStatus: HealthStatus.Degraded, tags: new[] { ReadyTag });
+        services.AddSingleton<NotificationBacklogWarnings>();
 
         return services;
     }

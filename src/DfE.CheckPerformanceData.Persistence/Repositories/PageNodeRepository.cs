@@ -1,3 +1,4 @@
+using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Application.PageTree;
 using DfE.CheckPerformanceData.Application.Search;
 using DfE.CheckPerformanceData.Persistence.Contexts;
@@ -870,9 +871,19 @@ public sealed class PageNodeRepository(IPortalDbContext context) : IPageNodeRepo
     // TRUNCATE ... CASCADE resets identity sequences and cascades through the FKs from
     // PageNodeVersions, ContentBlockVersions and HomeBannerVersions, so "clear all content" also
     // removes the home page banners (#566). Postgres-specific; the app is Postgres-only.
+    //
+    // A TRUNCATE fires no row triggers, so the page follows are deleted first, in the same
+    // transaction. Their ledger triggers then record each removal, with source "admin", and the
+    // follower statistics stop counting followers of pages that no longer exist.
     public Task TruncateAllContentAsync() =>
-        context.Database.ExecuteSqlRawAsync(
-            @"TRUNCATE ""PageNodes"", ""PageNodeVersions"", ""ContentBlocks"", ""ContentBlockVersions"", ""HomeBanners"", ""HomeBannerVersions"" RESTART IDENTITY CASCADE;");
+        context.ExecuteInTransactionAsync(async () =>
+        {
+            await context.Database.ExecuteSqlRawAsync(
+                "SELECT set_config('cpd.subscription_change_source', {0}, true)", SubscriptionEventSources.Admin);
+            await context.Database.ExecuteSqlRawAsync("DELETE FROM page_subscriptions;");
+            await context.Database.ExecuteSqlRawAsync(
+                @"TRUNCATE ""PageNodes"", ""PageNodeVersions"", ""ContentBlocks"", ""ContentBlockVersions"", ""HomeBanners"", ""HomeBannerVersions"" RESTART IDENTITY CASCADE;");
+        });
 
     private static PageNodeDto ToNodeDto(PageNode n) => new()
     {

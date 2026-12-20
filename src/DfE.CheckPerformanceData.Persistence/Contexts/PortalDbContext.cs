@@ -52,6 +52,25 @@ public sealed class PortalDbContext(
     public DbSet<SearchEvent> SearchEvents => Set<SearchEvent>();
     public DbSet<SearchEventResult> SearchEventResults => Set<SearchEventResult>();
     public DbSet<SearchMessage> SearchMessages => Set<SearchMessage>();
+    public DbSet<Subscriber> Subscribers => Set<Subscriber>();
+    public DbSet<PageSubscription> PageSubscriptions => Set<PageSubscription>();
+    public DbSet<PageFollowerList> PageFollowerLists => Set<PageFollowerList>();
+    public DbSet<MailingList> MailingLists => Set<MailingList>();
+    public DbSet<ListSubscription> ListSubscriptions => Set<ListSubscription>();
+    public DbSet<SubscriberToken> SubscriberTokens => Set<SubscriberToken>();
+    public DbSet<NotificationRateLimit> NotificationRateLimits => Set<NotificationRateLimit>();
+    public DbSet<EmailTemplate> EmailTemplates => Set<EmailTemplate>();
+    public DbSet<EmailTemplateVersion> EmailTemplateVersions => Set<EmailTemplateVersion>();
+    public DbSet<EmailTemplateEvent> EmailTemplateEvents => Set<EmailTemplateEvent>();
+    public DbSet<NotificationSend> NotificationSends => Set<NotificationSend>();
+    public DbSet<NotificationSendRecipient> NotificationSendRecipients => Set<NotificationSendRecipient>();
+    public DbSet<NotificationDigestItem> NotificationDigestItems => Set<NotificationDigestItem>();
+    public DbSet<NotificationDigestRun> NotificationDigestRuns => Set<NotificationDigestRun>();
+    public DbSet<NotificationRule> NotificationRules => Set<NotificationRule>();
+    public DbSet<SubscriptionEvent> SubscriptionEvents => Set<SubscriptionEvent>();
+    public DbSet<ProtectedKey> ProtectedKeys => Set<ProtectedKey>();
+    public DbSet<NotifyServiceSettingsRow> NotifyServiceSettings => Set<NotifyServiceSettingsRow>();
+    public DbSet<EmailLogEntry> EmailLogEntries => Set<EmailLogEntry>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -95,6 +114,25 @@ public sealed class PortalDbContext(
         modelBuilder.ApplyConfiguration(new SearchEventConfiguration());
         modelBuilder.ApplyConfiguration(new SearchEventResultConfiguration());
         modelBuilder.ApplyConfiguration(new SearchMessageConfiguration());
+        modelBuilder.ApplyConfiguration(new SubscriberConfiguration());
+        modelBuilder.ApplyConfiguration(new PageSubscriptionConfiguration());
+        modelBuilder.ApplyConfiguration(new PageFollowerListConfiguration());
+        modelBuilder.ApplyConfiguration(new MailingListConfiguration());
+        modelBuilder.ApplyConfiguration(new ListSubscriptionConfiguration());
+        modelBuilder.ApplyConfiguration(new SubscriberTokenConfiguration());
+        modelBuilder.ApplyConfiguration(new NotificationRateLimitConfiguration());
+        modelBuilder.ApplyConfiguration(new EmailTemplateConfiguration());
+        modelBuilder.ApplyConfiguration(new EmailTemplateVersionConfiguration());
+        modelBuilder.ApplyConfiguration(new EmailTemplateEventConfiguration());
+        modelBuilder.ApplyConfiguration(new NotificationSendConfiguration());
+        modelBuilder.ApplyConfiguration(new NotificationSendRecipientConfiguration());
+        modelBuilder.ApplyConfiguration(new NotificationDigestItemConfiguration());
+        modelBuilder.ApplyConfiguration(new NotificationDigestRunConfiguration());
+        modelBuilder.ApplyConfiguration(new NotificationRuleConfiguration());
+        modelBuilder.ApplyConfiguration(new SubscriptionEventConfiguration());
+        modelBuilder.ApplyConfiguration(new ProtectedKeyConfiguration());
+        modelBuilder.ApplyConfiguration(new NotifyServiceSettingsRowConfiguration());
+        modelBuilder.ApplyConfiguration(new EmailLogEntryConfiguration());
 
         modelBuilder.ConfigureAnalyticsSync();
     }
@@ -198,6 +236,20 @@ public sealed class PortalDbContext(
             // sex, UPN, every journey answer for every candidate — for the same reason as the two
             // learner rows above, and because AuditEntries has no retention purge of its own.
             if (entry.Entity is EgressRunOutput) continue;
+            // A page-change send already writes its own explicit "Queue" AuditEntry (see
+            // NotificationOutbox.EnqueuePageChangeAsync), which records who queued it and how many
+            // inboxes it reached. Auto-auditing the send row too would duplicate that, and
+            // auto-auditing a row per recipient would add thousands of audit_entries per send — the
+            // same high-volume shape excluded above, in a table with no retention purge.
+            if (entry.Entity is NotificationSend) continue;
+            if (entry.Entity is NotificationSendRecipient) continue;
+            // Digest items are one per held page change per follower: the same volume as recipient rows.
+            if (entry.Entity is NotificationDigestItem) continue;
+            if (entry.Entity is NotificationDigestRun) continue;
+            // New entities opt out of automatic auditing through a model annotation instead of a
+            // type check here — see AutoAuditAnnotations. Currently used by entities that hold a
+            // protected secret, which write their own explicit AuditEntry alongside the change.
+            if (entry.Metadata.IsExcludedFromAutoAudit()) continue;
             // AB#307773: ExerciseExtensionRepository writes a hand-written WindowAdmin row with every
             // extension change, in the same transaction; that row is the record, so these would only
             // add a second, generic one per extension and per school.
@@ -213,6 +265,12 @@ public sealed class PortalDbContext(
             // row records who sent it and when.
             if (entry.Entity is ContactMessage) continue;
             if (entry.State is EntityState.Detached or EntityState.Unchanged) continue;
+            // Every sign-in of a subscriber refreshes its last-seen time (SubscriberReconciler). That
+            // alone changes nothing anyone needs to trace, and would write an audit row per sign-in
+            // into a table with no retention purge. Any other change to the row is still audited.
+            if (entry.Entity is Subscriber && entry.State == EntityState.Modified
+                && entry.Properties.Where(p => p.IsModified)
+                    .All(p => p.Metadata.Name == nameof(Subscriber.LastSeenAtUtc))) continue;
 
             var audit = new AuditEntry
             {
@@ -300,7 +358,7 @@ public sealed class PortalDbContext(
         var dict = new Dictionary<string, object?>();
         foreach (var prop in values.Properties)
         {
-            dict[prop.Name] = values[prop];
+            dict[prop.Name] = prop.IsPersonalData() ? AutoAuditAnnotations.RedactedValue : values[prop];
         }
         return JsonSerializer.Serialize(dict);
     }
@@ -310,7 +368,9 @@ public sealed class PortalDbContext(
         var dict = new Dictionary<string, object?>();
         foreach (var prop in entry.Properties.Where(p => p.IsModified))
         {
-            dict[prop.Metadata.Name] = prop.OriginalValue;
+            dict[prop.Metadata.Name] = prop.Metadata.IsPersonalData()
+                ? AutoAuditAnnotations.RedactedValue
+                : prop.OriginalValue;
         }
         return JsonSerializer.Serialize(dict);
     }
@@ -320,7 +380,9 @@ public sealed class PortalDbContext(
         var dict = new Dictionary<string, object?>();
         foreach (var prop in entry.Properties.Where(p => p.IsModified))
         {
-            dict[prop.Metadata.Name] = prop.CurrentValue;
+            dict[prop.Metadata.Name] = prop.Metadata.IsPersonalData()
+                ? AutoAuditAnnotations.RedactedValue
+                : prop.CurrentValue;
         }
         return JsonSerializer.Serialize(dict);
     }

@@ -1,0 +1,6 @@
+@* Model: how many people follow the page. Nothing is shown for zero. *@
+@model int
+@if (Model > 0)
+{
+    <span class="govuk-tag govuk-tag--blue">@(Model == 1 ? "1 person is watching this page" : $"{Model:N0} people are watching this page")</span>
+}

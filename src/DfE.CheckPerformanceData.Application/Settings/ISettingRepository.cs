@@ -11,4 +11,7 @@ public interface ISettingRepository
     Task DeleteAsync(string key);
     // Runs the work in one database transaction, so its writes commit together or not at all.
     Task ExecuteInTransactionAsync(Func<Task> work);
+    // Takes the transaction-scoped lock that serialises conditional saves. Call it inside
+    // ExecuteInTransactionAsync. The lock ends when the transaction does.
+    Task LockWritesAsync();
 }

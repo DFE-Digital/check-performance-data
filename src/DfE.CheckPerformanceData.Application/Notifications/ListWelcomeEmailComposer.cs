@@ -1,0 +1,46 @@
+using DfE.CheckPerformanceData.Application.Notify;
+using Microsoft.Extensions.Options;
+
+namespace DfE.CheckPerformanceData.Application.Notifications;
+
+/// <summary>Builds the email that welcomes a person to a mailing list they have just joined.</summary>
+public sealed class ListWelcomeEmailComposer(
+    IListWelcomeDetailsReader details, IOptions<NotifySettings> notifySettings) : INotificationEmailComposer
+{
+    public const string SendKind = NotificationSendKinds.ListWelcome;
+
+    public string Kind => SendKind;
+
+    public async Task<ComposedEmail> ComposeAsync(
+        ClaimedRecipient recipient, EmailComposeContext context, CancellationToken cancellationToken)
+    {
+        if (recipient.EmailTemplateVersionId is not { } versionId || recipient.MailingListId is not { } listId)
+            return ComposedEmail.Skip("NoTemplate");
+
+        // The person left the list after the rows of this send were written. The leave is the
+        // newer instruction, so nothing is sent.
+        if (!recipient.StillFollowing) return ComposedEmail.Skip("Unsubscribed");
+
+        var found = await details.GetAsync(listId, recipient.SubscriberId, cancellationToken);
+        if (found is null) return ComposedEmail.Skip("ListRemoved");
+
+        if (!await context.RenewClaimAsync(cancellationToken)) return ComposedEmail.TakenBack;
+
+        var links = await context.MintLinksAsync(
+            recipient, SubscriberTokenScope.UnsubscribeList, mailingListId: listId,
+            cancellationToken: cancellationToken);
+
+        var baseUrl = notifySettings.Value.LinkBaseUrl;
+        return ComposedEmail.Ready(
+            versionId,
+            new Dictionary<string, string?>
+            {
+                ["ListName"] = found.ListName,
+                ["FirstName"] = found.FirstName,
+                ["LastName"] = found.LastName,
+                ["ManageUrl"] = EmailLinkGuard.Absolute(links.ManagePath, baseUrl),
+                ["UnsubscribeUrl"] = EmailLinkGuard.Absolute(links.UnsubscribePath, baseUrl)
+            },
+            links.UnsubscribePath);
+    }
+}

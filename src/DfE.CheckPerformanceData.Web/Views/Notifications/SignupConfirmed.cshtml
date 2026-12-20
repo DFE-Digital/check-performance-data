@@ -1,0 +1,45 @@
+@model DfE.CheckPerformanceData.Web.Models.Notifications.JoinListViewModel
+@{
+    ViewData["Title"] = Model.Confirmed ? "You are signed up" : "This link is no longer valid";
+}
+<div class="govuk-grid-row">
+    <div class="govuk-grid-column-two-thirds">
+        @if (Model.Confirmed)
+        {
+            <div class="govuk-panel govuk-panel--confirmation">
+                <h1 class="govuk-panel__title">You are signed up</h1>
+                @if (Model.ListName is not null)
+                {
+                    <div class="govuk-panel__body">@Model.ListName</div>
+                }
+            </div>
+            @if (Model.ForPage)
+            {
+                <p class="govuk-body">
+                    We will send you an email when this page changes.
+                    <a class="govuk-link" href="@Model.PagePath">Go back to the page</a>.
+                </p>
+            }
+            <p class="govuk-body">
+                Every email we send you will have an unsubscribe link at the bottom.
+            </p>
+            @if (Model.ManagePath is not null)
+            {
+                <p class="govuk-body">
+                    You can see and stop these emails at any time from
+                    <a class="govuk-link" href="@Model.ManagePath">your email notifications page</a>.
+                    Every email we send you also links to it. Keep the link to yourself.
+                </p>
+            }
+        }
+        else
+        {
+            @* Unknown, expired, revoked and already-used all land here. Telling them apart would
+               make this endpoint an oracle for guessing valid tokens. *@
+            <h1 class="govuk-heading-xl">This link is no longer valid</h1>
+            <p class="govuk-body">
+                Confirmation links expire, and can only be used once. Sign up again to get a new one.
+            </p>
+        }
+    </div>
+</div>

@@ -99,6 +99,8 @@ public sealed class NotifyServiceTests
         var emailClient = new NotifyEmailClient(client);
         var options = Options.Create(settings);
         var logger = Substitute.For<ILogger<NotifyService>>();
-        return new NotifyService(emailClient, options, logger);
+        return new NotifyService(
+            emailClient, options, logger,
+            Substitute.For<DfE.CheckPerformanceData.Application.Notifications.IEmailLog>());
     }
 }

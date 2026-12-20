@@ -1,5 +1,6 @@
 using DfE.CheckPerformanceData.Application.ContentPages;
 using DfE.CheckPerformanceData.Application.ContentStaging;
+using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Application.Media;
 using DfE.CheckPerformanceData.Application.PageTree;
 using DfE.CheckPerformanceData.Application.UnitTests.ContentStaging;
@@ -16,7 +17,7 @@ namespace DfE.CheckPerformanceData.Application.UnitTests.PageTree;
 // every start so an emptied page comes back. The bundle is a file in the web project's Data/Import
 // folder, imported with the rest of the content the service ships with. These tests pin the
 // properties the suite relies on — a bundle is data, and nothing in the compiler checks it.
-public class TestFixtureSeedBundleTests
+public sealed class TestFixtureSeedBundleTests
 {
     [Fact]
     public void Bundle_IsInTheImportFolderAndParses()
@@ -148,6 +149,18 @@ public class TestFixtureSeedBundleTests
         var bundle = ShippedContent.Fixtures();
 
         Assert.Contains(bundle.PageNodes, p => p.Segment == segment);
+    }
+
+    // The join page and the follow-without-signing-in page are the pages the notification journeys
+    // open. The follow page sits beneath the join page, so its path is the join page's plus its own.
+    [Fact]
+    public void Bundle_CarriesTheJoinPage_AndTheFollowWithoutSigningInPageBeneathIt()
+    {
+        var nodes = ShippedContent.Fixtures().PageNodes;
+
+        var join = Assert.Single(nodes, p => p.Segment == "email-sign-up-test-page");
+        var follow = Assert.Single(nodes, p => p.Segment == "follow-without-signing-in");
+        Assert.Equal(join.Id, follow.ParentId);
     }
 
     // The long fixture has to out-scroll the viewport or every assertion the back-to-top suite
@@ -317,6 +330,142 @@ public class TestFixtureSeedBundleTests
         _ = type;
 
         Assert.False(TestPageFor(label).AppearInSearch);
+    }
+
+    // ---- the Email sign-up test page and the mailing lists it joins ------------------------
+
+    private static List<WidgetNode> SubscribeWidgets() =>
+        ContentTreeWalker.AllWidgets(TreeOf(TestPageFor("Email sign-up")))
+            .Where(w => w.Type == "subscribe").ToList();
+
+    // The widget has two modes, and a page that shows only one leaves the other with nothing to
+    // test against.
+    [Fact]
+    public void TheEmailSignUpTestPage_ShowsBothModes()
+    {
+        var modes = SubscribeWidgets().Select(w => w.GetString("mode")).ToHashSet();
+
+        Assert.Contains("page", modes);
+        Assert.Contains("list", modes);
+    }
+
+    // A list-mode widget naming a list that does not exist renders nothing, so a key here that
+    // the development data does not create would leave an empty section and look like a fault.
+    [Fact]
+    public void EveryListTheTestPageJoins_IsOneTheDevelopmentDataCreates()
+    {
+        var shipped = DevelopmentTestingMailingLists.All.Select(l => l.Key).ToHashSet();
+        var used = SubscribeWidgets().Where(w => w.GetString("mode") == "list")
+            .Select(w => w.GetString("listKey")).ToList();
+
+        Assert.NotEmpty(used);
+        Assert.All(used, k => Assert.Contains(k!, shipped));
+    }
+
+    // A direct visit to the join page by a signed-in visitor asks before it joins, and a join page
+    // with no page that offers the list says the list is not available. The test page links to
+    // both, from itself, so they can be tried by hand.
+    [Fact]
+    public void TheEmailSignUpTestPage_LinksToTheJoinPageDirectly_FromItself_AndWithNoPage()
+    {
+        var page = TestPageFor("Email sign-up");
+        var html = string.Join(" ", ContentTreeWalker.AllWidgets(TreeOf(page))
+            .Where(w => w.Type == "richtext").Select(w => w.GetString("html")));
+
+        Assert.Contains($"href=\"/notifications/lists/development-testing/join?from={page.Id}\"", html);
+        Assert.Contains("href=\"/notifications/lists/development-testing/join\"", html);
+    }
+
+    [Fact]
+    public void TheEmailSignUpTestPage_JoinsEveryListTheDevelopmentDataCreates()
+    {
+        var used = SubscribeWidgets().Select(w => w.GetString("listKey")).ToHashSet();
+
+        Assert.All(DevelopmentTestingMailingLists.All, l => Assert.Contains(l.Key, used));
+    }
+
+    // A widget without the setting asks for a sign-in, so each test widget states it. Then the page
+    // shows what it says it shows, whatever the default is.
+    [Fact]
+    public void EveryWidgetOnTheEmailSignUpTestPage_StatesWhetherItNeedsASignIn()
+    {
+        Assert.All(SubscribeWidgets(), w =>
+            Assert.True(w.Props!.ContainsKey(SubscribeWidgetSettings.RequireSignInProp), w.GetString("text")));
+    }
+
+    // The open lists stay open to everyone, so a tester can still join without signing in. One more
+    // widget for the same list needs a sign-in, so both cases can be tried side by side.
+    [Fact]
+    public void TheEmailSignUpTestPage_HasAnOpenListWidget_AndOneForTheSameListThatNeedsASignIn()
+    {
+        var openList = SubscribeWidgets()
+            .Where(w => w.GetString("mode") == "list" && w.GetString("listKey") == "development-testing")
+            .ToList();
+
+        Assert.Contains(openList, w => !SubscribeWidgetSettings.RequiresSignIn(w));
+        Assert.Contains(openList, w => SubscribeWidgetSettings.RequiresSignIn(w));
+        Assert.All(
+            SubscribeWidgets().Where(w => w.GetString("mode") == "list" && w.GetString("listKey") != "development-testing"),
+            w => Assert.False(SubscribeWidgetSettings.RequiresSignIn(w)));
+    }
+
+    // The follower seeder finds the page by id, so a re-keyed page would leave it following nothing.
+    // The page also tells the tester where to look at those followers.
+    [Fact]
+    public void TheEmailSignUpTestPage_IsTheOneTheFollowerSeederTargets_AndPointsToTheAdminScreens()
+    {
+        var page = TestPageFor("Email sign-up");
+        var text = string.Join(" ", ContentTreeWalker.AllWidgets(TreeOf(page))
+            .Where(w => w.Type == "richtext").Select(w => w.GetString("html")));
+
+        Assert.Equal(DfE.CheckPerformanceData.Persistence.Seeding.SeedDevelopmentTestingPageFollowers.EmailSignUpTestPageId, page.Id);
+        Assert.Contains($"/admin/pages/{page.Id}/edit", text);
+        Assert.Contains("/admin/notifications/pages", text);
+        Assert.Contains("/admin/notifications/subscribers", text);
+    }
+
+    // The tester renames the page's follower list, and tries a name a seeded mailing list has.
+    [Fact]
+    public void TheEmailSignUpTestPage_ExplainsListNames_WithANameThatIsAlreadyTaken()
+    {
+        var page = TestPageFor("Email sign-up");
+        var text = string.Join(" ", ContentTreeWalker.AllWidgets(TreeOf(page))
+            .Where(w => w.Type == "richtext").Select(w => w.GetString("html")));
+
+        Assert.Contains("List name", text);
+        Assert.Contains($"Changes to {page.Title}", text);
+        Assert.Contains(DevelopmentTestingMailingLists.All[0].Name, text);
+    }
+
+    // ---- following a page without signing in ----------------------------------------------
+
+    private static readonly Guid OpenPageFollowTestPageId = new("00000000-cd94-4a01-8f01-0000000e010b");
+
+    // A child of the Email sign-up test page, not a sibling: the widgets folder holds one page for
+    // each widget. Its own page, so following it by email does not change what the Email sign-up
+    // test page shows a signed-in tester.
+    [Fact]
+    public void TheOpenPageFollowTestPage_SitsUnderTheEmailSignUpTestPage_AndIsKeptOutOfSearch()
+    {
+        var page = ShippedContent.Fixtures().PageNodes.Single(p => p.Id == OpenPageFollowTestPageId);
+
+        Assert.Equal(TestPageFor("Email sign-up").Id, page.ParentId);
+        Assert.Equal("content", page.PageType);
+        Assert.Equal("follow-without-signing-in", page.Segment);
+        Assert.False(page.AppearInSearch);
+    }
+
+    // An unticked page-mode widget, one more that also asks for a name, and a ticked one to compare.
+    [Fact]
+    public void TheOpenPageFollowTestPage_HasUntickedPageModeWidgets_OneAskingForAName_AndATickedOne()
+    {
+        var page = ShippedContent.Fixtures().PageNodes.Single(p => p.Id == OpenPageFollowTestPageId);
+        var widgets = ContentTreeWalker.AllWidgets(TreeOf(page)).Where(w => w.Type == "subscribe").ToList();
+
+        Assert.All(widgets, w => Assert.Equal("page", w.GetString("mode")));
+        Assert.Contains(widgets, w => !SubscribeWidgetSettings.RequiresSignIn(w) && !SubscribeWidgetSettings.AsksName(w));
+        Assert.Contains(widgets, w => !SubscribeWidgetSettings.RequiresSignIn(w) && SubscribeWidgetSettings.AsksName(w));
+        Assert.Contains(widgets, w => SubscribeWidgetSettings.RequiresSignIn(w));
     }
 
     // ---- a test page for the regions -------------------------------------------------------

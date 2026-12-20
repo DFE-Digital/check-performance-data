@@ -1,3 +1,4 @@
+using DfE.CheckPerformanceData.Web.Analytics;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Http;
 
@@ -22,11 +23,12 @@ public static class RequestLogEnrichment
         if (Uri.TryCreate(location, UriKind.Absolute, out var absolute)
             && absolute.Scheme is "http" or "https")
         {
-            return absolute.GetLeftPart(UriPartial.Path);
+            return absolute.GetLeftPart(UriPartial.Authority) + QueryRedaction.RedactPath(absolute.AbsolutePath);
         }
 
+        // A redirect to a notification token path keeps its prefix, but the token is masked.
         var end = location.IndexOfAny(['?', '#']);
-        return end < 0 ? location : location[..end];
+        return QueryRedaction.RedactPath(end < 0 ? location : location[..end]);
     }
 
     // The DfE Sign-in user id of a signed-in user, or null. The same id is already logged by the

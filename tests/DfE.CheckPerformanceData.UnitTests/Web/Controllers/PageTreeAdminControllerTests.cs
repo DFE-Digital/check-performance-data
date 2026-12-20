@@ -1,14 +1,21 @@
 using Microsoft.Extensions.Logging.Abstractions;
 using DfE.CheckPerformanceData.Application.UnitTests.ContentStaging;
 using System.Reflection;
+using System.Security.Claims;
 using DfE.CheckPerformanceData.Application.Common;
 using DfE.CheckPerformanceData.Application.ContentPages;
 using DfE.CheckPerformanceData.Application.ContentStaging;
+using DfE.CheckPerformanceData.Application.Admin;
+using DfE.CheckPerformanceData.Application.CurrentUser;
+using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.Application.Notify;
 using DfE.CheckPerformanceData.Application.PageTree;
 using DfE.CheckPerformanceData.Application.Settings;
 using DfE.CheckPerformanceData.Web.Admin;
+using DfE.CheckPerformanceData.Web.Admin.Nav;
 using DfE.CheckPerformanceData.Web.Controllers;
 using DfE.CheckPerformanceData.Web.Models.Guidance;
+using DfE.CheckPerformanceData.Web.Models.Notifications;
 using DfE.CheckPerformanceData.Web.Models.PageTree;
 using DfE.CheckPerformanceData.Web.PageTree;
 using Microsoft.AspNetCore.Http;
@@ -22,7 +29,7 @@ namespace DfE.CheckPerformanceData.Application.UnitTests.Web.Controllers;
 // resulting tree is passed as view model, and the security contract (editor-role gate) holds.
 // Also covers GET /admin/pages/new, POST /admin/pages/create, version history, publish,
 // wiki edit/save, and content widget-editor (GET + mutation POSTs).
-public sealed class PageTreeAdminControllerTests
+public sealed partial class PageTreeAdminControllerTests
 {
     private readonly IPageNodeService _service = Substitute.For<IPageNodeService>();
     private readonly IHtmlRenderingService _renderer = Substitute.For<IHtmlRenderingService>();
@@ -41,6 +48,15 @@ public sealed class PageTreeAdminControllerTests
         StubImport(_sampleStaging, new ContentImportResult());
         StubImport(_fixtureStaging, new ContentImportResult());
         _fixtureRepository.GetDeletedAsync().Returns([]);
+
+        // Live by default so tests that don't care about the SendingHeld inset (most of them)
+        // see the outbox sending rather than holding.
+        _notifyRuntime.GetStateAsync(Arg.Any<CancellationToken>()).Returns(new NotifyRuntimeState(
+            Mode: NotifyMode.Live, KeySource: ValueSource.Admin, KeyName: "svc", KeyLast4: "AB12",
+            TemplateId: "t", TemplateIdSource: ValueSource.Admin,
+            ReplyToId: null, ReplyToIdSource: ValueSource.None,
+            SendingEnabled: true, ServiceLabel: "svc",
+            ConfiguredValueWarnings: [], DirectSends: DirectSendBehaviour.Send, Outbox: OutboxBehaviour.Send));
         _contentEditor.UpdateWidgetAsync(default, default!, default!, default)
             .ReturnsForAnyArgs(ci => new WidgetPropsValidation(ci.ArgAt<System.Text.Json.Nodes.JsonObject>(2), []));
     }
@@ -50,6 +66,60 @@ public sealed class PageTreeAdminControllerTests
                 Arg.Any<ContentBundle>(), Arg.Any<ContentImportMode>(),
                 Arg.Any<IReadOnlyDictionary<Guid, ContentImportMode>?>(), Arg.Any<ContentImportMode>())
             .Returns(result);
+
+    private readonly IPagePublishNotifier _publishNotifier = Substitute.For<IPagePublishNotifier>();
+    private readonly IAdminAccessPolicy _adminAccess = Substitute.For<IAdminAccessPolicy>();
+    private readonly ICurrentUserService _currentUser = Substitute.For<ICurrentUserService>();
+    private readonly INotifyRuntime _notifyRuntime = Substitute.For<INotifyRuntime>();
+    private readonly IPageFollowerAdminService _followers = Substitute.For<IPageFollowerAdminService>();
+    private readonly ISubscriptionReader _subscriptions = Substitute.For<ISubscriptionReader>();
+
+    // ── Publishing never notifies implicitly ────────────────────────────────
+
+    [Fact]
+    public async Task PublishDraft_NotifiesNobody()
+    {
+        // An editor fixing a typo must not have to remember to opt out of emailing four thousand
+        // schools. The notify path is a separate action behind a separate confirmation.
+        var id = Guid.NewGuid();
+
+        await Sut().PublishDraft(id);
+
+        await _service.Received(1).PublishDraftAsync(id, Arg.Any<string?>());
+        await _publishNotifier.DidNotReceiveWithAnyArgs()
+            .PublishAndNotifyAsync(default, default(PublishAndNotifyApproval)!, default);
+    }
+
+    [Fact]
+    public async Task Unpublish_NotifiesNobody()
+    {
+        var id = Guid.NewGuid();
+
+        await Sut().Unpublish(id);
+
+        await _publishNotifier.DidNotReceiveWithAnyArgs()
+            .PublishAndNotifyAsync(default, default(PublishAndNotifyApproval)!, default);
+    }
+
+    [Fact]
+    public void ThePublishAndNotifyActions_RequireTheSendGrant()
+    {
+        // Without this the button would be hidden but the route still reachable by anyone who
+        // guessed it.
+        foreach (var name in new[]
+        {
+            nameof(PageTreeAdminController.ConfirmPublishAndNotify),
+            nameof(PageTreeAdminController.PublishAndNotify),
+            nameof(PageTreeAdminController.SendMeACopy)
+        })
+        {
+            var method = typeof(PageTreeAdminController).GetMethod(name);
+            Assert.NotNull(method);
+            var gate = method!.GetCustomAttribute<RequireAdminSectionAttribute>();
+            Assert.NotNull(gate);
+            Assert.Equal(AdminNavKeys.NotificationSend, gate!.SectionKey);
+        }
+    }
 
     private PageTreeAdminController Sut(
         PageNodePathValidator? validator = null,
@@ -62,9 +132,10 @@ public sealed class PageTreeAdminControllerTests
 
         var controller = new PageTreeAdminController(
             _service, validator ?? OpenValidator(), _renderer, _contentEditor, _settings,
+            _publishNotifier, _adminAccess, _currentUser,
             new SamplePageNodeSeeder(_sampleStaging),
             new ManifestContentImporter(_fixtureRepository, _fixtureStaging, NullLogger<ManifestContentImporter>.Instance),
-            environment);
+            environment, _notifyRuntime, _followers, _subscriptions);
         controller.ControllerContext = new ControllerContext
         {
             HttpContext = new DefaultHttpContext()
@@ -113,6 +184,44 @@ public sealed class PageTreeAdminControllerTests
         Assert.Contains(vm.Children, r => r.Title == "Home");
         Assert.Contains(vm.Children, r => r.Title == "Help");
         Assert.DoesNotContain(vm.Children, r => r.Title == "Sub");
+    }
+
+    [Fact]
+    public async Task Index_RowsCarryTheirFollowerCount()
+    {
+        var withFollowers = Guid.NewGuid();
+        var without = Guid.NewGuid();
+        _service.GetTreeAsync().Returns(new List<PageNodeTreeItemDto>
+        {
+            new() { Id = withFollowers, Segment = "a", Path = "a", Title = "A", PageType = "content", SortOrder = 1 },
+            new() { Id = without,       Segment = "b", Path = "b", Title = "B", PageType = "content", SortOrder = 2 }
+        });
+        _settings.GetIntAsync(SettingKeys.CmsPageLength).Returns(20);
+        _subscriptions.CountPageFollowersAsync(Arg.Any<IReadOnlyCollection<Guid>>(), Arg.Any<CancellationToken>())
+            .Returns(new Dictionary<Guid, int> { [withFollowers] = 1234, [without] = 0 });
+
+        var result = await Sut().Index(null, null, 1);
+
+        var vm = Assert.IsType<PageTreeGridViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Equal(1234, vm.Children.Single(r => r.Id == withFollowers).FollowerCount);
+        Assert.Equal(0, vm.Children.Single(r => r.Id == without).FollowerCount);
+    }
+
+    [Fact]
+    public async Task Index_CallsTheGroupedCountOnceWithTheRowsOnThePage()
+    {
+        var ids = Enumerable.Range(1, 5).Select(_ => Guid.NewGuid()).ToList();
+        _service.GetTreeAsync().Returns(ids.Select((id, i) => new PageNodeTreeItemDto
+        {
+            Id = id, Segment = $"p{i}", Path = $"p{i}", Title = $"P{i}", PageType = "content", SortOrder = i
+        }).ToList());
+        _settings.GetIntAsync(SettingKeys.CmsPageLength).Returns(2);
+
+        await Sut().Index(null, null, 2);
+
+        await _subscriptions.Received(1).CountPageFollowersAsync(
+            Arg.Is<IReadOnlyCollection<Guid>>(c => c.Count == 2 && c.SequenceEqual(ids.Skip(2).Take(2))),
+            Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -938,6 +1047,344 @@ public sealed class PageTreeAdminControllerTests
     }
 
     [Fact]
+    public async Task Edit_ButtonCount_ComesFromTheNotifierCount()
+    {
+        // CountPageFollowersAsync deliberately counts suppressed people too (it is used elsewhere,
+        // for a different purpose) — the editor's own publish button must not show that figure, or
+        // "publish and notify 5" on the button and "4" on the confirmation page would routinely
+        // disagree once anything gets suppressed automatically.
+        var id = Guid.NewGuid();
+        _service.GetNodeByIdAsync(id).Returns(new PageNodeDto
+        {
+            Id = id, Segment = "content-page", Path = "content-page",
+            Title = "My Content Page", PageType = "content"
+        });
+        _service.GetWorkingOrLatestContentAsync(id).Returns("[]");
+        _adminAccess.CanAccessAsync(Arg.Any<ClaimsPrincipal>(), AdminNavKeys.NotificationSend).Returns(true);
+        _publishNotifier.CanNotifyAsync(id).Returns(true);
+        _publishNotifier.CountRecipientsAsync(id).Returns(4);
+
+        var result = await Sut().Edit(id);
+
+        var view = Assert.IsType<ViewResult>(result);
+        var vm = Assert.IsType<ContentPageEditViewModel>(view.Model);
+        Assert.Equal(4, vm.WatcherCount);
+    }
+
+    [Fact]
+    public async Task Edit_WithNoCoveringRule_HidesTheNotifyButton()
+    {
+        // Same grant as above, but no email rule covers this page — the button must not offer what
+        // the rules forbid, even though the editor otherwise has the send grant.
+        var id = Guid.NewGuid();
+        _service.GetNodeByIdAsync(id).Returns(new PageNodeDto
+        {
+            Id = id, Segment = "content-page", Path = "content-page",
+            Title = "My Content Page", PageType = "content"
+        });
+        _service.GetWorkingOrLatestContentAsync(id).Returns("[]");
+        _adminAccess.CanAccessAsync(Arg.Any<ClaimsPrincipal>(), AdminNavKeys.NotificationSend).Returns(true);
+        _publishNotifier.CanNotifyAsync(id).Returns(false);
+        _publishNotifier.CountRecipientsAsync(id).Returns(4);
+
+        var result = await Sut().Edit(id);
+
+        var view = Assert.IsType<ViewResult>(result);
+        var vm = Assert.IsType<ContentPageEditViewModel>(view.Model);
+        Assert.Equal(0, vm.WatcherCount);
+    }
+
+    [Fact]
+    public async Task Edit_FollowerCount_ComesFromTheFollowerCount_NotTheMailableCount()
+    {
+        var id = Guid.NewGuid();
+        _service.GetNodeByIdAsync(id).Returns(new PageNodeDto
+        {
+            Id = id, Segment = "content-page", Path = "content-page",
+            Title = "My Content Page", PageType = "content"
+        });
+        _service.GetWorkingOrLatestContentAsync(id).Returns("[]");
+        _subscriptions.CountPageFollowersAsync(id, Arg.Any<CancellationToken>()).Returns(9);
+        _adminAccess.CanAccessAsync(Arg.Any<ClaimsPrincipal>(), AdminNavKeys.NotificationSend).Returns(true);
+        _publishNotifier.CanNotifyAsync(id).Returns(true);
+        _publishNotifier.CountRecipientsAsync(id).Returns(4);
+
+        var result = await Sut().Edit(id);
+
+        var vm = Assert.IsType<ContentPageEditViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Equal(9, vm.FollowerCount);
+        Assert.Equal(4, vm.WatcherCount);
+    }
+
+    [Fact]
+    public async Task Edit_FollowerCount_IsSetEvenWhenNoRuleCoversThePage()
+    {
+        var id = Guid.NewGuid();
+        _service.GetNodeByIdAsync(id).Returns(new PageNodeDto
+        {
+            Id = id, Segment = "content-page", Path = "content-page",
+            Title = "My Content Page", PageType = "content"
+        });
+        _service.GetWorkingOrLatestContentAsync(id).Returns("[]");
+        _subscriptions.CountPageFollowersAsync(id, Arg.Any<CancellationToken>()).Returns(3);
+        _adminAccess.CanAccessAsync(Arg.Any<ClaimsPrincipal>(), AdminNavKeys.NotificationSend).Returns(false);
+
+        var result = await Sut().Edit(id);
+
+        var vm = Assert.IsType<ContentPageEditViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Equal(0, vm.WatcherCount);
+        Assert.Equal(3, vm.FollowerCount);
+    }
+
+    [Fact]
+    public async Task Edit_WithoutTheSendGrant_DoesNotConsultTheRules()
+    {
+        var id = Guid.NewGuid();
+        _service.GetNodeByIdAsync(id).Returns(new PageNodeDto
+        {
+            Id = id, Segment = "content-page", Path = "content-page",
+            Title = "My Content Page", PageType = "content"
+        });
+        _service.GetWorkingOrLatestContentAsync(id).Returns("[]");
+        _adminAccess.CanAccessAsync(Arg.Any<ClaimsPrincipal>(), AdminNavKeys.NotificationSend).Returns(false);
+
+        var result = await Sut().Edit(id);
+
+        var view = Assert.IsType<ViewResult>(result);
+        var vm = Assert.IsType<ContentPageEditViewModel>(view.Model);
+        Assert.Equal(0, vm.WatcherCount);
+        await _publishNotifier.DidNotReceive().CanNotifyAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>());
+    }
+
+    [Theory]
+    [InlineData(PreviewCopyResult.Sent, "A preview has been sent to editor@example.com. Nothing has been published.")]
+    [InlineData(PreviewCopyResult.Suppressed,
+        "The preview was not sent. editor@example.com is blocked because earlier emails to it bounced or an administrator blocked it. Nothing has been published.")]
+    [InlineData(PreviewCopyResult.NotSent, "The preview could not be sent. Nothing has been published.")]
+    [InlineData(PreviewCopyResult.Mocked,
+        "The preview was not sent. GOV.UK Notify is not sending emails, so it was written to the application log instead. Nothing has been published.")]
+    public async Task SendMeACopy_BannerSaysWhatHappenedToThePreview(PreviewCopyResult outcome, string banner)
+    {
+        var id = Guid.NewGuid();
+        _currentUser.Email.Returns("editor@example.com");
+        _publishNotifier.SendMeACopyAsync(id, "editor@example.com", Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(outcome);
+
+        var controller = Sut();
+        var result = await controller.SendMeACopy(id, CancellationToken.None);
+
+        Assert.Equal(nameof(PageTreeAdminController.ConfirmPublishAndNotify), Assert.IsType<RedirectToActionResult>(result).ActionName);
+        Assert.Equal(banner, controller.TempData[PageTreeAdminController.PreviewCopyBannerKey]);
+    }
+
+    [Fact]
+    public async Task ConfirmPublishAndNotify_WithNoRule_RendersTheBlockedInterstitial()
+    {
+        var id = Guid.NewGuid();
+        _publishNotifier.PreviewAsync(id, Arg.Any<CancellationToken>()).Returns(new PublishAndNotifyPreview
+        {
+            PageNodeId = id, PageTitle = "Page", PagePath = "page", WatcherCount = 3, RecipientCeiling = 5000
+        });
+
+        var result = await Sut().ConfirmPublishAndNotify(id, CancellationToken.None);
+
+        var view = Assert.IsType<ViewResult>(result);
+        var vm = Assert.IsType<PublishAndNotifyViewModel>(view.Model);
+        Assert.Equal(PublishAndNotifyResult.NoRule, vm.Failure);
+    }
+
+    [Fact]
+    public async Task ConfirmPublishAndNotify_SendingOff_FlagsSendingHeld_AndGatesTheChangeLinkOnAccess()
+    {
+        var id = Guid.NewGuid();
+        _publishNotifier.PreviewAsync(id, Arg.Any<CancellationToken>()).Returns(new PublishAndNotifyPreview
+        {
+            PageNodeId = id, PageTitle = "Page", PagePath = "page", RuleKey = "page-change",
+            WatcherCount = 3, RecipientCeiling = 5000
+        });
+        _notifyRuntime.GetStateAsync(Arg.Any<CancellationToken>()).Returns(new NotifyRuntimeState(
+            Mode: NotifyMode.SendingOff, KeySource: ValueSource.Admin, KeyName: "svc", KeyLast4: "AB12",
+            TemplateId: "t", TemplateIdSource: ValueSource.Admin,
+            ReplyToId: null, ReplyToIdSource: ValueSource.None,
+            SendingEnabled: false, ServiceLabel: "svc",
+            ConfiguredValueWarnings: [], DirectSends: DirectSendBehaviour.Mock, Outbox: OutboxBehaviour.Hold));
+        _adminAccess.CanAccessAsync(Arg.Any<ClaimsPrincipal>(), AdminNavKeys.NotificationSettings).Returns(true);
+
+        var result = await Sut().ConfirmPublishAndNotify(id, CancellationToken.None);
+
+        var vm = Assert.IsType<PublishAndNotifyViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.True(vm.SendingHeld);
+        Assert.True(vm.CanManageNotifySettings);
+    }
+
+    [Fact]
+    public async Task ConfirmPublishAndNotify_Live_DoesNotFlagSendingHeld()
+    {
+        var id = Guid.NewGuid();
+        _publishNotifier.PreviewAsync(id, Arg.Any<CancellationToken>()).Returns(new PublishAndNotifyPreview
+        {
+            PageNodeId = id, PageTitle = "Page", PagePath = "page", RuleKey = "page-change",
+            WatcherCount = 3, RecipientCeiling = 5000
+        });
+
+        var result = await Sut().ConfirmPublishAndNotify(id, CancellationToken.None);
+
+        var vm = Assert.IsType<PublishAndNotifyViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.False(vm.SendingHeld);
+    }
+
+    [Fact]
+    public async Task PublishAndNotify_PassesTheApprovedRuleKeyAndTemplateVersionThrough()
+    {
+        var id = Guid.NewGuid();
+        var versionId = Guid.NewGuid();
+        _publishNotifier.PublishAndNotifyAsync(
+                id, Arg.Is<PublishAndNotifyApproval>(a => a.Count == 5 && a.RuleKey == "page-change" && a.TemplateVersionId == versionId),
+                Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(PublishAndNotifyResult.Published);
+
+        await Sut().PublishAndNotify(id, 5, "page-change", versionId, null, null, false, CancellationToken.None);
+
+        await _publishNotifier.Received(1).PublishAndNotifyAsync(
+            id, Arg.Is<PublishAndNotifyApproval>(a => a.Count == 5 && a.RuleKey == "page-change" && a.TemplateVersionId == versionId && a.OverrideCeiling == false),
+            Arg.Any<string?>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task PublishAndNotify_PassesTheOverrideThrough()
+    {
+        var id = Guid.NewGuid();
+        var versionId = Guid.NewGuid();
+        _publishNotifier.PublishAndNotifyAsync(
+                id, Arg.Is<PublishAndNotifyApproval>(a => a.Count == 5 && a.RuleKey == "page-change" && a.TemplateVersionId == versionId),
+                Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(PublishAndNotifyResult.Published);
+
+        await Sut().PublishAndNotify(id, 5, "page-change", versionId, null, null, true, CancellationToken.None);
+
+        await _publishNotifier.Received(1).PublishAndNotifyAsync(
+            id, Arg.Is<PublishAndNotifyApproval>(a => a.Count == 5 && a.RuleKey == "page-change" && a.TemplateVersionId == versionId && a.OverrideCeiling == true),
+            Arg.Any<string?>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task PublishAndNotify_CeilingRefusal_ReRendersTheInterstitial()
+    {
+        var id = Guid.NewGuid();
+        var versionId = Guid.NewGuid();
+        _publishNotifier.PublishAndNotifyAsync(
+                id, Arg.Is<PublishAndNotifyApproval>(a => a.Count == 5000 && a.RuleKey == "page-change" && a.TemplateVersionId == versionId),
+                Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(PublishAndNotifyResult.RecipientCeilingExceeded);
+        _publishNotifier.PreviewAsync(id, Arg.Any<CancellationToken>()).Returns(new PublishAndNotifyPreview
+        {
+            PageNodeId = id, PageTitle = "Page", PagePath = "page", WatcherCount = 5000, RecipientCeiling = 100
+        });
+
+        var result = await Sut().PublishAndNotify(id, 5000, "page-change", versionId, null, null, false, CancellationToken.None);
+
+        var view = Assert.IsType<ViewResult>(result);
+        var vm = Assert.IsType<PublishAndNotifyViewModel>(view.Model);
+        Assert.Equal(PublishAndNotifyResult.RecipientCeilingExceeded, vm.Failure);
+    }
+
+    [Fact]
+    public async Task PublishAndNotify_Success_SetsABannerThatLinksToTheSendHistory_WhenTheEditorCanSeeIt()
+    {
+        var id = Guid.NewGuid();
+        var versionId = Guid.NewGuid();
+        _publishNotifier.PublishAndNotifyAsync(
+                id, Arg.Is<PublishAndNotifyApproval>(a => a.Count == 5 && a.RuleKey == "page-change" && a.TemplateVersionId == versionId),
+                Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(new PublishAndNotifyOutcome(PublishAndNotifyResult.Published, 5));
+        _adminAccess.CanAccessAsync(Arg.Any<ClaimsPrincipal>(), AdminNavKeys.NotificationSends).Returns(true);
+
+        var controller = Sut();
+        await controller.PublishAndNotify(id, 5, "page-change", versionId, null, null, false, CancellationToken.None);
+
+        Assert.Contains("5 people", (string)controller.TempData["PublishNotifyResult"]!);
+        Assert.True((bool)controller.TempData["PublishNotifyShowHistory"]!);
+    }
+
+    // The page is live but nobody follows it, so nothing was queued. That is a publish, not a
+    // refusal, and the banner does not claim anybody gets an email.
+    [Fact]
+    public async Task PublishAndNotify_PublishedNobodyToNotify_RedirectsToTheEditPageAndSaysNoEmailWasSent()
+    {
+        var id = Guid.NewGuid();
+        var versionId = Guid.NewGuid();
+        _publishNotifier.PublishAndNotifyAsync(
+                id, Arg.Any<PublishAndNotifyApproval>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(PublishAndNotifyResult.PublishedNobodyToNotify);
+
+        var controller = Sut();
+        var result = await controller.PublishAndNotify(id, 0, "page-change", versionId, 3, 2, false, CancellationToken.None);
+
+        Assert.Equal($"/admin/pages/{id}/edit", Assert.IsType<RedirectResult>(result).Url);
+        Assert.Equal("Page published. Nobody follows this page now, so no email was sent.",
+            controller.TempData["PublishNotifyResult"]);
+        await _publishNotifier.Received(1).PublishAndNotifyAsync(
+            id, Arg.Is<PublishAndNotifyApproval>(a => a.TargetVersion == 3 && a.TargetMinorVersion == 2),
+            Arg.Any<string?>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task PublishAndNotify_AlreadyAnnounced_RedirectsToTheEditPageAndSaysNothingWasSentAgain()
+    {
+        var id = Guid.NewGuid();
+        var versionId = Guid.NewGuid();
+        _publishNotifier.PublishAndNotifyAsync(
+                id, Arg.Is<PublishAndNotifyApproval>(a => a.Count == 5 && a.RuleKey == "page-change" && a.TemplateVersionId == versionId),
+                Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(PublishAndNotifyResult.AlreadyAnnounced);
+
+        var controller = Sut();
+        var result = await controller.PublishAndNotify(id, 5, "page-change", versionId, null, null, false, CancellationToken.None);
+
+        Assert.Equal($"/admin/pages/{id}/edit", Assert.IsType<RedirectResult>(result).Url);
+        Assert.Contains("Nothing was sent again", (string)controller.TempData["PublishNotifyResult"]!);
+    }
+
+    [Fact]
+    public async Task PublishAndNotify_Success_NoLongerWritesToTheSubscriberBanner()
+    {
+        var id = Guid.NewGuid();
+        var versionId = Guid.NewGuid();
+        _publishNotifier.PublishAndNotifyAsync(
+                id, Arg.Is<PublishAndNotifyApproval>(a => a.Count == 1 && a.RuleKey == "page-change" && a.TemplateVersionId == versionId),
+                Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(PublishAndNotifyResult.Published);
+
+        var controller = Sut();
+        await controller.PublishAndNotify(id, 1, "page-change", versionId, null, null, false, CancellationToken.None);
+
+        Assert.Null(controller.TempData["NotificationBanner"]);
+    }
+
+    [Fact]
+    public async Task PublishAndNotify_RuleChanged_ReRendersWithLiveFigures()
+    {
+        var id = Guid.NewGuid();
+        var versionId = Guid.NewGuid();
+        _publishNotifier.PublishAndNotifyAsync(
+                id, Arg.Is<PublishAndNotifyApproval>(a => a.Count == 5 && a.RuleKey == "stale-key" && a.TemplateVersionId == versionId),
+                Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(PublishAndNotifyResult.RuleChanged);
+        _publishNotifier.PreviewAsync(id, Arg.Any<CancellationToken>()).Returns(new PublishAndNotifyPreview
+        {
+            PageNodeId = id, PageTitle = "Page", PagePath = "page", WatcherCount = 5,
+            RuleKey = "new-key", RuleName = "New rule", RecipientCeiling = 5000
+        });
+
+        var result = await Sut().PublishAndNotify(id, 5, "stale-key", versionId, null, null, false, CancellationToken.None);
+
+        var view = Assert.IsType<ViewResult>(result);
+        var vm = Assert.IsType<PublishAndNotifyViewModel>(view.Model);
+        Assert.Equal(PublishAndNotifyResult.RuleChanged, vm.Failure);
+        Assert.Equal("New rule", vm.Preview.RuleName);
+    }
+
+    [Fact]
     public async Task Edit_ContentNode_NullContent_DeserializesEmptyTree()
     {
         var id = Guid.NewGuid();
@@ -1726,6 +2173,9 @@ public sealed class PageTreeAdminControllerTests
     [Fact]
     public async Task ContentSaveDraft_ContentPage_SavesTheDraftThroughTheEditor_AndRedirectsToEdit()
     {
+        // Save goes through the content editor rather than straight to the service, because the
+        // editor derives the page's plain-text search body from the widget tree. Asserting the
+        // delegation is what keeps a blank search body from reaching the service.
         var id = Guid.NewGuid();
         _service.GetNodeByIdAsync(id).Returns(new PageNodeDto
             { Id = id, Segment = "p", Path = "p", Title = "P", PageType = "content" });
@@ -2104,5 +2554,120 @@ public sealed class PageTreeAdminControllerTests
         var message = Assert.IsType<string>(controller.TempData["SampleSeedResult"]);
         Assert.Contains("Refreshed the test fixture pages", message);
         Assert.Contains(DefaultPageNodeRoots.DevelopmentTestingSegment, message);
+    }
+
+    // ── Subscribers tab ─────────────────────────────────────────────────────
+
+    private Guid ContentPageWithFollowers(int count)
+    {
+        var id = Guid.NewGuid();
+        _service.GetNodeByIdAsync(id).Returns(new PageNodeDto
+        {
+            Id = id, Segment = "content-page", Path = "content-page",
+            Title = "My Content Page", PageType = "content"
+        });
+        _service.GetWorkingOrLatestContentAsync(id).Returns("[]");
+        _subscriptions.CountPageFollowersAsync(id, Arg.Any<CancellationToken>()).Returns(count);
+        return id;
+    }
+
+    private void Grant(params string[] sections)
+    {
+        _adminAccess.CanAccessAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<string>()).Returns(false);
+        foreach (var section in sections)
+            _adminAccess.CanAccessAsync(Arg.Any<ClaimsPrincipal>(), section).Returns(true);
+    }
+
+    private static PageFollowersTabModel TabOf(IActionResult result) =>
+        Assert.IsType<ContentPageEditViewModel>(Assert.IsType<ViewResult>(result).Model).Subscribers!;
+
+    [Fact]
+    public async Task Edit_WithBothSections_LoadsTheFollowerList_AndMarksTheResponseNoStore()
+    {
+        var id = ContentPageWithFollowers(3);
+        Grant(AdminNavKeys.PageFollowers, AdminNavKeys.Subscribers);
+        _settings.GetIntAsync(SettingKeys.CmsPageLength).Returns(10);
+        var row = new PageFollowerRow(Guid.NewGuid(), "ann@school.test", "Ann", DateTime.UtcNow);
+        _followers.GetFollowersAsync(id, "ann", 2, 10, Arg.Any<CancellationToken>())
+            .Returns(new AdminListPage<PageFollowerRow>([row], 13, 2, 10));
+        var sut = Sut();
+
+        var tab = TabOf(await sut.Edit(id, "ann", 2));
+
+        Assert.Equal(3, tab.Count);
+        Assert.True(tab.CanSeeFollowers);
+        var list = Assert.IsType<PageFollowersPartialModel>(tab.Followers);
+        Assert.Equal(13, list.Total);
+        Assert.Equal(2, list.Page);
+        Assert.Equal(10, list.PageSize);
+        Assert.Equal("ann", list.Filter);
+        Assert.Equal($"/admin/pages/{id}/edit", list.BaseUrl);
+        Assert.Equal("#subscribers", list.Fragment);
+        Assert.Equal("fq", list.FilterParam);
+        Assert.Equal("fpage", list.PageParam);
+        Assert.Equal($"/admin/pages/{id}/edit?fq=ann&fpage=2#subscribers", list.ReturnUrl);
+        Assert.Contains("no-store", sut.Response.Headers.CacheControl.ToString());
+    }
+
+    [Theory]
+    [InlineData(AdminNavKeys.Subscribers)]
+    [InlineData(AdminNavKeys.PageFollowers)]
+    public async Task Edit_WithOnlyOneOfTheTwoSections_ShowsTheCount_ButNeverLoadsTheList(string held)
+    {
+        var id = ContentPageWithFollowers(5);
+        Grant(held);
+
+        var tab = TabOf(await Sut().Edit(id));
+
+        Assert.Equal(5, tab.Count);
+        Assert.False(tab.CanSeeFollowers);
+        Assert.Null(tab.Followers);
+        await _followers.DidNotReceiveWithAnyArgs()
+            .GetFollowersAsync(default, default, default, default, default);
+    }
+
+    [Fact]
+    public async Task Edit_WithNoFollowers_HasZeroCount()
+    {
+        var id = ContentPageWithFollowers(0);
+        Grant();
+
+        Assert.Equal(0, TabOf(await Sut().Edit(id)).Count);
+    }
+
+    // The interstitial shows the editor's own address and the live recipient figures.
+    [Fact]
+    public async Task ConfirmPublishAndNotify_SetsNoStoreOnTheResponse()
+    {
+        var id = Guid.NewGuid();
+        _publishNotifier.PreviewAsync(id, Arg.Any<CancellationToken>()).Returns(new PublishAndNotifyPreview
+        {
+            PageNodeId = id, PageTitle = "Page", PagePath = "page", WatcherCount = 3, RecipientCeiling = 5000
+        });
+        var sut = Sut();
+
+        await sut.ConfirmPublishAndNotify(id, CancellationToken.None);
+
+        Assert.Contains("no-store", sut.Response.Headers.CacheControl.ToString());
+    }
+
+    [Fact]
+    public async Task PublishAndNotify_ReRender_SetsNoStoreOnTheResponse()
+    {
+        var id = Guid.NewGuid();
+        var versionId = Guid.NewGuid();
+        _publishNotifier.PublishAndNotifyAsync(
+                id, Arg.Is<PublishAndNotifyApproval>(a => a.Count == 5000 && a.RuleKey == "page-change" && a.TemplateVersionId == versionId),
+                Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(PublishAndNotifyResult.RecipientCeilingExceeded);
+        _publishNotifier.PreviewAsync(id, Arg.Any<CancellationToken>()).Returns(new PublishAndNotifyPreview
+        {
+            PageNodeId = id, PageTitle = "Page", PagePath = "page", WatcherCount = 5000, RecipientCeiling = 100
+        });
+        var sut = Sut();
+
+        await sut.PublishAndNotify(id, 5000, "page-change", versionId, null, null, false, CancellationToken.None);
+
+        Assert.Contains("no-store", sut.Response.Headers.CacheControl.ToString());
     }
 }

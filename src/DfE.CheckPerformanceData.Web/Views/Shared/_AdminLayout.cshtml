@@ -1,3 +1,4 @@
+@using DfE.CheckPerformanceData.Web.Analytics
 @using DfE.CheckPerformanceData.Application.PageTree
 @using DfE.CheckPerformanceData.Application.Settings
 @using DfE.CheckPerformanceData.Web.Admin.Nav
@@ -126,6 +127,14 @@
     ViewData["Title"] = PageTitle.WithErrorPrefix(
         ViewData["Title"] as string,
         !ViewData.ModelState.IsValid || ViewData["HasError"] is true);
+
+    // Subscriber administration renders email addresses, names and search terms directly on the
+    // page and in the URL. Server-side analytics already masks that traffic (QueryRedaction), but
+    // a tag manager and a session-recording script run in the browser and see the rendered page
+    // and the live URL regardless of what the server sends — so neither loads here at all, rather
+    // than being trusted to mask what it captures.
+    // Also off on a response that shows the subscriber claim notice, which names the person's address.
+    var suppressThirdPartyAnalytics = ThirdPartyScripts.Suppressed(Context, TempData);
 }
 @* Head content goes through the page template's Head section. Writing a head element here
    does nothing: _GovUkPageTemplate owns the document head, and anything outside a section
@@ -133,8 +142,11 @@
    GovUkFrontendStyleImports() call below is what keeps the GOV.UK CSS. *@
 @section Head {
     @await Html.PartialAsync("_EstablishmentContextScript")
-    @await Html.PartialAsync("_GtmHead")
-    @await Html.PartialAsync("_ClarityHead")
+    @if (!suppressThirdPartyAnalytics)
+    {
+        @await Html.PartialAsync("_GtmHead")
+        @await Html.PartialAsync("_ClarityHead")
+    }
     @Html.GovUkFrontendStyleImports()
     <link rel="stylesheet" href="~/css/dfefrontend-2.0.0.min.css" />
     <link rel="stylesheet" href="~/css/accessible-autocomplete.min.css" />
@@ -145,7 +157,10 @@
     @* Site-wide custom CSS and JavaScript, straight after the app stylesheet so the CSS can override it. *@
     @await Component.InvokeAsync("SiteAssets")
     @await Html.PartialAsync("_CookieBanner")
-    @await Html.PartialAsync("_GtmBody")
+    @if (!suppressThirdPartyAnalytics)
+    {
+        @await Html.PartialAsync("_GtmBody")
+    }
 }
 
 @section Header {
@@ -227,6 +242,7 @@
             <span class="admin-nav-collapse__chevron" aria-hidden="true"></span>
         </button>
         <main class="admin-main" id="main-content">
+            @await Html.PartialAsync("_SubscriberClaimedBanner")
             @RenderBody()
         </main>
     </div>
@@ -244,6 +260,7 @@ else
                 <span class="admin-nav-collapse__chevron" aria-hidden="true"></span>
             </button>
             <main class="admin-main" id="main-content">
+                @await Html.PartialAsync("_SubscriberClaimedBanner")
                 @RenderBody()
             </main>
         </div>

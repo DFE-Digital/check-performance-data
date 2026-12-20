@@ -1,3 +1,4 @@
+using DfE.CheckPerformanceData.Application.Common;
 using System.Globalization;
 using System.Text;
 using DfE.CheckPerformanceData.Application.Observability;
@@ -67,6 +68,9 @@ public static class MetricsCsvBuilder
     private static string Iso(DateTime value) =>
         DateTime.SpecifyKind(value, DateTimeKind.Utc).ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture);
 
-    private static string Quote(string value) =>
-        "\"" + (value ?? string.Empty).Replace("\"", "\"\"") + "\"";
+    // Delegates to the shared escaper. The local version quoted correctly but did nothing about
+    // formula injection: a decision label or reference beginning "=" becomes a live formula the
+    // moment the download is opened in Excel, and these values come from queue events rather than
+    // from anything this code authored.
+    private static string Quote(string value) => CsvField.EscapeQuoted(value);
 }

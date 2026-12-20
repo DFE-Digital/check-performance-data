@@ -16,6 +16,7 @@
     <ItemGroup>
         <PackageReference Include="Azure.Storage.Blobs" />
         <PackageReference Include="Azure.Storage.Common" />
+        <PackageReference Include="Community.Microsoft.Extensions.Caching.PostgreSql" />
         <PackageReference Include="Microsoft.VisualStudio.Azure.Containers.Tools.Targets" />
         <PackageReference Include="Serilog.AspNetCore" />
         <PackageReference Include="Serilog.Expressions" />

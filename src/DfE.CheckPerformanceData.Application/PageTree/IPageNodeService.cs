@@ -90,9 +90,18 @@ public interface IPageNodeService
 
     /// <summary>
     /// Publishes the working draft (the highest-VersionId version with no PublishFrom)
-    /// by setting its publish window to now–open-ended. No-op if no draft exists.
+    /// by setting its publish window to now–open-ended. With no draft, it publishes the latest
+    /// version again. Returns the id of the version it published, or null when the node has no
+    /// versions.
     /// </summary>
-    Task PublishDraftAsync(Guid nodeId, string? userId);
+    Task<Guid?> PublishDraftAsync(Guid nodeId, string? userId);
+
+    /// <summary>
+    /// The version that "publish draft" would make live now, or null when the node has no versions.
+    /// Its <see cref="PageNodeVersionDto.MinorVersion"/> changes with each working-draft save, so
+    /// an approval of the version and its minor version is an approval of its exact words.
+    /// </summary>
+    Task<PageNodeVersionDto?> GetPublishTargetAsync(Guid nodeId);
 
     /// <summary>
     /// Unpublishes the currently-live version by clearing its publish window so it becomes

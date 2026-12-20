@@ -188,6 +188,33 @@ jobs:
           dotnet test tests/DfE.CheckPerformanceData.E2ETests/ --configuration Release --no-build
           --logger "trx;LogFileName=e2e.trx" --results-directory TestResults
 
+      # The email journeys prove follow, publish, digest and unsubscribe end to end. They need the
+      # test database and the worker, which a deployed review app does not give this runner, so
+      # they skip here. A skip is a named gap, not a pass: say which journeys did not run. Other
+      # tests that read or plant rows skip here too. They are not named, but the total counts them.
+      - name: Name the email journeys that did not run
+        if: always() && steps.target.outputs.found == 'true'
+        shell: pwsh
+        run: |
+          if (-not (Test-Path TestResults/e2e.trx)) { exit 0 }
+          [xml]$trx = Get-Content TestResults/e2e.trx
+          $notRun = @($trx.TestRun.Results.UnitTestResult | Where-Object { $_.outcome -eq 'NotExecuted' })
+          $skipped = @($notRun | Where-Object { $_.testName -match 'JourneyE2ETests' } | ForEach-Object { $_.testName })
+          if ($notRun.Count -eq 0) { exit 0 }
+          if ($skipped.Count -eq 0) {
+            # No journey was skipped, but other tests were. Report the total so they are not hidden.
+            Write-Host "::warning title=Tests skipped::$($notRun.Count) tests did not run on this review app."
+            "### Tests not run`n`n$($notRun.Count) tests did not run. None of them is an email journey." |
+              Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            exit 0
+          }
+          $text = "Email journeys that did not run on this review app: " + ($skipped -join ', ') +
+            ". $($notRun.Count) tests did not run in all."
+          Write-Host "::warning title=Email journeys skipped::$text"
+          "### Email journeys not run`n`n" + (($skipped | ForEach-Object { "- $_" }) -join "`n") +
+            "`n`n$($notRun.Count) tests did not run in all. The others read or plant rows in the test database." |
+            Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
       # Failures are only the change's if the review app was there, on this commit, the whole
       # time. Merging the pull request deletes the app (Delete Review App waits for this run, but
       # only for so long), and a push redeploys it.

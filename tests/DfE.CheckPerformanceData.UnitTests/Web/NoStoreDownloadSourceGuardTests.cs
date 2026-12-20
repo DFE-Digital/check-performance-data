@@ -36,16 +36,36 @@ public sealed class NoStoreDownloadSourceGuardTests
             "public media library images, cached for a year on purpose; no personal data",
     };
 
-    // Personal data can leave in a page rather than a file. Those actions cannot be discovered
-    // automatically, so they are named here and must keep the marker (and the helper call).
+    // Pages named here must keep the marker whatever the discovery rules below decide. They were
+    // the first personal-data pages listed by hand.
     private static readonly string[] PersonalDataWithoutFileResponse =
     [
         Describe<StorageAdminController>(nameof(StorageAdminController.Preview)),
+        Describe<NotificationSuppressionsController>(nameof(NotificationSuppressionsController.Index)),
+        Describe<EmailTemplateTestSendController>(nameof(EmailTemplateTestSendController.Index)),
+        Describe<NotificationSignupConfirmationController>(nameof(NotificationSignupConfirmationController.SignupConfirmed)),
+        Describe<NotificationSignupConfirmationController>(nameof(NotificationSignupConfirmationController.ConfirmSignup)),
+        Describe<NotificationSignupConfirmationController>(nameof(NotificationSignupConfirmationController.DoConfirmSignup)),
+        Describe<NotificationListSignupController>(nameof(NotificationListSignupController.RequestJoinList)),
+        Describe<NotificationSuppressionsController>(nameof(NotificationSuppressionsController.ConfirmLift)),
+        Describe<EmailTemplateTestSendController>(nameof(EmailTemplateTestSendController.SendToMe)),
+        Describe<EmailTemplateTestSendController>(nameof(EmailTemplateTestSendController.SendToAddresses)),
+        Describe<DevImpersonationEmailController>(nameof(DevImpersonationEmailController.Index)),
+        Describe<DevImpersonationEmailController>(nameof(DevImpersonationEmailController.Save)),
+        Describe<PageTreeAdminController>(nameof(PageTreeAdminController.ConfirmPublishAndNotify)),
+        Describe<PageTreeAdminController>(nameof(PageTreeAdminController.PublishAndNotify)),
+        // The member export streams addresses and names. Its route has no "download" in it, and
+        // its result type is not a File(...) call, so no discovery rule above finds it.
+        Describe<MailingListAdminController>(nameof(MailingListAdminController.Export)),
     ];
 
     // Result types that write the response themselves are missed by the File(...) discovery.
-    // None is exempt today; add one here with its reason if that changes.
-    private static readonly Dictionary<string, string> ResultsWithoutNoStore = new();
+    // A redirect carries only a path and a status code, no body, so it needs no cache header.
+    private static readonly Dictionary<string, string> ResultsWithoutNoStore = new()
+    {
+        [typeof(DfE.CheckPerformanceData.Web.Common.SeeOtherRedirectResult).FullName!] =
+            "answers 303 with a Location header and no body, so nothing personal is cached",
+    };
 
     // Download routes on actions that do not call the helper themselves. Coverage must still
     // exist somewhere the other guard tests reach, and the reason says where.
@@ -97,6 +117,77 @@ public sealed class NoStoreDownloadSourceGuardTests
 
         Assert.True(unmarked.Count == 0,
             "A download route must carry [RequiresNoStore] or be listed in DownloadRoutesWithoutNoStore:"
+            + Environment.NewLine + string.Join(Environment.NewLine, unmarked));
+    }
+
+    // Every admin controller in the notifications area. A controller is in the area when its
+    // class-level [RequireAdminSection] names a tile of the Notifications group in the admin nav.
+    // Its pages show a Notify key or id, a person's email address or name, templates, settings or
+    // statistics, all behind sign-in. None of them may stay in a shared cache, so every GET action
+    // carries the marker, with no exemptions. A new controller in the area, or a new GET action on
+    // one, fails here until it is marked.
+    private static readonly HashSet<string> NotificationNavKeys = WebAssembly.GetTypes()
+        .Where(type => type is { IsClass: true, IsAbstract: false }
+            && typeof(DfE.CheckPerformanceData.Web.Admin.Nav.IAdminNavEntry).IsAssignableFrom(type)
+            && type.GetConstructor(Type.EmptyTypes) is not null)
+        .Select(type => (DfE.CheckPerformanceData.Web.Admin.Nav.IAdminNavEntry)Activator.CreateInstance(type)!)
+        .Where(entry => entry.ParentKey == DfE.CheckPerformanceData.Web.Admin.Nav.AdminNavKeys.NotificationsGroup)
+        .Select(entry => entry.Key)
+        .ToHashSet(StringComparer.Ordinal);
+
+    private static IReadOnlyList<Type> NotificationAdminControllers() => WebAssembly.GetTypes()
+        .Where(type => type is { IsClass: true, IsAbstract: false } && typeof(ControllerBase).IsAssignableFrom(type))
+        .Where(type => type.GetCustomAttribute<DfE.CheckPerformanceData.Web.Admin.RequireAdminSectionAttribute>(inherit: true)
+            is { SectionKey: { } key } && NotificationNavKeys.Contains(key))
+        .OrderBy(type => type.Name, StringComparer.Ordinal)
+        .ToList();
+
+    // An action names an HTTP method, or answers GET by naming none.
+    private static bool IsAction(MethodInfo method) =>
+        method.IsDefined(typeof(HttpMethodAttribute), inherit: true) || AnswersGet(method);
+
+    // An action answers GET when it says so, or when it names no HTTP method at all.
+    private static bool AnswersGet(MethodInfo method)
+    {
+        var verbs = method.GetCustomAttributes<HttpMethodAttribute>(inherit: true).ToList();
+        return verbs.Count == 0
+            ? !method.IsSpecialName && !method.IsDefined(typeof(NonActionAttribute), inherit: true)
+                && typeof(IActionResult).IsAssignableFrom(UnwrapTask(method.ReturnType))
+            : verbs.Any(verb => verb.HttpMethods.Contains("GET", StringComparer.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public void The_notification_admin_controllers_are_found_by_their_nav_section()
+    {
+        var found = NotificationAdminControllers().Select(type => type.Name).ToList();
+
+        // Discovery must find at least these. More is fine: a new controller in the area joins the
+        // rule below by itself.
+        string[] expected =
+        [
+            nameof(EmailLogController), nameof(EmailTemplatesAdminController), nameof(EmailTemplateTestSendController),
+            nameof(MailingListAdminController), nameof(NotificationRulesController), nameof(NotificationSendsController),
+            nameof(NotificationStatsController), nameof(NotificationSuppressionsController), nameof(NotifySettingsController),
+            nameof(NotifyTestEmailController), nameof(PageFollowerAdminController), nameof(SubscriberAdminController),
+        ];
+        Assert.Empty(expected.Except(found));
+    }
+
+    [Fact]
+    public void Every_action_of_a_notification_admin_controller_is_marked()
+    {
+        // GET and POST alike: a POST that re-renders a form can show the same data as the GET.
+        var unmarked = NotificationAdminControllers()
+            .SelectMany(controller => controller
+                .GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
+                .Where(method => IsAction(method) && !IsMarked(method)))
+            .Select(Describe)
+            .Order(StringComparer.Ordinal)
+            .ToList();
+
+        Assert.True(unmarked.Count == 0,
+            "Every action of a notification admin controller must carry [RequiresNoStore] and call "
+            + "Response.NoStore() once:"
             + Environment.NewLine + string.Join(Environment.NewLine, unmarked));
     }
 
@@ -164,6 +255,176 @@ public sealed class NoStoreDownloadSourceGuardTests
             .ToList();
 
         Assert.Equal(new[] { Describe(NoStoreMethod) }, writers);
+    }
+
+    // Discovery of personal-data pages. A controller is in scope when its name says it handles
+    // notifications, subscribers, mailing lists, e-mail or people, or when any of its views render a
+    // subscriber, an e-mail address or a recipient. Every action of an in-scope controller must be
+    // marked (or call NoStore() itself) unless it appears in ActionsShowingNoPersonalData with the
+    // reason. A new action, or a new controller whose views show such data, fails here until it is
+    // marked or explicitly exempted.
+    private static readonly System.Text.RegularExpressions.Regex PersonalDataControllerName = new(
+        "^(Notification|Subscriber|MailingList|EmailLog|Email|NotifySettings|NotifyTest|PageFollower|Person|DevImpersonationEmail)",
+        System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    private static readonly System.Text.RegularExpressions.Regex PersonalDataInView = new(
+        @"subscriber|\.Email\b|EmailAddress|MaskedEmail|ToAddress|Recipient",
+        System.Text.RegularExpressions.RegexOptions.Compiled | System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+    // Actions in scope that show no personal data: pure redirects, form posts that only change
+    // settings or templates, and pages of aggregate counts.
+    private static readonly Dictionary<string, string> ActionsShowingNoPersonalData = new()
+    {
+        [$"{typeof(MessagesController).FullName}.Inbox"] =
+            "shows message counts and a flag for whether an address exists, never the address",
+        [$"{typeof(MessagesController).FullName}.Index"] =
+            "shows message counts and a flag for whether an address exists, never the address",
+        [$"{typeof(PageTreeAdminController).FullName}.Create"] =
+            "edits the page tree and its content; the follower tab and the notify pages are marked",
+        [$"{typeof(PageTreeAdminController).FullName}.DeleteConfirm"] =
+            "edits the page tree and its content; the follower tab and the notify pages are marked",
+        [$"{typeof(PageTreeAdminController).FullName}.DeletePost"] =
+            "edits the page tree and its content; the follower tab and the notify pages are marked",
+        [$"{typeof(PageTreeAdminController).FullName}.Index"] =
+            "edits the page tree and its content; the follower tab and the notify pages are marked",
+        [$"{typeof(PageTreeAdminController).FullName}.New"] =
+            "edits the page tree and its content; the follower tab and the notify pages are marked",
+        [$"{typeof(PageTreeAdminController).FullName}.VersionPreview"] =
+            "edits the page tree and its content; the follower tab and the notify pages are marked",
+        [$"{typeof(SearchController).FullName}.Index"] =
+            "search results page; the feedback form lives on another controller",
+        [$"{typeof(SearchFeedbackController).FullName}.Confirmation"] =
+            "thank-you page with no submitted data",
+    };
+
+    [Fact]
+    public void Every_action_that_can_show_personal_data_is_marked_or_deliberately_exempt()
+    {
+        var actions = PersonalDataActions().ToList();
+
+        Assert.True(actions.Count > 0, "Discovery found no actions; the scope rules no longer match the controllers.");
+
+        var uncovered = actions
+            .Where(method => !IsMarked(method)
+                && !SendsNoStore(method.DeclaringType!, method)
+                && !ActionsShowingNoPersonalData.ContainsKey(Describe(method)))
+            .Select(Describe)
+            .Distinct()
+            .Order(StringComparer.Ordinal)
+            .ToList();
+
+        Assert.True(uncovered.Count == 0,
+            "These actions can show personal data but carry no [RequiresNoStore] and call no NoStore(). "
+            + "Mark them, or list them in ActionsShowingNoPersonalData with the reason:"
+            + Environment.NewLine + string.Join(Environment.NewLine, uncovered));
+
+        var known = actions.Select(Describe).ToHashSet(StringComparer.Ordinal);
+        var stale = ActionsShowingNoPersonalData.Keys.Where(name => !known.Contains(name)).ToList();
+        Assert.True(stale.Count == 0,
+            "Stale exemption(s): the action no longer exists or is out of scope:"
+            + Environment.NewLine + string.Join(Environment.NewLine, stale));
+
+        var redundant = ActionsShowingNoPersonalData.Keys
+            .Where(name => actions.Any(method => Describe(method) == name && IsMarked(method)))
+            .ToList();
+        Assert.True(redundant.Count == 0,
+            "Exempt actions that are marked anyway; remove the exemption:"
+            + Environment.NewLine + string.Join(Environment.NewLine, redundant));
+    }
+
+    private static IEnumerable<MethodInfo> PersonalDataActions()
+    {
+        var viewsRoot = FindViewsRoot();
+        return WebAssembly.GetTypes()
+            .Where(type => type is { IsClass: true, IsAbstract: false } && typeof(ControllerBase).IsAssignableFrom(type))
+            .Where(type => type.Name.EndsWith("Controller", StringComparison.Ordinal))
+            .Where(type => PersonalDataControllerName.IsMatch(type.Name[..^"Controller".Length])
+                || ViewsShowPersonalData(viewsRoot, type))
+            .SelectMany(type => type.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
+                .Where(method => !method.IsSpecialName
+                    && !method.IsDefined(typeof(NonActionAttribute), inherit: true)
+                    && (method.IsDefined(typeof(HttpMethodAttribute), inherit: true)
+                        || typeof(IActionResult).IsAssignableFrom(UnwrapTask(method.ReturnType)))
+                    && RendersContent(type, method)));
+    }
+
+    private static Type UnwrapTask(Type type) =>
+        type.IsGenericType && type.GetGenericTypeDefinition() == typeof(Task<>) ? type.GetGenericArguments()[0] : type;
+
+    // An action that only redirects or returns a status cannot put personal data in a response
+    // body. Anything that builds a view, partial, view component, JSON or content body can. The
+    // call may sit in a private helper of the same controller, so follow those calls too.
+    private static bool RendersContent(Type controller, MethodBase action) =>
+        ReachableInstructions(controller, action).Any(instruction =>
+        {
+            var target = instruction.Method;
+            if (target?.DeclaringType is not { } owner) return false;
+            if (owner != controller && owner.IsAssignableFrom(controller) && IsBodyBuilder(target)) return true;
+            return typeof(ViewResult).IsAssignableFrom(owner)
+                || typeof(PartialViewResult).IsAssignableFrom(owner)
+                || typeof(ContentResult).IsAssignableFrom(owner)
+                || typeof(JsonResult).IsAssignableFrom(owner);
+        });
+
+    // Calls NoStore() itself or through a private helper of the same controller.
+    private static bool SendsNoStore(Type controller, MethodBase action) =>
+        ReachableInstructions(controller, action).Any(instruction => CallsTarget(instruction, NoStoreMethod));
+
+    // Every instruction of the action and of the methods of the same controller that it calls.
+    private static IEnumerable<Instruction> ReachableInstructions(Type controller, MethodBase action)
+    {
+        var seen = new HashSet<MethodBase> { action };
+        var pending = new Stack<MethodBase>();
+        pending.Push(action);
+        while (pending.Count > 0)
+        {
+            foreach (var instruction in Body(pending.Pop()))
+            {
+                yield return instruction;
+                if (instruction.Method is { } target && target.DeclaringType == controller && seen.Add(target))
+                    pending.Push(target);
+            }
+        }
+    }
+
+    private static bool IsBodyBuilder(MethodBase call) =>
+        call.Name is "View" or "PartialView" or "ViewComponent" or "Json" or "Content";
+
+    // The conventional Views/<Controller> folder, plus the folder of every explicit
+    // "~/Views/..." path the controller names.
+    private static bool ViewsShowPersonalData(string viewsRoot, Type controller)
+    {
+        var folders = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            Path.Combine(viewsRoot, controller.Name[..^"Controller".Length]),
+        };
+
+        var methods = controller.GetMethods(BindingFlags.Public | BindingFlags.NonPublic
+            | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly);
+        foreach (var path in methods.SelectMany(LoadedStrings)
+                     .Concat(controller.GetFields(BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Public)
+                         .Where(field => field.IsLiteral && field.FieldType == typeof(string))
+                         .Select(field => (string?)field.GetRawConstantValue() ?? string.Empty))
+                     .Where(text => text.StartsWith("~/Views/", StringComparison.Ordinal)))
+        {
+            var directory = Path.GetDirectoryName(path["~/Views/".Length..]);
+            if (!string.IsNullOrEmpty(directory)) folders.Add(Path.Combine(viewsRoot, directory));
+        }
+
+        return folders.Any(folder => Directory.Exists(folder)
+            && Directory.EnumerateFiles(folder, "*.cshtml", SearchOption.TopDirectoryOnly)
+                .Any(file => PersonalDataInView.IsMatch(File.ReadAllText(file))));
+    }
+
+    private static string FindViewsRoot()
+    {
+        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
+        {
+            var candidate = Path.Combine(dir.FullName, "src", "DfE.CheckPerformanceData.Web", "Views");
+            if (Directory.Exists(candidate)) return candidate;
+        }
+
+        throw new DirectoryNotFoundException("Could not locate the Web project's Views folder from " + AppContext.BaseDirectory);
     }
 
     private sealed record Instruction(OpCode OpCode, MethodBase? Method, string? String);

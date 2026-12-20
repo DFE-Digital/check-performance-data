@@ -23,6 +23,8 @@ public static class SerilogHostExtensions
                 .ReadFrom.Configuration(context.Configuration)
                 .ReadFrom.Services(services)
                 .Enrich.FromLogContext()
+                // Masks the token in a notification token path on every event.
+                .Enrich.With<DfE.CheckPerformanceData.Web.Diagnostics.TokenPathLogEnricher>()
                 .WriteTo.Console(isDevelopment
                     ? new ExpressionTemplate(
                         "[{@t:HH:mm:ss} {@l:u3}] {SourceContext}\n  {@m}\n{@x}",

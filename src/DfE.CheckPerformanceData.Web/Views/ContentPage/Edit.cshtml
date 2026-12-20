@@ -9,11 +9,14 @@
     ViewData["Title"] = $"Edit: {Model.Title}";
     // A refused widget save: the layout adds "Error: " to the page title.
     if (WidgetEditError.Read(TempData) is not null) ViewData["HasError"] = true;
+    if (!string.IsNullOrEmpty(TempData.Peek(DfE.CheckPerformanceData.Web.Controllers.PageFollowerAdminController.ErrorKey) as string)) ViewData["HasError"] = true;
     // The editor previews the draft with each image's current version, and warns about a missing one.
     ViewData[MediaRenderContext.ViewDataKey] = new MediaRenderContext(null, ShowEditorNotices: true);
     await MediaResolver.PrimeAsync(Model.Content, null);
     var renameResult = TempData["RenameResult"] as string;
     var renameUrl = $"/admin/pages/{Model.NodeId}/rename";
+    var publishNotifyResult = TempData["PublishNotifyResult"] as string;
+    var publishNotifyShowHistory = TempData["PublishNotifyShowHistory"] as bool? ?? false;
 }
 
 <style>
@@ -100,6 +103,25 @@
         <span class="govuk-caption-l">Content page editor</span>
         <h1 class="govuk-heading-l">@Model.Title</h1>
 
+        @if (!string.IsNullOrEmpty(publishNotifyResult))
+        {
+            <div class="govuk-notification-banner govuk-notification-banner--success" role="alert"
+                 aria-labelledby="publish-notify-banner-title" data-module="govuk-notification-banner">
+                <div class="govuk-notification-banner__header">
+                    <h2 class="govuk-notification-banner__title" id="publish-notify-banner-title">Success</h2>
+                </div>
+                <div class="govuk-notification-banner__content">
+                    <p class="govuk-notification-banner__heading">
+                        @publishNotifyResult
+                        @if (publishNotifyShowHistory)
+                        {
+                            <a class="govuk-notification-banner__link" href="/admin/notifications/sends">See how the send is going</a>
+                        }
+                    </p>
+                </div>
+            </div>
+        }
+
         @await Html.PartialAsync("_ImportedContentWarning", Model.NodeId)
 
         <p class="govuk-body">
@@ -115,9 +137,10 @@
             {
                 <span class="govuk-tag govuk-tag--grey">Draft — version @Model.DraftVersionLabel</span>
             }
+            @await Html.PartialAsync("/Views/ContentPage/_WatchingTag.cshtml", Model.FollowerCount)
         </p>
 
-        @* Tabs: Content (default), Properties, Versions. govuk-frontend's tabs module
+        @* Tabs: Content (default), Properties, Versions, Subscribers. govuk-frontend's tabs module
            auto-activates the panel matching the URL hash on load, so redirects that end
            in #properties or #versions land the user on the right tab. *@
         <div class="govuk-tabs" data-module="govuk-tabs">
@@ -132,6 +155,12 @@
                 <li class="govuk-tabs__list-item">
                     <a class="govuk-tabs__tab" href="#versions">Versions</a>
                 </li>
+                @if (Model.Subscribers is not null)
+                {
+                    <li class="govuk-tabs__list-item">
+                        <a class="govuk-tabs__tab" href="#subscribers">@Model.Subscribers.Label</a>
+                    </li>
+                }
             </ul>
 
             @* ── Content tab ─────────────────────────────────────────────────────── *@
@@ -151,6 +180,24 @@
                                 @Html.AntiForgeryToken()
                                 <button type="submit" class="govuk-button">Publish draft</button>
                             </form>
+                            @* The count lives in the label, not a tooltip and not a dialog. The
+                               decision that matters — is this change worth emailing this many
+                               people? — is made when choosing which button to press, so the number
+                               has to be legible at that moment. It costs no interaction and no
+                               JavaScript, and forms part of the accessible name.
+
+                               With no watchers the button is absent entirely rather than showing a
+                               zero: a control that does nothing trains people to ignore the one
+                               that does something. *@
+                            @if (Model.WatcherCount > 0)
+                            {
+                                <a class="govuk-button govuk-button--secondary" role="button" draggable="false" data-module="govuk-button"
+                                   data-module="govuk-button"
+                                   href="/admin/pages/@Model.NodeId/publish-and-notify">
+                                    Publish and notify @Model.WatcherCount.ToString("N0")
+                                    @(Model.WatcherCount == 1 ? "subscriber" : "subscribers")
+                                </a>
+                            }
                             @if (Model.IsPublished)
                             {
                                 <form method="post" action="/admin/pages/@Model.NodeId/unpublish">
@@ -162,6 +209,10 @@
                         @if (!Model.IsPublished)
                         {
                             <p class="govuk-hint">Publish draft to make this page live.</p>
+                        }
+                        @if (Model.WatcherCount > 0)
+                        {
+                            <p class="govuk-hint">A scheduled publish never sends emails. Publish and notify when the page goes live.</p>
                         }
                     </div>
                 }
@@ -310,6 +361,12 @@
                     <p class="govuk-body">This page has no version history yet.</p>
                 }
             </div>
+
+            @* ── Subscribers tab ───────────────────────────────────────────────── *@
+            @if (Model.Subscribers is not null)
+            {
+                <partial name="~/Views/ContentPage/_SubscribersTab.cshtml" model="Model.Subscribers" />
+            }
         </div>
     </div>
 </div>
@@ -428,6 +485,8 @@
         });
     })();
 </script>
+
+<script src="~/js/cms-subscribe-widget-editor.js" asp-append-version="true"></script>
 
 @* Live toggling for the Search widget editor: the scope path only applies to a section of the
    site, and the no-results copy only to instant search. *@

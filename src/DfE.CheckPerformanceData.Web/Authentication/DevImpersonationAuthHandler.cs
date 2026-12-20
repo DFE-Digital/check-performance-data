@@ -24,7 +24,8 @@ public sealed class DevImpersonationAuthHandler(
             return Task.FromResult(AuthenticateResult.NoResult());
         }
 
-        var ticket = DevImpersonationTicketBuilder.TryBuild(value);
+        Request.Cookies.TryGetValue(DevImpersonationConstants.EmailCookieName, out var emailOverride);
+        var ticket = DevImpersonationTicketBuilder.TryBuild(value, emailOverride);
         return Task.FromResult(ticket is null
             ? AuthenticateResult.NoResult()
             : AuthenticateResult.Success(ticket));

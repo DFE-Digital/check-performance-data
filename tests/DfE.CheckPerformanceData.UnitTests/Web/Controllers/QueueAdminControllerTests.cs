@@ -53,7 +53,7 @@ public sealed class QueueAdminControllerTests : IDisposable
         settings.GetIntAsync(SettingKeys.DlqRetentionDays).Returns(90);
         settings.GetValueAsync(SettingKeys.DlqAlertRecipients).Returns(recipients);
 
-        var result = await new QueueAdminController(adminService, settingService: settings).Dlq();
+        var result = await WithRequest(new QueueAdminController(adminService, settingService: settings)).Dlq();
 
         var model = Assert.IsType<DlqListViewModel>(Assert.IsType<ViewResult>(result).Model);
         Assert.Equal(expected, model.HasAlertRecipients);
@@ -93,7 +93,7 @@ public sealed class QueueAdminControllerTests : IDisposable
                 Payload: "{\"Pupil\":{\"Upn\":\"X999\",\"Firstname\":\"Ann\"}}",
                 DeadLetteredAtUtc: DateTime.UtcNow));
 
-        var controller = new QueueAdminController(adminService);
+        var controller = WithRequest(new QueueAdminController(adminService));
 
         var result = await controller.Message(id);
 
@@ -119,7 +119,7 @@ public sealed class QueueAdminControllerTests : IDisposable
                 Payload: "{\"ReferenceNumber\":\"KS4-9001\",\"Pupil\":{\"Upn\":\"X999\"}}",
                 DeadLetteredAtUtc: DateTime.UtcNow));
 
-        var controller = new QueueAdminController(adminService);
+        var controller = WithRequest(new QueueAdminController(adminService));
 
         var result = await controller.Message(id);
 
@@ -141,7 +141,7 @@ public sealed class QueueAdminControllerTests : IDisposable
                 Attempts: 0,
                 Payload: "{\"ReferenceNumber\":\"KS4-9002\"}"));
 
-        var controller = new QueueAdminController(adminService);
+        var controller = WithRequest(new QueueAdminController(adminService));
 
         var result = await controller.WorkingMessage(QueueOptions.RulesEngineQueue, id);
 
@@ -164,7 +164,7 @@ public sealed class QueueAdminControllerTests : IDisposable
                 Payload: "not json",
                 DeadLetteredAtUtc: DateTime.UtcNow));
 
-        var controller = new QueueAdminController(adminService);
+        var controller = WithRequest(new QueueAdminController(adminService));
 
         var result = await controller.Message(id);
 
@@ -179,7 +179,7 @@ public sealed class QueueAdminControllerTests : IDisposable
     public async Task Redrive_WritesAudit()
     {
         var adminService = Substitute.For<IQueueAdminService>();
-        var controller = new QueueAdminController(adminService);
+        var controller = WithRequest(new QueueAdminController(adminService));
         var id = Guid.NewGuid();
 
         await controller.Redrive(new[] { id });
@@ -195,7 +195,7 @@ public sealed class QueueAdminControllerTests : IDisposable
     public async Task Purge_WritesAudit()
     {
         var adminService = Substitute.For<IQueueAdminService>();
-        var controller = new QueueAdminController(adminService);
+        var controller = WithRequest(new QueueAdminController(adminService));
         var id = Guid.NewGuid();
 
         await controller.Purge(new[] { id });
@@ -215,8 +215,8 @@ public sealed class QueueAdminControllerTests : IDisposable
         var currentUser = Substitute.For<ICurrentUserService>();
         currentUser.UserId.Returns("admin-123");
 
-        var controller = new QueueAdminController(
-            adminService, dbContext: dbContext, currentUserService: currentUser);
+        var controller = WithRequest(new QueueAdminController(
+            adminService, dbContext: dbContext, currentUserService: currentUser));
         var id = Guid.NewGuid();
 
         await controller.Redrive(new[] { id });
@@ -240,8 +240,8 @@ public sealed class QueueAdminControllerTests : IDisposable
         var currentUser = Substitute.For<ICurrentUserService>();
         currentUser.UserId.Returns("admin-456");
 
-        var controller = new QueueAdminController(
-            adminService, dbContext: dbContext, currentUserService: currentUser);
+        var controller = WithRequest(new QueueAdminController(
+            adminService, dbContext: dbContext, currentUserService: currentUser));
         var id = Guid.NewGuid();
 
         var auditWritten = false;
@@ -274,8 +274,8 @@ public sealed class QueueAdminControllerTests : IDisposable
         var currentUser = Substitute.For<ICurrentUserService>();
         currentUser.UserId.Returns("admin-789");
 
-        var controller = new QueueAdminController(
-            adminService, dbContext: dbContext, currentUserService: currentUser);
+        var controller = WithRequest(new QueueAdminController(
+            adminService, dbContext: dbContext, currentUserService: currentUser));
         var id = Guid.NewGuid();
 
         await controller.Purge(new[] { id });
@@ -296,7 +296,7 @@ public sealed class QueueAdminControllerTests : IDisposable
     {
         var adminService = Substitute.For<IQueueAdminService>();
         var (dbContext, _) = SubstituteDbContext();
-        var controller = new QueueAdminController(adminService, dbContext: dbContext);
+        var controller = WithRequest(new QueueAdminController(adminService, dbContext: dbContext));
         var id = Guid.NewGuid();
 
         await controller.Redrive(new[] { id });
@@ -318,8 +318,8 @@ public sealed class QueueAdminControllerTests : IDisposable
         var currentUser = Substitute.For<ICurrentUserService>();
         currentUser.UserId.Returns(string.Empty); // actor unknown
 
-        var controller = new QueueAdminController(
-            adminService, dbContext: dbContext, currentUserService: currentUser);
+        var controller = WithRequest(new QueueAdminController(
+            adminService, dbContext: dbContext, currentUserService: currentUser));
 
         await controller.Purge(new[] { Guid.NewGuid() });
 
@@ -338,8 +338,8 @@ public sealed class QueueAdminControllerTests : IDisposable
         var currentUser = Substitute.For<ICurrentUserService>();
         currentUser.UserId.Returns((string)null!);
 
-        var controller = new QueueAdminController(
-            adminService, dbContext: dbContext, currentUserService: currentUser);
+        var controller = WithRequest(new QueueAdminController(
+            adminService, dbContext: dbContext, currentUserService: currentUser));
 
         await controller.PurgeMessage(Guid.NewGuid());
 
@@ -355,7 +355,7 @@ public sealed class QueueAdminControllerTests : IDisposable
     {
         var adminService = Substitute.For<IQueueAdminService>();
         var (dbContext, auditEntries) = SubstituteDbContext();
-        var controller = new QueueAdminController(adminService, dbContext: dbContext);
+        var controller = WithRequest(new QueueAdminController(adminService, dbContext: dbContext));
         var id = Guid.NewGuid();
 
         await controller.RedriveMessage(id);
@@ -375,8 +375,8 @@ public sealed class QueueAdminControllerTests : IDisposable
         var (dbContext, auditEntries) = SubstituteDbContext();
         var currentUser = Substitute.For<ICurrentUserService>();
         currentUser.UserId.Returns("admin-1");
-        var controller = new QueueAdminController(
-            adminService, dbContext: dbContext, currentUserService: currentUser);
+        var controller = WithRequest(new QueueAdminController(
+            adminService, dbContext: dbContext, currentUserService: currentUser));
         var id = Guid.NewGuid();
 
         await controller.PurgeMessage(id);
@@ -394,7 +394,7 @@ public sealed class QueueAdminControllerTests : IDisposable
     {
         var adminService = Substitute.For<IQueueAdminService>();
         var (dbContext, auditEntries) = SubstituteDbContext();
-        var controller = new QueueAdminController(adminService, dbContext: dbContext);
+        var controller = WithRequest(new QueueAdminController(adminService, dbContext: dbContext));
 
         await controller.Redrive(new[] { Guid.Empty });
 
@@ -408,7 +408,7 @@ public sealed class QueueAdminControllerTests : IDisposable
     {
         var adminService = Substitute.For<IQueueAdminService>();
         var (dbContext, auditEntries) = SubstituteDbContext();
-        var controller = new QueueAdminController(adminService, dbContext: dbContext);
+        var controller = WithRequest(new QueueAdminController(adminService, dbContext: dbContext));
 
         await controller.Purge(Array.Empty<Guid>());
 
@@ -423,7 +423,7 @@ public sealed class QueueAdminControllerTests : IDisposable
     public async Task Redrive_WithoutDbContext_StillRedrives_NoNre()
     {
         var adminService = Substitute.For<IQueueAdminService>();
-        var controller = new QueueAdminController(adminService);
+        var controller = WithRequest(new QueueAdminController(adminService));
         var id = Guid.NewGuid();
 
         var result = await controller.Redrive(new[] { id });
@@ -454,5 +454,15 @@ public sealed class QueueAdminControllerTests : IDisposable
         dbContext.ExecuteInTransactionAsync(Arg.Any<Func<Task>>(), Arg.Any<CancellationToken>())
             .Returns(call => ((Func<Task>)call[0]).Invoke());
         return (dbContext, audits);
+    }
+
+    // The pages call Response.NoStore(), so the controller needs a request.
+    private static QueueAdminController WithRequest(QueueAdminController controller)
+    {
+        controller.ControllerContext = new Microsoft.AspNetCore.Mvc.ControllerContext
+        {
+            HttpContext = new Microsoft.AspNetCore.Http.DefaultHttpContext()
+        };
+        return controller;
     }
 }

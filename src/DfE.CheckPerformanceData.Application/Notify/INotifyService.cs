@@ -1,19 +1,9 @@
 using System.Collections.Generic;
+using System.Threading;
 using System.Threading.Tasks;
+using DfE.CheckPerformanceData.Application.Notifications;
 
 namespace DfE.CheckPerformanceData.Application.Notify;
-
-public enum NotificationType
-{
-    SubmissionConfirmed,
-    BulkSubmissionConfirmed,
-    DataCheckConfirmed,
-    AmendmentWithdrawn,
-    DataCheckWithdrawn,
-    // AB#296648: confirmation that a 16-19 results enquiry was submitted. Appended last so existing
-    // stored/serialised values are unmoved.
-    ResultsEnquirySubmitted
-}
 
 /// <summary>
 /// Service for sending emails via GOV.UK Notify.
@@ -54,4 +44,16 @@ public interface INotifyService
     /// <param name="threshold">Alert threshold for the dead-letter queue.</param>
     /// <returns><c>true</c> when the email was accepted for sending; <c>false</c> when it failed. A failure is logged, not thrown.</returns>
     Task<bool> SendDlqThresholdEmailAsync(string toEmail, int dlqDepth, int threshold);
+
+    /// <summary>
+    /// Sends one journey email again from what the email log stored for it, through the template
+    /// configured now for <paramref name="templateKey"/> (a <see cref="NotificationType"/> name, or
+    /// the DLQ alert's key). Recorded as a new row like any other send. Never throws for a send
+    /// that fails: the result says what happened.
+    /// </summary>
+    Task<EmailResendResult> ResendAsync(
+        string recipient,
+        string templateKey,
+        IReadOnlyDictionary<string, string?> personalisation,
+        CancellationToken ct = default);
 }

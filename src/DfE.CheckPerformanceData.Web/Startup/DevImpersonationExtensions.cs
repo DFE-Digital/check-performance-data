@@ -19,8 +19,7 @@ public static class DevImpersonationExtensions
         // DEV/QA/Preproduction (which never set Dev:ToolsEnabled) cannot serve these routes or
         // carry the marker cookie. The IsProduction() guard is belt-and-braces on top of the
         // flag. Don't move this block outside either condition.
-        if (!builder.Environment.IsProduction()
-            && builder.Configuration.GetValue<bool>(SettingKeys.DevToolsEnabled))
+        if (DevImpersonationAvailability.IsEnabled(builder.Configuration, builder.Environment))
         {
             const string DevAwareScheme = "DevAware";
 

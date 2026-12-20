@@ -8,6 +8,7 @@
 
   <ItemGroup>
     <PackageReference Include="DfeAnalytics.EFCore" />
+    <PackageReference Include="Microsoft.AspNetCore.DataProtection.Abstractions" />
     <PackageReference Include="Microsoft.EntityFrameworkCore" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Design">
@@ -35,6 +36,13 @@
 
   <ItemGroup>
     <EmbeddedResource Include="Seeding/Data/FCDO_Geographical_Names_Index.csv" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- EmailTemplateService.EnsureSystemTemplatesAsync's internal catalogue overload lets its
+         seeding behaviour be tested with unique keys, without colliding with the real system
+         template keys other integration test classes insert directly. -->
+    <InternalsVisibleTo Include="DfE.CheckPerformanceData.IntegrationTests" />
   </ItemGroup>
 
 </Project>

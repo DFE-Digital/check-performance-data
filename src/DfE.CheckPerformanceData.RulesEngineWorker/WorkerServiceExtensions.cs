@@ -1,16 +1,23 @@
+using Community.Microsoft.Extensions.Caching.PostgreSql;
 using DfE.CheckPerformanceData.Application.Analytics;
 using DfE.CheckPerformanceData.Application.ContentStaging;
 using DfE.CheckPerformanceData.Application.CurrentUser;
 using DfE.CheckPerformanceData.Application.Logging;
+using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.Application.Notify;
 using DfE.CheckPerformanceData.Application.Observability;
+using DfE.CheckPerformanceData.Application.PageTree;
 using DfE.CheckPerformanceData.Application.Queue;
 using DfE.CheckPerformanceData.Application.RulesEngine;
 using DfE.CheckPerformanceData.Application.Settings;
 using DfE.CheckPerformanceData.Infrastructure;
+using DfE.CheckPerformanceData.Infrastructure.Notify;
 using DfE.CheckPerformanceData.Infrastructure.Queue;
+using DfE.CheckPerformanceData.Infrastructure.Security;
 using DfE.CheckPerformanceData.Persistence.Analytics;
 using DfE.CheckPerformanceData.Persistence.ContentStaging;
 using DfE.CheckPerformanceData.Persistence.Contexts;
+using DfE.CheckPerformanceData.Persistence.Notifications;
 using DfE.CheckPerformanceData.Persistence.Observability;
 using DfE.CheckPerformanceData.Persistence.Repositories;
 using DfE.CheckPerformanceData.RulesEngineWorker.Consumers;
@@ -61,6 +68,12 @@ public static class WorkerServiceExtensions
                 sql => sql.EnableRetryOnFailure()));
         services.AddScoped<IPortalDbContext>(sp => sp.GetRequiredService<PortalDbContext>());
 
+        // Shares the web host's Data Protection key ring. WebApplication.CreateBuilder gives
+        // this process a Data Protection registration either way, but without this call it
+        // gets the framework's own default application name and a local key store, which
+        // cannot decrypt anything the web host protected under the shared name below.
+        services.AddCpdDataProtection(configuration);
+
         // Whether the real Zendesk client is the one that will actually serve requests decides how
         // strict its configuration has to be. With the fake selected — the default, so that a fresh dev
         // or test environment never pushes to real Zendesk — blank settings are expected rather than an
@@ -75,6 +88,62 @@ public static class WorkerServiceExtensions
         // the dev outbox or the real Zendesk, as for the change request tickets.
         services.AddContactTicketSending(configuration);
         services.AddNotifyService(configuration);
+
+        // The same PostgreSQL cache table the web host uses for its session store. Only the
+        // development capture of the console fake uses it here: it writes the page-change emails
+        // this process sends, and the web host reads them back. The cache is built only when the
+        // capture is on, so a host with the capture off never touches the table.
+        services.AddDistributedPostgreSqlCache(options =>
+        {
+            options.ConnectionString = configuration.GetConnectionString("Postgres");
+            options.SchemaName = "public";
+            options.TableName = "session_cache";
+            options.CreateInfrastructure = true;
+        });
+
+        // The delivery-status reader is worker-only (the web host never polls Notify), so it is
+        // added here rather than by AddNotifyService. FakeNotifyDeliveryStatusClient is always
+        // registered as a concrete type, database-backed and stateless, so
+        // RoutingNotifyDeliveryStatusClient can route a send's mocked rows to it regardless of
+        // whether this environment defaults to the fake.
+        services.AddScoped<FakeNotifyDeliveryStatusClient>();
+        services.AddScoped<INotifyDeliveryStatusClient, RoutingNotifyDeliveryStatusClient>();
+        // Scoped, so one outbox pass reads each client reference from Notify once.
+        services.AddScoped<INotifyAcceptedLookup, NotifyAcceptedLookup>();
+
+        // The notification module's own services. Registered explicitly for the same reason as the
+        // analytics sinks above — the worker opts out of the shared persistence bundle, so anything
+        // it needs from that layer is named here rather than arriving by accident.
+        // Nothing in the worker hashes a recipient today, but the registration sits with the
+        // notifications module (see RecipientHashingRegistration) so a later worker caller can
+        // never hit a missing-registration crash.
+        services.AddNotificationRecipientHashing();
+        services.AddNotifyServiceSettingsStore();
+        services.AddEmailLog();
+        services.AddScoped<IEmailTemplateService, EmailTemplateService>();
+        services.AddScoped<ISubscriberTokenService, SubscriberTokenService>();
+        services.AddScoped<INotificationOutbox, NotificationOutbox>();
+        services.AddScoped<INotificationDigestGatherer, NotificationDigestGatherer>();
+        services.AddScoped<INotificationEmailComposer, PageChangedEmailComposer>();
+        services.AddScoped<IListWelcomeDetailsReader, DfE.CheckPerformanceData.Persistence.Notifications.ListWelcomeDetailsReader>();
+        services.AddScoped<INotificationEmailComposer, ListWelcomeEmailComposer>();
+        services.AddScoped<IDigestItemReader, DfE.CheckPerformanceData.Persistence.Notifications.DigestItemReader>();
+        services.AddScoped<INotificationEmailComposer, DailyDigestEmailComposer>();
+        services.AddScoped<INotificationEmailComposer, WeeklyDigestEmailComposer>();
+        services.AddScoped<IUnconfirmedSignupPurgeService, UnconfirmedSignupPurgeService>();
+        services.AddScoped<IRateLimitPurgeService, RateLimitPurgeService>();
+        services.AddScoped<ISubscriberTokenPurgeService, SubscriberTokenPurgeService>();
+        services.AddScoped<ISendRecipientPurgeService, SendRecipientPurgeService>();
+        services.AddScoped<INotificationHistoryPurgeService, NotificationHistoryPurgeService>();
+        services.AddScoped<ILapsedSubscriberPurgeService, LapsedSubscriberPurgeService>();
+        services.Configure<NotificationAbuseSettings>(
+            configuration.GetSection(NotificationAbuseSettings.SectionName));
+        services.AddScoped<ISubscriptionReader, SubscriptionReader>();
+        services.AddScoped<IDeliveryStatusReconciler, DeliveryStatusReconciler>();
+        services.AddScoped<IPageNodeService, PageNodeService>();
+        services.AddScoped<IPageNodeRepository, PageNodeRepository>();
+        // INotificationMailer is registered by AddNotifyService, above, alongside the INotifyEmailClient
+        // it needs — so the worker can never end up with a mailer but no client to send through.
 
         // When Zendesk:UseFake is set the real Zendesk service is replaced with a fake that captures
         // "created" tickets into the shared dev outbox table, so the rules-engine pipeline can be
@@ -116,6 +185,58 @@ public static class WorkerServiceExtensions
             new ContentStagingSessionRetentionJob(
                 sp.GetRequiredService<IServiceScopeFactory>(),
                 sp.GetRequiredService<ILogger<ContentStagingSessionRetentionJob>>()));
+        services.AddHostedService(sp =>
+            new EmailLogRetentionJob(
+                sp.GetRequiredService<IServiceScopeFactory>(),
+                sp.GetRequiredService<ILogger<EmailLogRetentionJob>>()));
+        services.AddHostedService(sp =>
+            new UnconfirmedSignupPurgeJob(
+                sp.GetRequiredService<IServiceScopeFactory>(),
+                sp.GetRequiredService<ILogger<UnconfirmedSignupPurgeJob>>()));
+        services.AddHostedService(sp =>
+            new RateLimitPurgeJob(
+                sp.GetRequiredService<IServiceScopeFactory>(),
+                sp.GetRequiredService<ILogger<RateLimitPurgeJob>>()));
+        services.AddHostedService(sp =>
+            new SubscriberTokenPurgeJob(
+                sp.GetRequiredService<IServiceScopeFactory>(),
+                sp.GetRequiredService<ILogger<SubscriberTokenPurgeJob>>()));
+        services.AddHostedService(sp =>
+            new SendRecipientPurgeJob(
+                sp.GetRequiredService<IServiceScopeFactory>(),
+                sp.GetRequiredService<ILogger<SendRecipientPurgeJob>>()));
+        services.AddHostedService(sp =>
+            new NotificationHistoryPurgeJob(
+                sp.GetRequiredService<IServiceScopeFactory>(),
+                sp.GetRequiredService<ILogger<NotificationHistoryPurgeJob>>()));
+        services.AddHostedService(sp =>
+            new LapsedSubscriberPurgeJob(
+                sp.GetRequiredService<IServiceScopeFactory>(),
+                sp.GetRequiredService<ILogger<LapsedSubscriberPurgeJob>>()));
+
+        // Drains the notification outbox. Lives here rather than in the web app: a fan-out in a
+        // request-serving process competes with requests for threads and dies with the pod, whereas
+        // this loop's only job is to empty a table and a restart resumes from the rows. Both worker
+        // replicas run it safely — the claim is FOR UPDATE SKIP LOCKED.
+        services.AddHostedService(sp =>
+            new NotificationOutboxJob(
+                sp.GetRequiredService<IServiceScopeFactory>(),
+                sp.GetRequiredService<ILogger<NotificationOutboxJob>>()));
+
+        // Queues the daily and weekly summaries from the page changes held for them. It only writes
+        // rows; the outbox job above sends them.
+        services.AddHostedService(sp =>
+            new NotificationDigestJob(
+                sp.GetRequiredService<IServiceScopeFactory>(),
+                sp.GetRequiredService<ILogger<NotificationDigestJob>>()));
+
+        // Polls Notify for delivery outcomes and suppresses addresses that prove undeliverable.
+        // Registered after the outbox job so a send is always at least attempted before anything
+        // asks Notify how it landed.
+        services.AddHostedService(sp =>
+            new NotificationStatusReconcileJob(
+                sp.GetRequiredService<IServiceScopeFactory>(),
+                sp.GetRequiredService<ILogger<NotificationStatusReconcileJob>>()));
 
         return services;
     }

@@ -60,6 +60,12 @@ public sealed class AdminSettingsController(ISettingService settings) : Controll
             await settings.SaveAsync(key, effectiveValue);
             TempData["SettingsResult"] = $"Saved {key}.";
         }
+        catch (SettingValueException ex)
+        {
+            // The setting's rule refused the value. The page shows the message on that setting.
+            TempData["SettingsError"] = ex.Message;
+            TempData["SettingsErrorKey"] = ex.Key;
+        }
         catch (InvalidOperationException)
         {
             // SettingService rejects keys that are not declared in SettingDefinitions.

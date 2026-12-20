@@ -1,0 +1,46 @@
+using DfE.CheckPerformanceData.Application.Notify;
+using Microsoft.Extensions.Options;
+
+namespace DfE.CheckPerformanceData.Application.Notifications;
+
+/// <summary>
+/// Builds the daily and the weekly digest email: the pages that changed, a manage link and a link
+/// that stops the emails about every page the person follows.
+/// </summary>
+public abstract class DigestEmailComposer(
+    IDigestItemReader items, IOptions<NotifySettings> notifySettings, string kind) : INotificationEmailComposer
+{
+    public string Kind => kind;
+
+    public async Task<ComposedEmail> ComposeAsync(
+        ClaimedRecipient recipient, EmailComposeContext context, CancellationToken cancellationToken)
+    {
+        if (recipient.EmailTemplateVersionId is not { } versionId) return ComposedEmail.Skip("NoTemplate");
+
+        var held = await items.GetAsync(recipient.RecipientId, cancellationToken);
+
+        // Every page of the digest was unfollowed, deleted or unpublished after it was gathered. An
+        // empty digest is never sent.
+        if (held.Count == 0) return ComposedEmail.Skip("NothingToSend");
+
+        var baseUrl = notifySettings.Value.LinkBaseUrl;
+        var list = DigestItemsMarkdown.Build(held, baseUrl);
+        if (!list.Sendable) return ComposedEmail.Refuse("Link rejected: a page link does not point at this service");
+
+        if (!await context.RenewClaimAsync(cancellationToken)) return ComposedEmail.TakenBack;
+
+        // Pages only: mailing lists the person joined stay.
+        var links = await context.MintLinksAsync(
+            recipient, SubscriberTokenScope.UnsubscribeAllPages, cancellationToken: cancellationToken);
+
+        return ComposedEmail.Ready(
+            versionId,
+            new Dictionary<string, string?>
+            {
+                ["DigestItems"] = list.Markdown,
+                ["ManageUrl"] = EmailLinkGuard.Absolute(links.ManagePath, baseUrl),
+                ["UnsubscribeUrl"] = EmailLinkGuard.Absolute(links.UnsubscribePath, baseUrl)
+            },
+            links.UnsubscribePath);
+    }
+}

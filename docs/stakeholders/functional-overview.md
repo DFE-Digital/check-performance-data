@@ -68,7 +68,19 @@ For the full timeline of a window, from the supplier's files to the corrections 
 
 ## Emails the service sends
 
-Schools receive emails (via GOV.UK Notify) when they: submit a request (one request, or several together), submit a results enquiry, confirm their data is correct, or withdraw a pupil data request or a confirmation. Emails include the reference number. All of them except the results enquiry email also include the deadline of the exercise.
+**Request emails.** Schools receive emails (via GOV.UK Notify) when they: submit a request (one request, or several together), submit a results enquiry, confirm their data is correct, or withdraw a pupil data request or a confirmation. Emails include the reference number. All of them except the results enquiry email also include the deadline of the exercise.
+
+**Page and list emails.** Anyone can ask for email about the service's content.
+
+- **Follow a page.** A visitor follows one page and receives an email when an editor publishes a change to it. A signed-in person follows with one click and receives a welcome email.
+- **Join a mailing list.** A list groups people who want the same news. An admin creates and names each list. A person joins a list from a published page that offers it. A signed-in person joins only when they press a join button, so a link from another site cannot add them.
+- **Welcome to a list.** When an admin turns the List welcome rule on, a person who joins a list gets one welcome email. The service sends it with the other queued emails, so a person who has left the list before it goes gets nothing.
+- **Confirm by email.** A visitor who is not signed in enters an email address. The service sends a link. The visitor must open the link before any email starts. This is double opt-in.
+- **Stop at any time.** Every email has an unsubscribe link and a link to a preferences page. Both work without a sign-in. A stopped person receives nothing more.
+- **Choose how often.** A person who follows pages chooses to get an email each time a page changes, a daily summary or a weekly summary. The preferences pages show the choice, with the London send time of each summary. A person who changes from a summary back to an email for each change still gets the changes that already wait, in one last summary email. The page tells them so.
+- **Blocked addresses.** The service does not send to an address that bounced or that blocked the service.
+
+**What admins can do.** Admins see who follows each page and remove a follower. They edit the wording of each email in a template editor. The editor checks each template before it saves. The email log lists each email, its status and its delivery result. An admin can send an email again from the log, with fresh links. If GOV.UK Notify is down or refuses the service key, page emails wait and go when Notify is back. An admin can put the failed emails of a send back in the queue from the send history.
 
 ## Current status
 

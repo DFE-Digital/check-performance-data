@@ -28,6 +28,8 @@ public static class JourneyAndCmsServicesExtensions
         services.AddScoped<IJourneyViewModelBuilder, JourneyViewModelBuilder>();
 
         services.AddScoped<DfE.CheckPerformanceData.Web.Controllers.DevPipelineRunner>();
+        services.AddScoped<DfE.CheckPerformanceData.Web.Controllers.IDevDigestRunner,
+            DfE.CheckPerformanceData.Web.Controllers.DevDigestRunner>();
         services.AddScoped<DfE.CheckPerformanceData.Web.Services.GuidanceContentCopyService>();
 
         services.AddSingleton<IReservedRouteProvider, EndpointReservedRouteProvider>();

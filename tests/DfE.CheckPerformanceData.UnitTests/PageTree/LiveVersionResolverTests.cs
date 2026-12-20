@@ -42,6 +42,17 @@ public class LiveVersionResolverTests
     }
 
     [Fact]
+    public void TwoVersionsStartingAtTheSameMoment_TheHigherVersionWins()
+    {
+        int? live = LiveVersionResolver.Resolve(
+        [
+            new PageVersionWindow(1, Now.AddDays(-1), null),
+            new PageVersionWindow(2, Now.AddDays(-1), null),
+        ], Now);
+        Assert.Equal(2, live);
+    }
+
+    [Fact]
     public void Null_PublishFrom_IsNotLive()
     {
         // A version never scheduled (draft) is never live.

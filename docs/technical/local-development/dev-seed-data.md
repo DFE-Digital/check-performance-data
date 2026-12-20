@@ -18,6 +18,19 @@ Then, separately in Web startup (dev only):
    The checking-window GUIDs come from `DevDataSeeder`'s public constants.
 
 
+## Email sign-up test page data
+
+Two dev seeders feed the Email sign-up test page under `/development-testing/widgets`. Both run from the dev seeding orchestrator, after the shipped content import, and both are safe to run again.
+
+- `SeedDevelopmentTestingMailingLists` creates the mailing lists the page joins, and puts them back as shipped.
+- `SeedDevelopmentTestingPageFollowers` makes 25 made-up signed-in subscribers follow that page. Their user ids are `dev-follower-01` to `dev-follower-25`. Their addresses are `dev-follower-NN@example.test`, a reserved domain, so no email leaves the service. A follower that a tester removes comes back at the next start. The seeder does nothing when the page is missing.
+
+The page itself tells the tester what to try with these followers: the editor's Subscribers tab, Notifications > Pages and Notifications > Subscribers.
+
+## Dev impersonation identities
+
+Each dev sign-in role (editor, user, admin, independent) is its own subscriber, with its own stable user id and address such as `dev-impersonation-admin@dev.test`. Following a page as admin and as editor therefore counts as two followers. An address set on the Email settings page replaces the address of whichever role is signed in.
+
 ## Media library samples
 
 The media library samples are not made by a dev seeder. They travel in the fixture bundle,

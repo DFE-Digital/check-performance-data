@@ -1,3 +1,4 @@
+using DfE.CheckPerformanceData.Web.Analytics;
 using DfE.CheckPerformanceData.Application.Admin;
 using DfE.CheckPerformanceData.Application.Logging;
 using DfE.CheckPerformanceData.Web.Diagnostics;
@@ -103,7 +104,7 @@ public sealed class RequireAdminSectionAttribute : Attribute, IAsyncAuthorizatio
                 ?.AdminSectionRefused(
                     RequestLogEnrichment.UserId(context.HttpContext),
                     AllowAnyGrantedSection ? AccessRefusalLog.AnyGrantedSection : SectionKey!,
-                    context.HttpContext.Request.Path);
+                    QueryRedaction.RedactPath(context.HttpContext.Request.Path.Value) ?? string.Empty);
 
             // NotFound rather than Forbid — hides the admin surface from users who lack any
             // grant. An admin looking for a routing bug can still see the endpoint in code.

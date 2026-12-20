@@ -1,4 +1,5 @@
 using System.Globalization;
+using DfE.CheckPerformanceData.Web.Extensions;
 using DfE.CheckPerformanceData.Application.Analytics;
 using DfE.CheckPerformanceData.Application.CurrentUser;
 using DfE.CheckPerformanceData.Web.Controllers.ViewModels;
@@ -42,8 +43,12 @@ public sealed class SearchFeedbackController : Controller
     }
 
     [HttpGet("")]
+    [RequiresNoStore]
     public async Task<IActionResult> Index(CancellationToken ct)
     {
+        // The form shows the sender's email address, so it must not stay in a shared cache.
+        Response.NoStore();
+
         await HttpContext.Session.LoadAsync(ct);
         var sessionId = CpdSessionIdentity.Ensure(HttpContext.Session);
 
@@ -67,8 +72,12 @@ public sealed class SearchFeedbackController : Controller
 
     [HttpPost("")]
     [ValidateAntiForgeryToken]
+    [RequiresNoStore]
     public async Task<IActionResult> Submit(SearchFeedbackViewModel form, CancellationToken ct)
     {
+        // The form shows the sender's email address, so it must not stay in a shared cache.
+        Response.NoStore();
+
         await HttpContext.Session.LoadAsync(ct);
         // Server-side session id — IGNORES any SessionIdDisplayOnly form field the client
         // sent. The view-model has no such property; even if the browser posted one under

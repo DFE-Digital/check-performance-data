@@ -1,0 +1,135 @@
+@model DfE.CheckPerformanceData.Web.Models.Notifications.NotificationPreferencesViewModel
+@using DfE.CheckPerformanceData.Web.Models.Notifications
+@using DfE.CheckPerformanceData.Application.Notifications
+@using DfE.CheckPerformanceData.Web.Extensions
+@{
+    ViewData["Title"] = "Your email notifications";
+    var isManualTurnOff = Model.Preferences.SuppressionReason == SuppressionReasons.Manual;
+    var howOften = new HowOftenViewModel("/notifications/how-often", Model.Preferences.Cadence, Model.SendTime);
+}
+
+<partial name="_NotificationBanner" />
+
+<div class="govuk-grid-row">
+    <div class="govuk-grid-column-two-thirds">
+        <h1 class="govuk-heading-xl">Your email notifications</h1>
+
+        @if (Model.Preferences.IsSuppressed)
+        {
+            <div class="govuk-warning-text">
+                <span class="govuk-warning-text__icon" aria-hidden="true">!</span>
+                <strong class="govuk-warning-text__text">
+                    <span class="govuk-visually-hidden">Warning</span>
+                    @if (isManualTurnOff)
+                    {
+                        <text>An administrator has turned off email notifications for @Model.Preferences.SuppressedEmail.
+                        <a href="/contact" class="govuk-link">Contact us</a> if you think this was done in error.</text>
+                    }
+                    else
+                    {
+                        <text>We could not deliver email to @Model.Preferences.SuppressedEmail. Your email notifications are paused.
+                        <a href="/contact" class="govuk-link">Contact us</a> if your email address is working again.</text>
+                    }
+                </strong>
+            </div>
+        }
+
+        <p class="govuk-body">
+            These go to <strong>@Model.Email</strong>.
+        </p>
+
+        @if (!Model.Preferences.HasAnySubscription)
+        {
+            <p class="govuk-body">
+                You are not signed up to any email notifications. You can sign up from the
+                &ldquo;Get emails about this page&rdquo; button on a guidance page.
+            </p>
+        }
+        else
+        {
+            @if (Model.Preferences.Pages.Count > 0)
+            {
+                <h2 class="govuk-heading-l">Pages you are following</h2>
+                <table class="govuk-table">
+                    <caption class="govuk-table__caption govuk-visually-hidden">
+                        Pages you get emails about, with a link to stop each one
+                    </caption>
+                    <thead class="govuk-table__head">
+                        <tr class="govuk-table__row">
+                            <th scope="col" class="govuk-table__header">Page</th>
+                            <th scope="col" class="govuk-table__header">Signed up</th>
+                            <th scope="col" class="govuk-table__header"><span class="govuk-visually-hidden">Action</span></th>
+                        </tr>
+                    </thead>
+                    <tbody class="govuk-table__body">
+                        @foreach (var followed in Model.Preferences.Pages)
+                        {
+                            <tr class="govuk-table__row">
+                                <td class="govuk-table__cell">
+                                    <a class="govuk-link" href="/@followed.Path.TrimStart('/')">@followed.Title</a>
+                                </td>
+                                <td class="govuk-table__cell">@LondonTime.ToLondon(followed.SinceUtc).ToString("d MMMM yyyy")</td>
+                                <td class="govuk-table__cell">
+                                    <form method="post" action="/notifications/page/unfollow">
+                                        @Html.AntiForgeryToken()
+                                        <input type="hidden" name="pageNodeId" value="@followed.PageNodeId" />
+                                        @* A button styled as a link: this changes data, so it must be a
+                                           POST, but in a list of rows it reads as one action among many. *@
+                                        <button type="submit" class="govuk-button govuk-button--secondary govuk-!-margin-bottom-0">
+                                            Stop<span class="govuk-visually-hidden"> getting emails about @followed.Title</span>
+                                        </button>
+                                    </form>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            }
+
+            @if (Model.Preferences.Lists.Count > 0)
+            {
+                <h2 class="govuk-heading-l">Mailing lists you have joined</h2>
+                <table class="govuk-table">
+                    <caption class="govuk-table__caption govuk-visually-hidden">
+                        Mailing lists you are on, with a link to leave each one
+                    </caption>
+                    <thead class="govuk-table__head">
+                        <tr class="govuk-table__row">
+                            <th scope="col" class="govuk-table__header">List</th>
+                            <th scope="col" class="govuk-table__header">Joined</th>
+                            <th scope="col" class="govuk-table__header"><span class="govuk-visually-hidden">Action</span></th>
+                        </tr>
+                    </thead>
+                    <tbody class="govuk-table__body">
+                        @foreach (var list in Model.Preferences.Lists)
+                        {
+                            <tr class="govuk-table__row">
+                                <td class="govuk-table__cell">@list.Name</td>
+                                <td class="govuk-table__cell">@LondonTime.ToLondon(list.SinceUtc).ToString("d MMMM yyyy")</td>
+                                <td class="govuk-table__cell">
+                                    <form method="post" action="/notifications/list/leave">
+                                        @Html.AntiForgeryToken()
+                                        <input type="hidden" name="listKey" value="@list.Key" />
+                                        <button type="submit" class="govuk-button govuk-button--secondary govuk-!-margin-bottom-0">
+                                            Leave<span class="govuk-visually-hidden"> the @list.Name mailing list</span>
+                                        </button>
+                                    </form>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            }
+
+            <partial name="_HowOften" model="howOften" />
+
+            <h2 class="govuk-heading-m">Stop all emails</h2>
+            <p class="govuk-body">
+                You can unsubscribe from everything at once.
+            </p>
+            <a class="govuk-button govuk-button--warning" role="button" draggable="false" data-module="govuk-button" href="/notifications/stop-all">
+                Stop all email notifications
+            </a>
+        }
+    </div>
+</div>

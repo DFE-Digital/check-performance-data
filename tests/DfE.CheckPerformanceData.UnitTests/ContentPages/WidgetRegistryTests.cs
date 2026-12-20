@@ -13,7 +13,7 @@ public class WidgetRegistryTests
         var types = WidgetRegistry.All.Select(w => w.Type).ToList();
 
         Assert.Equal(
-            ["heading", "richtext", "divider", "card", "summarylist", "published", "search", "results", "pagenav", "image"],
+            ["heading", "richtext", "divider", "card", "summarylist", "published", "search", "results", "pagenav", "subscribe", "image"],
             types);
     }
 
@@ -23,6 +23,7 @@ public class WidgetRegistryTests
     [InlineData("divider")]
     [InlineData("card")]
     [InlineData("summarylist")]
+    [InlineData("subscribe")]
     [InlineData("published")]
     [InlineData("search")]
     [InlineData("results")]

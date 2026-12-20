@@ -29,6 +29,15 @@ public sealed class SettingDefinitionsTests
         Assert.Null(SettingDefinitions.Find(SettingKeys.SearchAnalyticsSessionIdleMinutes));
     }
 
+    // The fake/real Notify choice is made once at composition time from IConfiguration, not
+    // re-read per request, so an admin control for it saves, redisplays and changes nothing —
+    // same reasoning as the session idle timeout above.
+    [Fact]
+    public void All_DoesNotOfferNotifyUseFake_BecauseItIsFixedAtStartup()
+    {
+        Assert.Null(SettingDefinitions.Find(SettingKeys.NotifyUseFake));
+    }
+
     // The other two session settings ARE read per request, so they must stay editable.
     [Theory]
     [InlineData("SearchAnalytics:SessionAbsoluteHours")]
@@ -36,6 +45,18 @@ public sealed class SettingDefinitionsTests
     public void All_OffersThePerRequestSessionSettings(string key)
     {
         Assert.NotNull(SettingDefinitions.Find(key));
+    }
+
+    [Theory]
+    [InlineData("Notifications:DigestHour", "8")]
+    [InlineData("Notifications:DigestWeekday", "1")]
+    public void All_ContainsTheDigestScheduleKeys_AsIntsWithDefaults(string key, string expectedDefault)
+    {
+        var definition = SettingDefinitions.Find(key);
+
+        Assert.NotNull(definition);
+        Assert.Equal(expectedDefault, definition!.DefaultValue);
+        Assert.Equal(SettingKind.Int, definition.Kind);
     }
 
     [Fact]
@@ -86,6 +107,64 @@ public sealed class SettingDefinitionsTests
         Assert.Equal("false", definition.DefaultValue);
     }
 
+    [Fact]
+    public void NotificationsMaxRecipientsPerSend_IsRegistered_AsInt_DefaultsTo5000()
+    {
+        var definition = SettingDefinitions.Find(SettingKeys.NotificationsMaxRecipientsPerSend);
+
+        Assert.NotNull(definition);
+        Assert.Equal("Notifications:MaxRecipientsPerSend", definition!.Key);
+        Assert.Equal(SettingKind.Int, definition.Kind);
+        Assert.Equal("5000", definition.DefaultValue);
+    }
+
+    [Fact]
+    public void SendsPerMinute_IsDeclared_WithADefaultOf600()
+    {
+        var definition = SettingDefinitions.Find(SettingKeys.NotificationsSendsPerMinute);
+
+        Assert.NotNull(definition);
+        Assert.Equal("Notifications:SendsPerMinute", definition!.Key);
+        Assert.Equal(SettingKind.Int, definition.Kind);
+        Assert.Equal("600", definition.DefaultValue);
+    }
+
+    [Fact]
+    public void EmailLogRetentionDays_IsDeclared_AsInt_WithADefaultOf90()
+    {
+        var definition = SettingDefinitions.Find(SettingKeys.NotificationsEmailLogRetentionDays);
+
+        Assert.NotNull(definition);
+        Assert.Equal("Notifications:EmailLogRetentionDays", definition!.Key);
+        Assert.Equal(SettingKind.Int, definition.Kind);
+        Assert.Equal("90", definition.DefaultValue);
+        Assert.False(definition.ManagedElsewhere);
+    }
+
+    [Fact]
+    public void SendRecipientRetentionDays_IsDeclared_AsInt_WithADefaultOf400()
+    {
+        var definition = SettingDefinitions.Find(SettingKeys.NotificationsSendRecipientRetentionDays);
+
+        Assert.NotNull(definition);
+        Assert.Equal("Notifications:SendRecipientRetentionDays", definition!.Key);
+        Assert.Equal(SettingKind.Int, definition.Kind);
+        Assert.Equal("400", definition.DefaultValue);
+        Assert.False(definition.ManagedElsewhere);
+    }
+
+    [Fact]
+    public void HistoryRetentionDays_IsDeclared_AsInt_WithADefaultOf730()
+    {
+        var definition = SettingDefinitions.Find(SettingKeys.NotificationsHistoryRetentionDays);
+
+        Assert.NotNull(definition);
+        Assert.Equal("Notifications:HistoryRetentionDays", definition!.Key);
+        Assert.Equal(SettingKind.Int, definition.Kind);
+        Assert.Equal("730", definition.DefaultValue);
+        Assert.False(definition.ManagedElsewhere);
+    }
+
     [Theory]
     [InlineData("AppLogs:RetentionDays", "14")]
     [InlineData("AppLogs:RetentionIntervalMinutes", "60")]
@@ -106,5 +185,13 @@ public sealed class SettingDefinitionsTests
         Assert.NotNull(definition);
         Assert.Contains("90", definition!.Description);
     }
-}
 
+    [Theory]
+    [InlineData(SettingKeys.NotificationsEmailLogRetentionDays)]
+    [InlineData(SettingKeys.NotificationsSendRecipientRetentionDays)]
+    [InlineData(SettingKeys.NotificationsUnconfirmedSignupPurgeDays)]
+    public void RetentionSettingsTheNoticeStates_PointToTheNotice(string key)
+    {
+        Assert.Contains("privacy notice", SettingDefinitions.Find(key)!.Description);
+    }
+}

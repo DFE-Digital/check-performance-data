@@ -1,0 +1,11 @@
+@model DfE.CheckPerformanceData.Web.Controllers.ViewModels.NotifyStatusViewModel
+@* Markup (data-notify-identity, classes) is kept stable so anything that styles or selects on
+   this output does not need to change alongside it. *@
+<p class="govuk-body" data-notify-identity>
+    GOV.UK Notify service: <strong>@Model.ServiceLabel</strong>
+    @if (!Model.IsLive)
+    {
+        <strong class="govuk-tag govuk-tag--yellow">Not sending</strong>
+        @await Html.PartialAsync("_NotifyFakeTag")
+    }
+</p>

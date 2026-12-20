@@ -221,9 +221,12 @@ scale-worker: get-cluster-credentials
 	echo "Scaling worker to ${REPLICAS}"
 	kubectl -n ${NAMESPACE} scale deployment/${SERVICE_NAME}${DSUFFIX}-worker --replicas ${REPLICAS}
 
+# CPD_E2E_WORKER_HEALTH_URL=none tells the email journey tests that this stack starts no worker.
+# The tests then skip with that reason, and do not fail. To run them, start the stack with
+# "--profile all", so that the worker runs, and start the e2e-tests service without this value.
 .PHONY: test-e2e
-test-e2e: ## Run the E2E suite inside the Linux Playwright container
-	docker compose --profile e2e run --rm e2e-tests
+test-e2e: ## Run the E2E suite inside the Linux Playwright container (email journeys skip; they need the worker from --profile all)
+	docker compose --profile e2e run --rm -e CPD_E2E_WORKER_HEALTH_URL=none e2e-tests
 
 .PHONY: test-e2e-fast
 test-e2e-fast: ## Run E2E suite natively on host SDK (fast TDD inner loop)

@@ -1,4 +1,5 @@
 @using DfE.CheckPerformanceData.Application.Settings
+@using DfE.CheckPerformanceData.Web.Analytics
 @using DfE.CheckPerformanceData.Web.Authentication
 @using DfE.CheckPerformanceData.Web.Common
 @using DfE.CheckPerformanceData.Web.Controllers
@@ -51,6 +52,15 @@
     ViewData["Title"] = PageTitle.WithErrorPrefix(
         ViewData["Title"] as string,
         !ViewData.ModelState.IsValid || ViewData["HasError"] is true);
+
+    // The notification token pages (confirm, preferences, unsubscribe) carry a live token in the
+    // URL, the sign-up confirmed page renders the live preferences link, and the page edit screen
+    // lists subscriber email addresses. A tag manager or session-recording script sees the rendered
+    // page and the live URL regardless of what the server sends analytics, so neither loads on
+    // them. QueryRedaction.SuppressesThirdPartyAnalytics decides which paths; the same list gives
+    // them a no-referrer policy.
+    // Also off on a response that shows the subscriber claim notice, which names the person's address.
+    var suppressThirdPartyAnalytics = ThirdPartyScripts.Suppressed(Context, TempData);
 }
 @* Head content goes through the page template's Head section. Writing a head element here
    does nothing: _GovUkPageTemplate owns the document head, and anything outside a section
@@ -62,8 +72,11 @@
        expose the antiforgery token here for wwwroot/js/analytics-events.js (and
        test-data-seed.js's existing fallback probe) to read via fetch. *@
     <meta name="request-verification-token" content="@Antiforgery.GetAndStoreTokens(Context).RequestToken" />
-    @await Html.PartialAsync("_GtmHead")
-    @await Html.PartialAsync("_ClarityHead")
+    @if (!suppressThirdPartyAnalytics)
+    {
+        @await Html.PartialAsync("_GtmHead")
+        @await Html.PartialAsync("_ClarityHead")
+    }
     @await Html.PartialAsync("_GoogleSiteVerificationHead")
     @Html.GovUkFrontendStyleImports()
     <link rel="stylesheet" href="~/css/dfefrontend-2.0.0.min.css" />
@@ -75,7 +88,10 @@
     @* Site-wide custom CSS and JavaScript, last so the CSS can override the service styles. *@
     @await Component.InvokeAsync("SiteAssets")
     @await Html.PartialAsync("_CookieBanner")
-    @await Html.PartialAsync("_GtmBody")
+    @if (!suppressThirdPartyAnalytics)
+    {
+        @await Html.PartialAsync("_GtmBody")
+    }
 }
 
 @section Header {
@@ -203,6 +219,7 @@
    default BodyEnd branch, and this layout defines its own BodyEnd. Without the argument the two
    module imports and the js-enabled snippet were the scripts the browser blocked (#611). *@
 @Html.GovUkFrontendJsEnabledScript(CspNonce.Get(Context))
+@await Html.PartialAsync("_SubscriberClaimedBanner")
 @RenderBody()
 @Html.GovUkFrontendScriptImports(CspNonce.Get(Context))
 

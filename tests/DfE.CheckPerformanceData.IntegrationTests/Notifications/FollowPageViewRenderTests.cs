@@ -95,6 +95,27 @@ public sealed class FollowPageViewRenderTests
         Assert.DoesNotContain("mailing list", html);
     }
 
+    // The service-wide limit is not the visitor's doing, and the page must not say which limit
+    // refused, so the message blames nobody.
+    [Fact]
+    public async Task ALimitRefusal_BlamesNobody_OnEitherForm()
+    {
+        var list = await MessagesInboxTests.RenderViewAsync("/Views/Notifications/JoinList.cshtml", new JoinListViewModel
+        {
+            ListKey = "ks4", ListName = "KS4 updates", Email = "a@example.test", Outcome = OpenSignupOutcome.RateLimited
+        });
+        var page = await MessagesInboxTests.RenderViewAsync("/Views/Notifications/FollowPage.cshtml", new FollowPageViewModel
+        {
+            PageId = Guid.NewGuid(), PageTitle = "KS4 guidance", Email = "a@example.test", Outcome = OpenSignupOutcome.RateLimited
+        });
+
+        foreach (var html in new[] { list, page })
+        {
+            Assert.Contains("There have been too many requests. Try again later.", html);
+            Assert.DoesNotContain("You have tried", html);
+        }
+    }
+
     [Fact]
     public async Task CheckYourEmail_ForAPageNoLongerOpen_SaysThatPage()
     {

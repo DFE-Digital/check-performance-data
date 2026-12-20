@@ -46,7 +46,7 @@
                                 else if (limited)
                                 {
                                     @* Deliberately vague about the limit. *@
-                                    <li><a href="#email">You have tried this too many times. Try again later.</a></li>
+                                    <li><a href="#email">There have been too many requests. Try again later.</a></li>
                                 }
                                 else
                                 {
@@ -111,7 +111,7 @@
                         @* Deliberately vague about the limit. *@
                         <p id="email-limit-error" class="govuk-error-message">
                             <span class="govuk-visually-hidden">Error:</span>
-                            You have tried this too many times. Try again later.
+                            There have been too many requests. Try again later.
                         </p>
                     }
                     <input class="govuk-input @(invalid || limited ? "govuk-input--error" : null)"

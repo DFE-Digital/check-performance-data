@@ -53,8 +53,10 @@
                                 else if (limited)
                                 {
                                     @* Deliberately vague about the limit. Naming the threshold would
-                                       tell somebody probing it exactly how to stay under it. *@
-                                    <li><a href="#email">You have tried this too many times. Try again later.</a></li>
+                                       tell somebody probing it exactly how to stay under it. It does
+                                       not say "you": the service-wide limit is not the visitor's doing,
+                                       and saying which limit fired would help the prober too. *@
+                                    <li><a href="#email">There have been too many requests. Try again later.</a></li>
                                 }
                                 else
                                 {
@@ -205,7 +207,7 @@
                         {
                             <p id="email-limit-error" class="govuk-error-message">
                                 <span class="govuk-visually-hidden">Error:</span>
-                                You have tried this too many times. Try again later.
+                                There have been too many requests. Try again later.
                             </p>
                         }
                         <input class="govuk-input @(invalid || limited ? "govuk-input--error" : null)"

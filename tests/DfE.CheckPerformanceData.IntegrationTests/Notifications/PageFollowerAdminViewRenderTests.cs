@@ -27,6 +27,14 @@ public sealed class PageFollowerAdminViewRenderTests
         RazorPartialRenderer.RenderAsync("/Views/Shared/Notifications/_PageFollowers.cshtml", model);
 
     [Fact]
+    public async Task Partial_ListNameForm_PostsTheListVersion()
+    {
+        var html = await RenderPartialAsync(Followers() with { CanRenameList = true, ListVersion = 31 });
+
+        Assert.Contains("<input type=\"hidden\" name=\"listVersion\" value=\"31\" />", html);
+    }
+
+    [Fact]
     public async Task Partial_ShowsTheFollower_WithALabelledCheckbox_AndAPostFormToTheUnsubscribeRoute()
     {
         var html = await RenderPartialAsync(Followers());

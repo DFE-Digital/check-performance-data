@@ -755,6 +755,31 @@ public sealed class EmailTemplatesAdminControllerTests
     }
 
     [Fact]
+    public async Task SaveDetails_PassesThePostedVersionToTheService()
+    {
+        var id = Guid.NewGuid();
+        _templates.UpdateDetailsAsync(id, "New name", null, "admin-1", 42u, Arg.Any<CancellationToken>()).Returns(true);
+
+        await Sut().SaveDetails(id, "New name", null, 42u, CancellationToken.None);
+
+        await _templates.Received(1).UpdateDetailsAsync(id, "New name", null, "admin-1", 42u, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task SaveDetails_WhenTheTemplateChangedMeanwhile_ShowsTheBanner_AndRedirects()
+    {
+        var id = Guid.NewGuid();
+        _templates.UpdateDetailsAsync(id, "New name", null, "admin-1", 42u, Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<bool>(new ConcurrencyConflictException()));
+        var sut = Sut();
+
+        var result = await sut.SaveDetails(id, "New name", null, 42u, CancellationToken.None);
+
+        Assert.Equal($"/admin/notifications/templates/{id}", Assert.IsType<RedirectResult>(result).Url);
+        Assert.Equal(AdminConcurrency.Message, sut.TempData["EmailTemplateResult"]);
+    }
+
+    [Fact]
     public async Task SaveDetails_TooLongName_Redisplays()
     {
         var id = Guid.NewGuid();
@@ -1035,6 +1060,27 @@ public sealed class EmailTemplatesAdminControllerTests
         await Sut().SaveSchedule(id, 1, new EmailTemplateScheduleForm { StartOption = "now", MinorVersion = 3 }, CancellationToken.None);
 
         await _templates.Received(1).ScheduleVersionAsync(id, 1, null, null, "admin-1", Arg.Any<CancellationToken>(), 3);
+    }
+
+    [Fact]
+    public async Task SaveSchedule_WhenTheWordsChangedMeanwhile_ShowsThePageAgainWithTheCurrentMinorVersion()
+    {
+        var id = Guid.NewGuid();
+        _templates.GetDetailAsync(id, Arg.Any<CancellationToken>()).Returns(new EmailTemplateDetail { Summary = Summary(id) });
+        _templates.GetVersionAsync(id, 1, Arg.Any<CancellationToken>()).Returns(Draft(versionId: 1, minorVersion: 4));
+        _templates.ScheduleVersionAsync(id, 1, null, null, "admin-1", Arg.Any<CancellationToken>(), 3)
+            .Returns(new TemplateScheduleOutcome
+            {
+                Status = TemplateScheduleStatus.Invalid,
+                Errors = [new TemplateValidationError("Body", TemplateRevisionMessages.ChangedWhilePublishing)]
+            });
+
+        var result = await Sut().SaveSchedule(
+            id, 1, new EmailTemplateScheduleForm { StartOption = "now", MinorVersion = 3 }, CancellationToken.None);
+
+        var model = Assert.IsType<EmailTemplateScheduleViewModel>(Assert.IsType<ViewResult>(result).Model);
+        Assert.Equal(TemplateRevisionMessages.ChangedWhilePublishing, Assert.Single(model.Errors).Message);
+        Assert.Equal(4, model.Form.MinorVersion);
     }
 
     [Fact]

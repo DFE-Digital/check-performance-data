@@ -36,6 +36,15 @@ public sealed class EmailTemplateScheduleViewRenderTests
         return match.Value;
     }
 
+    [Fact]
+    public async Task TheForm_PostsTheMinorVersionTheNewestWordsHad()
+    {
+        var html = await RazorPartialRenderer.RenderAsync(
+            ViewPath, Model() with { Form = new EmailTemplateScheduleForm { MinorVersion = 6 } });
+
+        Assert.Contains("<input type=\"hidden\" name=\"MinorVersion\" value=\"6\" />", html);
+    }
+
     [Theory]
     [InlineData("StartOption", "StartOption-item-hint", "It replaces the version in use now")]
     [InlineData("StartOption-2", "StartOption-2-item-hint", "Use UTC.")]

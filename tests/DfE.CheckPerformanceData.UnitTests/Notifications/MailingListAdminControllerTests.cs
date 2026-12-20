@@ -381,6 +381,45 @@ public sealed class MailingListAdminControllerTests
     }
 
     [Fact]
+    public async Task Update_PassesThePostedVersionToTheService()
+    {
+        _lists.GetByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(Summary());
+        _lists.UpdateAsync(ListId, "KS4 updates", Arg.Any<string?>(), "admin-sub", Arg.Any<NameCollection>(), 42u, Arg.Any<CancellationToken>())
+            .Returns(MailingListUpdateResult.Saved);
+
+        await Build().Update(
+            "ks4", new MailingListFormViewModel { Key = "ks4", Name = "KS4 updates", Version = 42u }, CancellationToken.None);
+
+        await _lists.Received(1).UpdateAsync(
+            ListId, "KS4 updates", Arg.Any<string?>(), "admin-sub", Arg.Any<NameCollection>(), 42u, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Update_WhenTheListChangedMeanwhile_ShowsTheBanner_AndRedirectsToTheList()
+    {
+        _lists.GetByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(Summary());
+        _lists.UpdateAsync(ListId, "KS4 updates", Arg.Any<string?>(), "admin-sub", Arg.Any<NameCollection>(), 42u, Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<MailingListUpdateResult>(new ConcurrencyConflictException()));
+        var controller = Build();
+
+        var result = await controller.Update(
+            "ks4", new MailingListFormViewModel { Key = "ks4", Name = "KS4 updates", Version = 42u }, CancellationToken.None);
+
+        Assert.Equal("/admin/notifications/lists/ks4", Assert.IsType<RedirectResult>(result).Url);
+        Assert.Equal(AdminConcurrency.Message, controller.TempData["MailingListsResult"]);
+    }
+
+    [Fact]
+    public async Task Edit_Get_CarriesTheVersionFromTheSummary()
+    {
+        _lists.GetByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(Summary() with { Version = 17 });
+
+        var result = await Build().Edit("ks4", CancellationToken.None);
+
+        Assert.Equal(17u, Assert.IsType<MailingListFormViewModel>(Assert.IsType<ViewResult>(result).Model).Version);
+    }
+
+    [Fact]
     public async Task Update_SameKeyInADifferentCase_IsNotAChange()
     {
         _lists.GetByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(Summary());

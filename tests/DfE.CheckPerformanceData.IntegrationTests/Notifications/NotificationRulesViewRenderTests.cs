@@ -154,6 +154,26 @@ public sealed class NotificationRulesViewRenderTests
             Rules = new AdminListPage<NotificationRuleView>(rules, rules.Length, 1, 20)
         });
 
+    // Turn on or off, and delete, post the rule's version so a change made meanwhile is refused.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Index_TurnOnOffAndDeleteForms_PostTheRuleVersion(bool enabled)
+    {
+        var html = await RenderAsync(Rule("Version rule", enabled, NotificationRuleProblem.None) with { Version = 23 });
+
+        Assert.Equal(2, System.Text.RegularExpressions.Regex.Matches(
+            html, "<input type=\"hidden\" name=\"version\" value=\"23\" />").Count);
+    }
+
+    [Fact]
+    public async Task Edit_PostsTheRuleVersion()
+    {
+        var html = await RenderFormAsync(new NotificationRuleFormModel { Name = "X", Version = 23 });
+
+        Assert.Contains("<input type=\"hidden\" name=\"Version\" value=\"23\" />", html);
+    }
+
     [Fact]
     public async Task Index_WithMoreThanOnePage_ShowsAPager()
     {

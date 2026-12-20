@@ -143,6 +143,53 @@ public sealed class MailingListAdminViewRenderTests
             html);
     }
 
+    // Each form that changes a list posts the version the page loaded at, so a change made by
+    // somebody else in between is refused instead of overwritten.
+    [Fact]
+    public async Task Close_PostsTheListVersion()
+    {
+        var html = await RenderAsync("Close", new MailingListCloseViewModel
+        {
+            Key = "ks4", Name = "KS4 updates", TotalMembers = 3, Version = 17
+        });
+
+        Assert.Contains("<input type=\"hidden\" name=\"version\" value=\"17\" />", html);
+    }
+
+    [Fact]
+    public async Task Delete_PostsTheListVersion()
+    {
+        var html = await RenderAsync("Delete", new MailingListDeleteViewModel
+        {
+            Key = "ks4", Name = "KS4 updates", TotalMembers = 3, Version = 17
+        });
+
+        Assert.Contains("<input type=\"hidden\" name=\"version\" value=\"17\" />", html);
+    }
+
+    [Fact]
+    public async Task Detail_OfAClosedList_ReopenPostsTheListVersion()
+    {
+        var model = DetailModel() with { Summary = Summary(isActive: false) with { Version = 17 } };
+
+        var html = await RenderAsync("Detail", model);
+
+        var form = html.IndexOf("/admin/notifications/lists/ks4/reopen", StringComparison.Ordinal);
+        Assert.True(form >= 0, "The reopen form was not rendered.");
+        Assert.Contains("name=\"version\" value=\"17\"", html[form..]);
+    }
+
+    [Fact]
+    public async Task Edit_PostsTheListVersion()
+    {
+        var html = await RenderAsync("Edit", new MailingListFormViewModel
+        {
+            IsNew = false, Key = "ks4", Name = "KS4 updates", Version = 17
+        });
+
+        Assert.Contains("<input type=\"hidden\" name=\"Version\" value=\"17\" />", html);
+    }
+
     [Fact]
     public async Task Delete_ExplainsWhatDeletingDoes_AndPostsToTheDeletePath()
     {

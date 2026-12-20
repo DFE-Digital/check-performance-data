@@ -364,6 +364,91 @@ public sealed partial class NotificationRulesControllerTests
     }
 
     [Fact]
+    public async Task Enable_PassesThePostedVersionToTheService()
+    {
+        _rules.GetAsync(RuleId, Arg.Any<CancellationToken>()).Returns(View(enabled: false));
+        _rules.SetEnabledAsync(RuleId, true, "admin-sub", 42u, Arg.Any<CancellationToken>())
+            .Returns(new NotificationRuleSaveResult { Id = RuleId });
+
+        await Build().Enable(RuleId, 42u, CancellationToken.None);
+
+        await _rules.Received(1).SetEnabledAsync(RuleId, true, "admin-sub", 42u, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Disable_PassesThePostedVersionToTheService()
+    {
+        _rules.GetAsync(RuleId, Arg.Any<CancellationToken>()).Returns(View());
+
+        await Build().Disable(RuleId, 42u, CancellationToken.None);
+
+        await _rules.Received(1).SetEnabledAsync(RuleId, false, "admin-sub", 42u, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Delete_PassesThePostedVersionToTheService()
+    {
+        _rules.GetAsync(RuleId, Arg.Any<CancellationToken>()).Returns(View());
+
+        await Build().Delete(RuleId, 42u, CancellationToken.None);
+
+        await _rules.Received(1).DeleteAsync(RuleId, 42u, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Edit_Post_PassesThePostedVersionToTheService()
+    {
+        _rules.UpdateAsync(RuleId, Arg.Any<NotificationRuleInput>(), "admin-sub", 42u, Arg.Any<CancellationToken>())
+            .Returns(new NotificationRuleSaveResult { Id = RuleId });
+
+        await Build().Edit(RuleId, new NotificationRuleFormModel { Name = "X", Version = 42u }, CancellationToken.None);
+
+        await _rules.Received(1).UpdateAsync(
+            RuleId, Arg.Any<NotificationRuleInput>(), "admin-sub", 42u, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Edit_Post_WhenTheRuleChangedMeanwhile_ShowsTheErrorBanner_AndRedirects()
+    {
+        _rules.UpdateAsync(RuleId, Arg.Any<NotificationRuleInput>(), "admin-sub", 42u, Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<NotificationRuleSaveResult>(new ConcurrencyConflictException()));
+        var controller = Build();
+
+        var result = await controller.Edit(RuleId, new NotificationRuleFormModel { Name = "X", Version = 42u }, CancellationToken.None);
+
+        Assert.Equal("/admin/notifications/rules", Assert.IsType<RedirectResult>(result).Url);
+        Assert.Equal(AdminConcurrency.Message, controller.TempData["NotificationRulesError"]);
+    }
+
+    [Fact]
+    public async Task Enable_WhenTheRuleChangedMeanwhile_ShowsTheErrorBanner_AndRedirects()
+    {
+        _rules.GetAsync(RuleId, Arg.Any<CancellationToken>()).Returns(View(enabled: false));
+        _rules.SetEnabledAsync(RuleId, true, "admin-sub", 42u, Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<NotificationRuleSaveResult>(new ConcurrencyConflictException()));
+        var controller = Build();
+
+        var result = await controller.Enable(RuleId, 42u, CancellationToken.None);
+
+        Assert.Equal("/admin/notifications/rules", Assert.IsType<RedirectResult>(result).Url);
+        Assert.Equal(AdminConcurrency.Message, controller.TempData["NotificationRulesError"]);
+    }
+
+    [Fact]
+    public async Task Delete_WhenTheRuleChangedMeanwhile_ShowsTheErrorBanner_AndRedirects()
+    {
+        _rules.GetAsync(RuleId, Arg.Any<CancellationToken>()).Returns(View());
+        _rules.DeleteAsync(RuleId, 42u, Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<bool>(new ConcurrencyConflictException()));
+        var controller = Build();
+
+        var result = await controller.Delete(RuleId, 42u, CancellationToken.None);
+
+        Assert.Equal("/admin/notifications/rules", Assert.IsType<RedirectResult>(result).Url);
+        Assert.Equal(AdminConcurrency.Message, controller.TempData["NotificationRulesError"]);
+    }
+
+    [Fact]
     public async Task Enable_Success_RedirectsWithTheResultBanner_AndNoErrorBanner()
     {
         _rules.GetAsync(RuleId, Arg.Any<CancellationToken>()).Returns(View(enabled: false));

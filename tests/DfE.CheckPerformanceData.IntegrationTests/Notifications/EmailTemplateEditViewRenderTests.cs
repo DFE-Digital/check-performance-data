@@ -55,6 +55,22 @@ public sealed class EmailTemplateEditViewRenderTests
         return html;
     }
 
+    // The name and description form posts the template's row version, so a rename made by someone
+    // else in between is refused rather than overwritten.
+    [Fact]
+    public async Task TheDetailsForm_PostsTheTemplateVersion()
+    {
+        var html = await RazorPartialRenderer.RenderAsync(
+            "/Views/EmailTemplatesAdmin/Details.cshtml",
+            new EmailTemplateDetailsViewModel
+            {
+                Id = Guid.NewGuid(), Name = "Page published", Key = "page-published",
+                TriggerLabel = "A page is published", Version = 19
+            });
+
+        Assert.Contains("<input type=\"hidden\" name=\"version\" value=\"19\" />", html);
+    }
+
     // The form posts back the revision it showed, so a save from a stale page can be refused.
     [Fact]
     public async Task TheFormCarriesTheRevisionOfTheWordsItShows()

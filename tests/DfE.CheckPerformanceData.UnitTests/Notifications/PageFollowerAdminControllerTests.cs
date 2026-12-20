@@ -366,6 +366,32 @@ public sealed class PageFollowerAdminControllerTests
     }
 
     [Fact]
+    public async Task ListName_PassesThePostedVersionToTheService()
+    {
+        var controller = Build();
+        _service.SetPageListNameAsync(PageId, "Newsletter", "admin-sub", 42u, Arg.Any<CancellationToken>())
+            .Returns(PageListNameResult.Saved);
+
+        await controller.ListName(PageId, "Newsletter", null, 42u, CancellationToken.None);
+
+        await _service.Received(1).SetPageListNameAsync(PageId, "Newsletter", "admin-sub", 42u, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task ListName_WhenTheListChangedMeanwhile_ShowsTheBanner_AndRedirectsBack()
+    {
+        var controller = Build();
+        _service.SetPageListNameAsync(PageId, "Newsletter", "admin-sub", 42u, Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<PageListNameResult>(new ConcurrencyConflictException()));
+        var back = $"/admin/pages/{PageId}/edit#subscribers";
+
+        var result = await controller.ListName(PageId, "Newsletter", back, 42u, CancellationToken.None);
+
+        Assert.Equal(back, Assert.IsType<LocalRedirectResult>(result).Url);
+        Assert.Equal(AdminConcurrency.Message, _tempData[PageFollowerAdminController.ErrorKey]);
+    }
+
+    [Fact]
     public async Task ListName_Cleared_SaysTheDefaultIsBack()
     {
         var controller = Build();

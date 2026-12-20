@@ -209,4 +209,33 @@ public sealed class NotificationBacklogHealthCheckTests(PostgresFixture fixture)
             lock (_warnings) _warnings.Add(formatter(state, exception));
         }
     }
+    // The health check service writes its own Warning on every probe of a Degraded check, outside
+    // the throttle above. The worker drops that one event for this check, and keeps every other.
+    private static Serilog.Events.LogEvent FrameworkEvent(string source, string checkName, Serilog.Events.LogEventLevel level) =>
+        new(DateTimeOffset.UtcNow, level, null,
+            new Serilog.Events.MessageTemplate("Health check {HealthCheckName} completed", []),
+            [
+                new Serilog.Events.LogEventProperty("SourceContext", new Serilog.Events.ScalarValue(source)),
+                new Serilog.Events.LogEventProperty("HealthCheckName", new Serilog.Events.ScalarValue(checkName))
+            ]);
+
+    private const string FrameworkSource = "Microsoft.Extensions.Diagnostics.HealthChecks.DefaultHealthCheckService";
+
+    [Fact]
+    public void TheFrameworksPerProbeWarning_ForThisCheck_IsFilteredOut()
+    {
+        var logEvent = FrameworkEvent(FrameworkSource, "notification-backlog", Serilog.Events.LogEventLevel.Warning);
+
+        Assert.True(NotificationBacklogHealthCheck.IsFrameworkProbeWarning(logEvent));
+    }
+
+    [Theory]
+    [InlineData(FrameworkSource, "queue", Serilog.Events.LogEventLevel.Warning)]
+    [InlineData(FrameworkSource, "notification-backlog", Serilog.Events.LogEventLevel.Error)]
+    [InlineData(FrameworkSource, "notification-backlog", Serilog.Events.LogEventLevel.Information)]
+    [InlineData("Some.Other.Source", "notification-backlog", Serilog.Events.LogEventLevel.Warning)]
+    public void EveryOtherEvent_IsKept(string source, string checkName, Serilog.Events.LogEventLevel level)
+    {
+        Assert.False(NotificationBacklogHealthCheck.IsFrameworkProbeWarning(FrameworkEvent(source, checkName, level)));
+    }
 }

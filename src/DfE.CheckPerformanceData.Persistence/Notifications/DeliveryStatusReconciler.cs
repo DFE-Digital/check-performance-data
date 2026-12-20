@@ -81,7 +81,7 @@ public sealed class DeliveryStatusReconciler(
 
                 try
                 {
-                    var outcome = await ReconcileSendAsync(send.SendId, nowUtc, cancellationToken);
+                    var outcome = await ReconcileSendAsync(send.SendId, nowUtc, passStarted, cancellationToken);
                     recorded += outcome.Recorded;
                     suppressed += outcome.Suppressed;
                     requeued += outcome.Requeued;
@@ -114,7 +114,9 @@ public sealed class DeliveryStatusReconciler(
             if (!behind) break;
         }
 
-        if (behind)
+        // A last batch that is exactly full is not a backlog by itself: warn only when one more
+        // send is due that this pass did not take.
+        if (behind && await AnyDueSendAsync(PassNow(nowUtc, passStarted), cancellationToken))
         {
             // Every batch came back full, so more sends are due than a pass examines. Statuses,
             // and the suppressions they cause, arrive late until the backlog clears.
@@ -212,6 +214,12 @@ public sealed class DeliveryStatusReconciler(
                 """)
             .ToListAsync(cancellationToken);
     }
+
+    private Task<bool> AnyDueSendAsync(DateTime nowUtc, CancellationToken cancellationToken) =>
+        dbContext.NotificationSends.AnyAsync(
+            s => s.DeliveryReconciledAtUtc == null
+                && (s.DeliveryNextCheckAtUtc == null || s.DeliveryNextCheckAtUtc <= nowUtc),
+            cancellationToken);
 
     // ── Email log ───────────────────────────────────────────────────────────
 
@@ -339,7 +347,7 @@ public sealed class DeliveryStatusReconciler(
     // ── Per-send reconciliation ─────────────────────────────────────────────
 
     private async Task<SendOutcome> ReconcileSendAsync(
-        Guid sendId, DateTime nowUtc, CancellationToken cancellationToken)
+        Guid sendId, DateTime nowUtc, long passStarted, CancellationToken cancellationToken)
     {
         var outstanding = await dbContext.NotificationSendRecipients
             .Where(r => r.NotificationSendId == sendId && r.Status == "Sent"
@@ -382,6 +390,11 @@ public sealed class DeliveryStatusReconciler(
 
             while (calls < maxPages)
             {
+                // A send with many pages can outlast the lease its claim set, so the lease is
+                // renewed before each page and no other replica takes the send meanwhile.
+                await RenewLeasesAsync(
+                    [new ClaimedSendRow { SendId = sendId }], PassNow(nowUtc, passStarted), cancellationToken);
+
                 var page = await statusClient.GetEmailStatusesByReferenceAsync(
                     sendId.ToString(), olderThanId, cancellationToken);
                 calls++;

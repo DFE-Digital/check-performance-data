@@ -7,6 +7,7 @@ using DfE.CheckPerformanceData.IntegrationTests.Fixtures;
 using DfE.CheckPerformanceData.Persistence.Entities;
 using DfE.CheckPerformanceData.Persistence.Notifications;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 
@@ -166,6 +167,10 @@ public sealed class DeliveryStatusReconcilerTests(PostgresFixture fixture) : IAs
         public readonly Dictionary<string, List<NotifyMessageStatus>> Statuses = new();
         public readonly ConcurrentQueue<(string Reference, string? OlderThanId)> Calls = new();
         public TimeSpan Delay { get; set; } = TimeSpan.Zero;
+        private int _answered;
+
+        /// <summary>Runs before each page is answered, with the number of the call (from 1).</summary>
+        public Func<int, Task>? BeforeAnswer { get; set; }
         private readonly ConcurrentDictionary<string, Exception> _throwFor = new();
 
         public void ThrowFor(string reference, Exception ex) => _throwFor[reference] = ex;
@@ -174,6 +179,7 @@ public sealed class DeliveryStatusReconcilerTests(PostgresFixture fixture) : IAs
             string reference, string? olderThanId, CancellationToken cancellationToken = default)
         {
             Calls.Enqueue((reference, olderThanId));
+            if (BeforeAnswer is not null) await BeforeAnswer(Interlocked.Increment(ref _answered));
 
             if (Delay > TimeSpan.Zero) await Task.Delay(Delay, cancellationToken);
 
@@ -193,6 +199,112 @@ public sealed class DeliveryStatusReconcilerTests(PostgresFixture fixture) : IAs
             var hasMore = page.Count == 250 && startIndex + 250 < all.Count;
             return new NotifyStatusPage(page, hasMore);
         }
+    }
+
+    // ── Operational limits ──────────────────────────────────────────────
+
+    // A clock whose elapsed time the test moves by hand, so a pass can "run long" without sleeping.
+    private sealed class StepClock : TimeProvider
+    {
+        private long _ticks;
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+        public override long GetTimestamp() => _ticks;
+        public void Advance(TimeSpan by) => _ticks += by.Ticks;
+    }
+
+    // A long send can outlast the lease its claim set. The send being reconciled renews its own
+    // lease before each page, so another replica does not take it while it is being paged.
+    [Fact]
+    public async Task Reconcile_RenewsTheLeaseOfTheSendItIsPaging()
+    {
+        var now = DateTime.UtcNow;
+        var clock = new StepClock();
+        await using var ctx = fixture.CreateContext();
+        var (sendId, recipients) = await SeedBulkSendAsync(ctx, 600, now.AddHours(-1));
+        var client = new RecordingStatusClient();
+        client.Statuses[sendId.ToString()] = recipients
+            .Select(r => new NotifyMessageStatus(r.MessageId, NotifyDeliveryStatus.Delivered, now)).ToList();
+        DateTime? leaseOnSecondPage = null;
+        client.BeforeAnswer = async call =>
+        {
+            if (call == 1) clock.Advance(TimeSpan.FromMinutes(8));
+            if (call == 2)
+            {
+                await using var read = fixture.CreateContext();
+                leaseOnSecondPage = await read.NotificationSends.Where(s => s.Id == sendId)
+                    .Select(s => s.DeliveryNextCheckAtUtc).SingleAsync();
+            }
+        };
+
+        await new DeliveryStatusReconciler(ctx, client, _currentUser, NullLogger<DeliveryStatusReconciler>.Instance, clock)
+            .ReconcileDueAsync(now);
+
+        // The claim leased it until about now + 10 minutes. After 8 minutes of paging, the renewed
+        // lease runs to about now + 18 minutes.
+        Assert.NotNull(leaseOnSecondPage);
+        Assert.True(leaseOnSecondPage > now.AddMinutes(15), $"The lease was {leaseOnSecondPage:O}.");
+    }
+
+    private async Task SeedDueHeldSendsAsync(int count)
+    {
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        var subscriberId = await SeedSubscriberAsync(ctx);
+        for (var i = 0; i < count; i++)
+        {
+            var sendId = Guid.NewGuid();
+            _sendIds.Add(sendId);
+            ctx.NotificationSends.Add(new NotificationSend
+            {
+                Id = sendId, Kind = "PageChanged", PageNodeId = _pageId, Subject = "Held send",
+                CreatedAtUtc = now.AddHours(-2).AddSeconds(i), RecipientCount = 1
+            });
+            ctx.NotificationSendRecipients.Add(new NotificationSendRecipient
+            {
+                Id = Guid.NewGuid(), NotificationSendId = sendId, SubscriberId = subscriberId,
+                Status = "Pending", CreatedAtUtc = now.AddHours(-2)
+            });
+        }
+        await ctx.SaveChangesAsync();
+    }
+
+    private sealed class CapturingLogger : ILogger<DeliveryStatusReconciler>
+    {
+        public List<string> Warnings { get; } = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            if (logLevel == LogLevel.Warning) Warnings.Add(formatter(state, exception));
+        }
+    }
+
+    // A pass examines at most 100 sends. Exactly 100 due sends is a full pass, not a backlog.
+    [Fact]
+    public async Task Reconcile_ExactlyAFullPassOfDueSends_DoesNotWarnThatItIsBehind()
+    {
+        await SeedDueHeldSendsAsync(100);
+        var logger = new CapturingLogger();
+        await using var ctx = fixture.CreateContext();
+
+        await new DeliveryStatusReconciler(ctx, new RecordingStatusClient(), _currentUser, logger)
+            .ReconcileDueAsync(DateTime.UtcNow);
+
+        Assert.DoesNotContain(logger.Warnings, w => w.Contains("is behind", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Reconcile_MoreDueSendsThanAPassExamines_WarnsThatItIsBehind()
+    {
+        await SeedDueHeldSendsAsync(101);
+        var logger = new CapturingLogger();
+        await using var ctx = fixture.CreateContext();
+
+        await new DeliveryStatusReconciler(ctx, new RecordingStatusClient(), _currentUser, logger)
+            .ReconcileDueAsync(DateTime.UtcNow);
+
+        Assert.Contains(logger.Warnings, w => w.Contains("is behind", StringComparison.Ordinal));
     }
 
     // ── Call volume ──────────────────────────────────────────────────────

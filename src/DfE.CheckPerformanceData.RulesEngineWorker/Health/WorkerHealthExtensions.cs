@@ -31,7 +31,7 @@ public static class WorkerHealthExtensions
             // Degraded, never Unhealthy, even when the check itself throws: a held, paused or
             // slow outbox must not take the worker out of service. Degraded still answers 200.
             .AddCheck<NotificationBacklogHealthCheck>(
-                "notification-backlog", failureStatus: HealthStatus.Degraded, tags: new[] { ReadyTag });
+                NotificationBacklogHealthCheck.CheckName, failureStatus: HealthStatus.Degraded, tags: new[] { ReadyTag });
         services.AddSingleton<NotificationBacklogWarnings>();
 
         return services;

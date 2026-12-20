@@ -30,6 +30,25 @@ public sealed class NotificationBacklogHealthCheck(
     /// <summary>How long an email can wait before the outbox counts as stalled.</summary>
     public static readonly TimeSpan StalledAfter = TimeSpan.FromMinutes(30);
 
+    /// <summary>The name this check is registered under.</summary>
+    public const string CheckName = "notification-backlog";
+
+    private const string FrameworkSource =
+        "Microsoft.Extensions.Diagnostics.HealthChecks.DefaultHealthCheckService";
+
+    /// <summary>
+    /// True for the Warning the framework writes each time it probes this check and finds it
+    /// Degraded. A held outbox is Degraded on every probe, so those warnings come every few seconds,
+    /// outside the throttle above. The worker's log setup drops them; the throttled warning from
+    /// the check itself stays.
+    /// </summary>
+    public static bool IsFrameworkProbeWarning(Serilog.Events.LogEvent logEvent) =>
+        logEvent.Level == Serilog.Events.LogEventLevel.Warning
+        && logEvent.Properties.TryGetValue("SourceContext", out var source)
+        && source is Serilog.Events.ScalarValue { Value: FrameworkSource }
+        && logEvent.Properties.TryGetValue("HealthCheckName", out var name)
+        && name is Serilog.Events.ScalarValue { Value: CheckName };
+
     public async Task<HealthCheckResult> CheckHealthAsync(
         HealthCheckContext context, CancellationToken cancellationToken = default)
     {

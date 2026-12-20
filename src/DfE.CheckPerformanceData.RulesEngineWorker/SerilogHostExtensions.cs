@@ -24,6 +24,8 @@ public static class SerilogHostExtensions
                 .ReadFrom.Configuration(context.Configuration)
                 .ReadFrom.Services(services)
                 .Enrich.FromLogContext()
+                // A held outbox is Degraded on every probe, and the framework logs each one.
+                .Filter.ByExcluding(Health.NotificationBacklogHealthCheck.IsFrameworkProbeWarning)
                 .WriteTo.Console(isDevelopment
                     ? new ExpressionTemplate(
                         "[{@t:HH:mm:ss} {@l:u3}] {SourceContext}\n  {@m}\n{@x}",

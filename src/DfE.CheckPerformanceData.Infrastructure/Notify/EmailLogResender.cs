@@ -153,7 +153,24 @@ public sealed class EmailLogResender(
         // row, so "Retry failed" asks Notify first.
         if (attempt.Outcome == EmailLogOutcome.Sent && attempt.NotifyMessageId is { } messageId)
         {
-            await TryRecordAsync(entry, () => guard.RecordResentAsync(entry, messageId, CancellationToken.None));
+            await TryRecordAsync(entry, async () =>
+            {
+                // False means no Failed row took the email over (the reference is not a send id, or
+                // the row is not Failed any more). Said in the log, so a later duplicate can be traced.
+                if (!await guard.RecordResentAsync(entry, messageId, CancellationToken.None))
+                {
+                    if (Guid.TryParse(entry.ClientReference, out var sendId))
+                    {
+                        _logger.LogWarning(
+                            "Email log entry {EntryId} was resent, but no failed row of send {SendId} took it over",
+                            entry.Id, sendId);
+                    }
+                    else
+                    {
+                        _logger.LogDebug("Email log entry {EntryId} was resent and belongs to no send", entry.Id);
+                    }
+                }
+            });
         }
         else if (attempt.Outcome == EmailLogOutcome.Failed && attempt.MayHaveGone)
         {
@@ -162,6 +179,10 @@ public sealed class EmailLogResender(
 
         return EmailLogResendResult.From(attempt);
     }
+
+    // The send an entry came from, for the log: its client reference when that is a send id.
+    private static string SendIdOf(EmailLogEntryView entry) =>
+        Guid.TryParse(entry.ClientReference, out var sendId) ? sendId.ToString() : "none";
 
     private async Task TryRecordAsync(EmailLogEntryView entry, Func<Task> record)
     {
@@ -172,8 +193,8 @@ public sealed class EmailLogResender(
         catch (Exception ex)
         {
             _logger.LogWarning(
-                "Email log entry {EntryId} was resent, but its outcome could not be recorded: {ExceptionType}",
-                entry.Id, ex.GetType().Name);
+                "Email log entry {EntryId} (send {SendId}) was resent, but its outcome could not be recorded: {ExceptionType}",
+                entry.Id, SendIdOf(entry), ex.GetType().Name);
         }
     }
 

@@ -1,6 +1,7 @@
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Application.Notify;
 using DfE.CheckPerformanceData.Infrastructure.Notify;
+using Microsoft.Extensions.Logging;
 using NSubstitute;
 
 namespace DfE.CheckPerformanceData.UnitTests.Notify;
@@ -504,6 +505,60 @@ public sealed class EmailLogResenderTests
         var result = await _sut.ResendAsync(entry.Id, ResentBy);
 
         Assert.Equal(EmailLogResendStatus.Failed, result.Status);
+    }
+
+    // A resend that went but did not take over the send's failed row can be sent again by "Retry
+    // failed". The log names the entry and the send, with no address or token, so it can be traced.
+    private sealed class CapturingLogger : ILogger<EmailLogResender>
+    {
+        public List<(LogLevel Level, string Message)> Lines { get; } = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter) => Lines.Add((logLevel, formatter(state, exception)));
+    }
+
+    private (EmailLogResender Sut, CapturingLogger Logger) SutWithLogger()
+    {
+        var logger = new CapturingLogger();
+        return (new EmailLogResender(_log, _mailer, _journey, _guard, _links, logger), logger);
+    }
+
+    [Fact]
+    public async Task WhenNoFailedRowTakesTheResendOver_AWarningNamesTheEntryAndTheSend()
+    {
+        var entry = StoredGeneric() with { ClientReference = "0b1c2d3e-0000-4000-8000-000000000001" };
+        _log.GetAsync(entry.Id, Arg.Any<CancellationToken>()).Returns(entry);
+        MailerReturns(new NotifySendOutcome { Succeeded = true, MessageId = "new-message" });
+        _guard.RecordResentAsync(entry, "new-message", Arg.Any<CancellationToken>()).Returns(false);
+        var (sut, logger) = SutWithLogger();
+
+        var result = await sut.ResendAsync(entry.Id, ResentBy);
+
+        Assert.Equal(EmailLogResendStatus.Sent, result.Status);
+        var warning = Assert.Single(logger.Lines, l => l.Level == LogLevel.Warning);
+        Assert.Contains(entry.Id.ToString(), warning.Message);
+        Assert.Contains("0b1c2d3e-0000-4000-8000-000000000001", warning.Message);
+        Assert.DoesNotContain("alice@example.org", warning.Message);
+    }
+
+    [Fact]
+    public async Task WhenTheTakeOverThrows_AWarningNamesTheEntryAndTheSend_AndTheResultIsStillSent()
+    {
+        var entry = StoredGeneric() with { ClientReference = "0b1c2d3e-0000-4000-8000-000000000002" };
+        _log.GetAsync(entry.Id, Arg.Any<CancellationToken>()).Returns(entry);
+        MailerReturns(new NotifySendOutcome { Succeeded = true, MessageId = "new-message" });
+        _guard.RecordResentAsync(entry, "new-message", Arg.Any<CancellationToken>())
+            .Returns<bool>(_ => throw new InvalidOperationException("database down for alice@example.org"));
+        var (sut, logger) = SutWithLogger();
+
+        var result = await sut.ResendAsync(entry.Id, ResentBy);
+
+        Assert.Equal(EmailLogResendStatus.Sent, result.Status);
+        var warning = Assert.Single(logger.Lines, l => l.Level == LogLevel.Warning);
+        Assert.Contains(entry.Id.ToString(), warning.Message);
+        Assert.Contains("0b1c2d3e-0000-4000-8000-000000000002", warning.Message);
+        Assert.DoesNotContain("alice@example.org", warning.Message);
     }
 
     // --- Fresh links: the log keeps no live token ---

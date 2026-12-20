@@ -534,6 +534,9 @@ public sealed class DeliveryStatusReconciler(
                             .SetProperty(r => r.Status, "Pending")
                             .SetProperty(r => r.NotifyMessageId, (string?)null)
                             .SetProperty(r => r.NextAttemptAtUtc, nowUtc.Add(delay))
+                            // A re-queue is a fresh run of attempts; an old stamp would put it straight
+                            // on the long back-off, or park it.
+                            .SetProperty(r => r.FirstFailedAtUtc, (DateTime?)null)
                             .SetProperty(r => r.LastError,
                                 $"Notify reported a technical failure for message {notifyMessageId}; re-queued."),
                             cancellationToken);

@@ -333,7 +333,16 @@ public sealed class NotificationOutboxJob(
                     return RowResult.Done;
                 }
 
-                if (lastCheck)
+                // The time budget alone ran out, which includes time with sending switched off. Notify
+                // still holds what it was sent in the last seven days, so its "not found" is true:
+                // the row is sent as a fresh attempt. At the attempt ceiling, or once the first
+                // failure is older than Notify keeps an email, the answer proves nothing, so the row
+                // is failed and never sent again.
+                if (lastCheck && !recipient.AtCeiling && !recipient.PastNotifyRetention)
+                {
+                    recipient = recipient with { FirstFailedAtUtc = null, TimeBudgetSpent = false };
+                }
+                else if (lastCheck)
                 {
                     await outbox.MarkFailedAsync(recipient,
                         recipient.AtCeiling

@@ -3255,8 +3255,35 @@ public sealed partial class NotificationOutboxJobTests(PostgresFixture fixture) 
         Assert.Equal(now.AddHours(-71), row.FirstFailedAtUtc!.Value, TimeSpan.FromSeconds(1));
     }
 
-    // An earlier attempt may have gone, but too long ago to trust a "not found" from Notify for
-    // ever. Past the budget the row is looked up once more and never sent again.
+    // The budget counts time with sending switched off too. When the lookup then says Notify does
+    // not have the email, and Notify has not yet forgotten it, the row is sent as a fresh attempt
+    // rather than failed without a single new try.
+    [Fact]
+    public async Task ARowPastItsTimeBudgetButInsideNotifysRetention_IsSentAgain_WhenNotifyDoesNotHaveIt()
+    {
+        var sendId = await SeedSendAsync(watchers: 1);
+        var clock = new SteppableTimeProvider(DateTimeOffset.UtcNow);
+        await using (var ctx = fixture.CreateContext())
+        {
+            await ctx.NotificationSendRecipients.Where(r => r.NotificationSendId == sendId)
+                .ExecuteUpdateAsync(set => set
+                    .SetProperty(r => r.UnconfirmedClientReference, sendId.ToString())
+                    .SetProperty(r => r.FirstFailedAtUtc, clock.GetUtcNow().UtcDateTime.AddHours(-96)));
+        }
+        await using var services = BuildServices(clock: clock);
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        await _lookup.ReceivedWithAnyArgs(1).FindAcceptedAsync(default!, default!, default);
+        await MailerReceivedAsync(1);
+        var row = await RowAsync(sendId);
+        Assert.Equal("Sent", row.Status);
+        Assert.Null(row.FirstFailedAtUtc);
+    }
+
+    // An earlier attempt may have gone, but so long ago (past the seven days Notify keeps an
+    // email) that a "not found" cannot be trusted. The row is looked up once more and never sent
+    // again.
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

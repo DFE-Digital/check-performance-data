@@ -266,6 +266,22 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         Assert.Equal("SendCancelled", row.SkipReason);
     }
 
+    // The stamp starts the 72-hour budget for a row that got no clear answer. Once the email is
+    // sent the budget has done its work, so a later re-queue must not start from an old stamp.
+    [Fact]
+    public async Task MarkSent_ClearsTheTimeBudgetStamp()
+    {
+        await using var ctx = fixture.CreateContext();
+        var (sut, claimed, _) = await ClaimOneAsync(ctx, TimeProvider.System);
+        await ctx.NotificationSendRecipients.Where(r => r.Id == claimed.RecipientId)
+            .ExecuteUpdateAsync(set => set.SetProperty(r => r.FirstFailedAtUtc, DateTime.UtcNow.AddHours(-30)));
+
+        await sut.MarkSentAsync(claimed, "notify-1", mocked: false);
+
+        await using var verify = Fresh();
+        Assert.Null((await verify.NotificationSendRecipients.SingleAsync(r => r.Id == claimed.RecipientId)).FirstFailedAtUtc);
+    }
+
     [Fact]
     public async Task MarkUnavailable_AfterTheClaimWasLost_ChangesNothing()
     {

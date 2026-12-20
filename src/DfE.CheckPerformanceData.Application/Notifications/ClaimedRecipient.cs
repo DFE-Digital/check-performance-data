@@ -87,4 +87,10 @@ public sealed record ClaimedRecipient
     /// have gone, so the drain asks GOV.UK Notify for the email and never sends it again.
     /// </summary>
     public bool TimeBudgetSpent { get; init; }
+
+    /// <summary>
+    /// True when the first failed attempt is older than GOV.UK Notify keeps an email. A "not
+    /// found" answer is then no proof that the email was never sent.
+    /// </summary>
+    public bool PastNotifyRetention { get; init; }
 }

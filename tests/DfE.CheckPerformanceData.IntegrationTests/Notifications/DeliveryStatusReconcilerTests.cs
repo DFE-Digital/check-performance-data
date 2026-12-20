@@ -844,6 +844,27 @@ public sealed class DeliveryStatusReconcilerTests(PostgresFixture fixture) : IAs
         Assert.Null((await verify.Subscribers.SingleAsync(s => s.Id == subscriberId)).SuppressedAtUtc);
     }
 
+    // A re-queue starts a fresh run of attempts, so an old time budget stamp does not carry over.
+    [Fact]
+    public async Task Reconcile_TechnicalFailure_RequeuesWithNoTimeBudgetStamp()
+    {
+        var now = DateTime.UtcNow;
+        var client = new RecordingStatusClient();
+        await using var ctx = fixture.CreateContext();
+        var subscriberId = await SeedSubscriberAsync(ctx);
+        var (sendId, messageId) = await SeedSendAsync(ctx, subscriberId, now.AddHours(-1), attempts: 1);
+        await ctx.NotificationSendRecipients.Where(r => r.NotificationSendId == sendId)
+            .ExecuteUpdateAsync(set => set.SetProperty(r => r.FirstFailedAtUtc, now.AddHours(-80)));
+        client.Statuses[sendId.ToString()] = [new NotifyMessageStatus(messageId, NotifyDeliveryStatus.TechnicalFailure, now)];
+
+        await Sut(ctx, client).ReconcileDueAsync(now);
+
+        await using var verify = fixture.CreateContext();
+        var recipient = await verify.NotificationSendRecipients.SingleAsync(r => r.NotificationSendId == sendId);
+        Assert.Equal("Pending", recipient.Status);
+        Assert.Null(recipient.FirstFailedAtUtc);
+    }
+
     [Fact]
     public async Task Reconcile_TechnicalFailureAtTheAttemptCeiling_IsTerminal()
     {

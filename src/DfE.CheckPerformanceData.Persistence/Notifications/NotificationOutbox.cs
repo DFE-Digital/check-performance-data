@@ -52,6 +52,9 @@ public sealed class NotificationOutbox(IPortalDbContext dbContext, TimeProvider?
     // a row resumes.
     internal static readonly TimeSpan TimeBudget = TimeSpan.FromHours(72);
 
+    // How long Notify keeps an email. A "not found" for an attempt older than this proves nothing.
+    internal static readonly TimeSpan NotifyRetention = TimeSpan.FromDays(7);
+
     // How long a row waits after Notify was unavailable: as long as it has already waited since
     // its first failure, so the wait doubles, from one minute up to this cap.
     internal static readonly TimeSpan MaxUnavailableBackOff = TimeSpan.FromMinutes(30);
@@ -252,6 +255,7 @@ public sealed class NotificationOutbox(IPortalDbContext dbContext, TimeProvider?
         if (batchSize <= 0) return new OutboxClaim([], false);
         var now = _clock.GetUtcNow().UtcDateTime;
         var budgetStart = now.Subtract(TimeBudget);
+        var retentionStart = now.Subtract(NotifyRetention);
 
         return await dbContext.ExecuteInTransactionAsync(async () =>
         {
@@ -393,6 +397,7 @@ public sealed class NotificationOutbox(IPortalDbContext dbContext, TimeProvider?
                         r.first_failed_at_utc       AS "FirstFailedAtUtc",
                         r.attempts > {MaxAttempts}  AS "AtCeiling",
                         COALESCE(r.first_failed_at_utc <= {budgetStart}, FALSE) AS "TimeBudgetSpent",
+                        COALESCE(r.first_failed_at_utc <= {retentionStart}, FALSE) AS "PastNotifyRetention",
                         sub.user_sub IS NOT NULL    AS "SignedIn",
                     """))
                 .ToListAsync(cancellationToken);
@@ -419,7 +424,8 @@ public sealed class NotificationOutbox(IPortalDbContext dbContext, TimeProvider?
                     Reclaimed = r.Reclaimed,
                     FirstFailedAtUtc = r.FirstFailedAtUtc,
                     AtCeiling = r.AtCeiling,
-                    TimeBudgetSpent = r.TimeBudgetSpent
+                    TimeBudgetSpent = r.TimeBudgetSpent,
+                    PastNotifyRetention = r.PastNotifyRetention
                 })
                 .ToList();
 
@@ -441,6 +447,9 @@ public sealed class NotificationOutbox(IPortalDbContext dbContext, TimeProvider?
                     .SetProperty(r => r.SentAtUtc, _clock.GetUtcNow().UtcDateTime)
                     .SetProperty(r => r.LastError, (string?)null)
                     .SetProperty(r => r.UnconfirmedClientReference, (string?)null)
+                    // The run of failed attempts ended well, so the time budget starts again if this
+                    // row is re-queued later.
+                    .SetProperty(r => r.FirstFailedAtUtc, (DateTime?)null)
                     .SetProperty(r => r.Mocked, mocked),
                     cancellationToken) > 0;
             if (updated) await ForgetErasedRecipientAsync(recipient, cancellationToken);
@@ -1103,6 +1112,7 @@ public sealed class NotificationOutbox(IPortalDbContext dbContext, TimeProvider?
         public DateTime? FirstFailedAtUtc { get; set; }
         public bool AtCeiling { get; set; }
         public bool TimeBudgetSpent { get; set; }
+        public bool PastNotifyRetention { get; set; }
     }
 
     // Shared with the reconciler's technical-failure re-queue, which needs the same ceiling to

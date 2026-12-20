@@ -125,7 +125,7 @@ public sealed partial class NotificationOutboxJobTests(PostgresFixture fixture) 
         IEmailTemplateService? templates = null, ILogger<NotificationOutboxJob>? logger = null,
         int markSentFailures = 0, NotifyChannel? notifyChannel = null, IEmailLog? emailLog = null,
         TimeProvider? clock = null, bool releaseFails = false, Func<bool>? sendingOn = null, Func<bool>? keyPresent = null,
-        INotificationMailer? mailer = null, bool markSentLost = false, bool revokeFails = false)
+        INotificationMailer? mailer = null, bool markSentLost = false, bool revokeFails = false, int markUnavailableFailures = 0)
     {
         var services = new ServiceCollection();
         if (clock is not null) services.AddSingleton(clock);
@@ -135,8 +135,9 @@ public sealed partial class NotificationOutboxJobTests(PostgresFixture fixture) 
             sp => sp.GetRequiredService<DfE.CheckPerformanceData.Persistence.Contexts.PortalDbContext>());
         services.AddScoped<NotificationOutbox>();
         var failuresLeft = new[] { markSentFailures };
+        var unavailableFailuresLeft = new[] { markUnavailableFailures };
         services.AddScoped<INotificationOutbox>(sp =>
-            new MarkSentFailsOutbox(sp.GetRequiredService<NotificationOutbox>(), failuresLeft, releaseFails, markSentLost));
+            new MarkSentFailsOutbox(sp.GetRequiredService<NotificationOutbox>(), failuresLeft, releaseFails, markSentLost, unavailableFailuresLeft));
         if (templates is null) services.AddScoped<IEmailTemplateService, EmailTemplateService>();
         else services.AddSingleton(templates);
         if (revokeFails)
@@ -2317,6 +2318,77 @@ public sealed partial class NotificationOutboxJobTests(PostgresFixture fixture) 
         Assert.Empty(_mailer.ReceivedCalls());
     }
 
+    // ── An unexpected failure on a row that may already be at Notify ────────
+
+    // A template whose render throws for one recipient must not stall the batch. The row is backed
+    // off with a masked error, and it keeps the send's reference, so its next attempt asks Notify
+    // before it sends.
+    [Fact]
+    public async Task ARenderThatThrowsForOneRecipient_BacksThatRowOff_KeepsTheReference_AndTheOtherIsSent()
+    {
+        var sendId = await SeedSendAsync(watchers: 2);
+        var templates = Substitute.For<IEmailTemplateService>();
+        var calls = 0;
+        templates.RenderVersionByIdAsync(
+                Arg.Any<Guid>(), Arg.Any<IReadOnlyDictionary<string, string?>>(), Arg.Any<CancellationToken>())
+            .Returns(_ => ++calls == 1
+                ? throw new InvalidOperationException($"render failed for {LeakedAddress}")
+                : Task.FromResult<RenderedTemplate?>(new RenderedTemplate { Subject = "s", Body = "b" }));
+        await using var services = BuildServices(templates: templates);
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        var rows = await RowsAsync(sendId);
+        Assert.Single(rows, r => r.Status == "Sent");
+        var backedOff = Assert.Single(rows, r => r.Status == "Pending");
+        Assert.Equal(1, backedOff.Attempts);
+        Assert.NotNull(backedOff.NextAttemptAtUtc);
+        Assert.NotNull(backedOff.LastError);
+        Assert.DoesNotContain(LeakedAddress, backedOff.LastError);
+        Assert.Equal(sendId.ToString(), backedOff.UnconfirmedClientReference);
+    }
+
+    // The mailer timed out, then the write that records it failed once. The catch-all must still
+    // store the reference, or the next pass sends the email again without asking Notify.
+    [Fact]
+    public async Task WhenRecordingAnUnclearSendFails_TheNextPassAsksNotifyInsteadOfSendingAgain()
+    {
+        _mailer.SendRenderedAsync(
+                Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
+                Arg.Any<string?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .ThrowsAsync(new TimeoutException("timed out"));
+        _lookup.FindAcceptedAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(new NotifyAcceptedMessage("notify-found", "delivered"));
+        var sendId = await SeedSendAsync(watchers: 1);
+        await using var services = BuildServices(markUnavailableFailures: 1);
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+        Assert.Equal(sendId.ToString(), (await RowAsync(sendId)).UnconfirmedClientReference);
+        await MakeDueAsync(sendId);
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        await MailerReceivedAsync(1);
+        await _lookup.ReceivedWithAnyArgs(1).FindAcceptedAsync(default!, default!, default);
+        Assert.Equal("Sent", (await RowAsync(sendId)).Status);
+    }
+
+    // A refused key found on a send is a hold, not a row's fault. Giving the row back can fail
+    // too; the outbox is still paused.
+    [Fact]
+    public async Task ARejectedKey_WhenGivingTheRowBackFails_StillHoldsTheOutbox()
+    {
+        var sendId = await SeedSendAsync(watchers: 2);
+        MailerAnswersWith(KeyRejected);
+        var clock = new SteppableTimeProvider(DateTimeOffset.UtcNow);
+        await using var services = BuildServices(clock: clock, releaseFails: true);
+
+        await NotificationOutboxJob.RunOnceAsync(services, CancellationToken.None);
+
+        Assert.True(await IsPausedAsync(clock));
+        await MailerReceivedAsync(1);
+        Assert.Equal(2, (await RowsAsync(sendId)).Count);
+    }
+
     // The loop must outlive a bad pass: the rows are still in the table, and a dead loop would
     // silently stop every notification.
     [Fact]
@@ -3359,7 +3431,7 @@ public sealed partial class NotificationOutboxJobTests(PostgresFixture fixture) 
 
     // Delegates to the real outbox, except that MarkSentAsync throws while failures are left.
     private sealed class MarkSentFailsOutbox(NotificationOutbox inner, int[] failuresLeft, bool releaseFails = false,
-        bool markSentLost = false)
+        bool markSentLost = false, int[]? unavailableFailuresLeft = null)
         : INotificationOutbox
     {
         public Task<Guid?> EnqueuePageChangeAsync(
@@ -3401,7 +3473,9 @@ public sealed partial class NotificationOutboxJobTests(PostgresFixture fixture) 
         public Task<bool> MarkUnavailableAsync(
             ClaimedRecipient recipient, string error, string? clientReference,
             CancellationToken cancellationToken = default) =>
-            inner.MarkUnavailableAsync(recipient, error, clientReference, cancellationToken);
+            unavailableFailuresLeft is { Length: > 0 } && unavailableFailuresLeft[0]-- > 0
+                ? throw new InvalidOperationException($"database unavailable for {LeakedAddress}")
+                : inner.MarkUnavailableAsync(recipient, error, clientReference, cancellationToken);
 
         public Task ReleaseAsync(IReadOnlyList<ClaimedRecipient> recipients, CancellationToken cancellationToken = default) =>
             releaseFails

@@ -362,7 +362,11 @@ public sealed class NotificationOutboxJob(
             logger.LogError(
                 "Unexpected failure sending a notification; it will be retried. {ExceptionType}: {Error}",
                 ex.GetType().Name, SendErrorText.Redact(ex.Message));
-            await outbox.MarkFailedAsync(recipient, ex.Message, retryable: true, cancellationToken: cancellationToken);
+            // Anything that threw may have come after the email reached Notify, so the reference is
+            // stored: a row whose write failed mid-way would otherwise be sent again unasked.
+            await outbox.MarkFailedAsync(
+                recipient, ex.Message, retryable: true,
+                recipient.UnconfirmedClientReference ?? recipient.SendId.ToString(), cancellationToken);
             return RowResult.Done;
         }
     }
@@ -409,7 +413,7 @@ public sealed class NotificationOutboxJob(
         {
             // Not an outage and not this row's fault. The row goes back unchanged, keeping the
             // reference it is asked with, and the drain holds the outbox.
-            await outbox.ReleaseAsync([recipient with { UnconfirmedClientReference = reference }], CancellationToken.None);
+            await ReleaseAsync([recipient with { UnconfirmedClientReference = reference }], outbox, logger);
             return LookupResult.KeyRejected;
         }
         catch (Exception ex)
@@ -663,7 +667,7 @@ public sealed class NotificationOutboxJob(
         // drain holds the outbox.
         if (outcome.KeyRejected)
         {
-            await outbox.ReleaseAsync([recipient], CancellationToken.None);
+            await ReleaseAsync([recipient], outbox, logger);
             return RowResult.KeyRejected;
         }
 

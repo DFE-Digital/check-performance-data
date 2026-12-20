@@ -15,7 +15,10 @@ public static class NotifyServiceRegistration
         !IsProduction(configuration) && configuration.GetValue(SettingKeys.NotifyUseFake, defaultValue: true);
 
     // ASPNETCORE_ENVIRONMENT reaches configuration as "environment" in both hosts
-    // (WebApplication.CreateBuilder), which is what IHostEnvironment reads too.
+    // (WebApplication.CreateBuilder), which is what IHostEnvironment reads too. A missing or blank
+    // value counts as Production, as the host itself does, so a misconfigured live site never
+    // falls back to the fake.
     public static bool IsProduction(IConfiguration configuration) =>
-        string.Equals(configuration[HostDefaults.EnvironmentKey], Environments.Production, StringComparison.OrdinalIgnoreCase);
+        string.IsNullOrWhiteSpace(configuration[HostDefaults.EnvironmentKey])
+        || string.Equals(configuration[HostDefaults.EnvironmentKey], Environments.Production, StringComparison.OrdinalIgnoreCase);
 }

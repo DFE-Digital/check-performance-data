@@ -7,7 +7,7 @@ public sealed class NotifyServiceRegistrationTests
 {
     private static IConfiguration Config(bool? useFake)
     {
-        var values = new Dictionary<string, string?>();
+        var values = new Dictionary<string, string?> { ["environment"] = "Development" };
         if (useFake.HasValue)
             values["Notify:UseFake"] = useFake.Value ? "true" : "false";
 

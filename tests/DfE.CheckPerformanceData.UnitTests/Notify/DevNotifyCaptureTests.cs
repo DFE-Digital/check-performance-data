@@ -183,7 +183,7 @@ public sealed class DevNotifyCaptureTests
 
     private static IConfiguration Config(bool devTools, string? useFake)
     {
-        var values = new Dictionary<string, string?> { ["Dev:ToolsEnabled"] = devTools ? "true" : "false" };
+        var values = new Dictionary<string, string?> { ["environment"] = "Development", ["Dev:ToolsEnabled"] = devTools ? "true" : "false" };
         if (useFake is not null) values["Notify:UseFake"] = useFake;
         return new ConfigurationBuilder().AddInMemoryCollection(values).Build();
     }

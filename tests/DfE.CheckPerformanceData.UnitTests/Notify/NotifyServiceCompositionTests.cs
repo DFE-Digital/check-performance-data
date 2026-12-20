@@ -26,7 +26,7 @@ public sealed class NotifyServiceCompositionTests
 
     private static IConfiguration FakeConfig() =>
         new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?> { ["Notify:UseFake"] = "true" })
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["Notify:UseFake"] = "true", ["environment"] = "Development" })
             .Build();
 
     private static IConfiguration RealConfig(string? apiKey = null) =>

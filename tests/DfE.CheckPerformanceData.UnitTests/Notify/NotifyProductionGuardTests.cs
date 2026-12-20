@@ -46,13 +46,15 @@ public sealed class NotifyProductionGuardTests
     }
 
     [Theory]
-    [InlineData(null, null, true)]
+    [InlineData(null, null, false)]
+    [InlineData("", null, false)]
+    [InlineData("  ", null, false)]
     [InlineData("Development", null, true)]
     [InlineData("Development", "false", false)]
     [InlineData("Production", null, false)]
     [InlineData("production", null, false)]
     [InlineData("Production", "false", false)]
-    public void ShouldUseFake_DefaultsToTheFakeExceptInProduction(string? environment, string? useFake, bool expected) =>
+    public void ShouldUseFake_DefaultsToTheFakeExceptInProductionOrAnUnsetEnvironment(string? environment, string? useFake, bool expected) =>
         Assert.Equal(expected, NotifyServiceRegistration.ShouldUseFake(Config(environment, useFake)));
 
     [Fact]

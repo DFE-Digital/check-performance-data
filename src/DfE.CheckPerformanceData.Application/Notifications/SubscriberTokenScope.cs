@@ -26,8 +26,9 @@ public enum SubscriberTokenScope
 
     /// <summary>
     /// Open the preferences page of a subscriber with no DfE Sign-in account, and stop each page or
-    /// list from it. Appended last for the same reason as <see cref="ConfirmAddress"/>. It does not
-    /// expire and is not single-use, like an unsubscribe link, because it travels in emails too.
+    /// list from it. Appended last for the same reason as <see cref="ConfirmAddress"/>. It is not
+    /// single-use, like an unsubscribe link, because it travels in emails too. It lasts for the link
+    /// lifetime (<c>Notifications:LinkLifetimeMonths</c>).
     /// </summary>
     ManagePreferences,
 

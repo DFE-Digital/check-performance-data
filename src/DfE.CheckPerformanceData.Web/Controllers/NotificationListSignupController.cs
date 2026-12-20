@@ -254,6 +254,11 @@ public sealed class NotificationListSignupController(
         var outcome = await openSignup.RequestAsync(
             email ?? string.Empty, listKey, ClientKey(), names, cancellationToken, from);
 
+        // The rate-limited answer is not the same as the normal one: it shows the form again with a
+        // message, and the normal one redirects. We accept that. The limit depends on the client and
+        // the address, not on whether the address is on a list, so the difference does not tell a
+        // caller whether a given person is subscribed. Making them identical would hide the limit
+        // from a real person who needs to know why nothing was sent.
         if (outcome is OpenSignupOutcome.InvalidAddress or OpenSignupOutcome.NoSuchList
             or OpenSignupOutcome.RateLimited or OpenSignupOutcome.InvalidName)
         {

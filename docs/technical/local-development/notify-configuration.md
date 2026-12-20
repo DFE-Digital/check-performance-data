@@ -365,8 +365,10 @@ itself. This applies to a template test and to a plain test email. Unlike every 
 key needs no configuration. The service generates it the first time it is needed. It encrypts the
 key with the Data Protection key ring that the admin-entered API key also uses. It stores the key in
 the database, and both hosts read the same value. If the stored value becomes unreadable, the
-service generates a fresh key. This can happen when a key ring is rotated without the old keys. The
-feature does not break.
+service does not write a new key. A new key on one host would split the value between the hosts,
+so audit hashes would stop matching. The test send fails and the log names the key. This can happen
+when a key ring is rotated without the old keys. To replace the key on purpose, delete its row in
+`protected_keys` and restart every host.
 
 ## The generic template
 

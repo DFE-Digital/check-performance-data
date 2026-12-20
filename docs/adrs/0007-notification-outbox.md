@@ -34,10 +34,13 @@ and two worker replicas.
    the delivery reconciler. They can deadlock with a sign-in merge. PostgreSQL then ends one side
    with error 40P01, and the execution strategy (`EnableRetryOnFailure`) runs that side again. The
    class comment of `NotificationOutbox` lists each path and its retry.
-5. **The sign-up confirmation email is not in the outbox.** It goes through an in-process queue
-   (`ISignupConfirmationQueue`) so the open sign-up form takes the same time for a known address
-   (no email) and a new one (an email). Its token records whether the email went
-   (`EmailedAtUtc`, `EmailFailedAtUtc`), so a lost email is sent again on the next sign-up.
+5. **Two emails are not in the outbox.** The sign-up confirmation email goes through an in-process
+   queue (`ISignupConfirmationQueue`) so the open sign-up form takes the same time for a known
+   address (no email) and a new one (an email). Its token records whether the email went
+   (`EmailedAtUtc`, `EmailFailedAtUtc`), so a lost email is sent again on the next sign-up. The
+   welcome email for following a page goes through its own in-process queue
+   (`IPageFollowWelcomeQueue`), so a slow GOV.UK Notify call cannot delay the redirect. That
+   welcome is optional: when the queue is full or closed it is logged and not sent again.
 6. **Summaries are gathered, then sent through the same outbox.** `NotificationDigestJob` turns the
    held changes into one summary send for each cadence and period. The run row
    (`notification_digest_runs`, unique on cadence and period) makes it happen once. A summary

@@ -190,7 +190,9 @@ Results enquiries and 16-19 windows: `docs/technical/journeys/results-enquiry.md
 - **Some migrations cannot be rolled back without losing data.** The `Down` of
   `AddEmailTemplatePublishWindows` keeps only the version that is live now. The windows that have
   ended are lost, and applying the migration again can then stop with an error. To go back past
-  it, restore the database from a backup.
+  it, restore the database from a backup. The `Down` of
+  `WidenRuleListKeyAndAddNotificationIndexes` narrows `scope_list_key` to 64 characters. It stops
+  with an error when a stored key is longer.
 - **Get every blob path from `CheckingExerciseBlobPaths`.** Do not build a path by hand. A
   prefix is a kebab-case slug, never an enum's `ToString()`. There is no default case: a new
   exercise type with no prefix throws.

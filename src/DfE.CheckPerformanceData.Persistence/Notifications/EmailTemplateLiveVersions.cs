@@ -4,6 +4,9 @@ using Microsoft.EntityFrameworkCore;
 
 namespace DfE.CheckPerformanceData.Persistence.Notifications;
 
+/// <summary>A live template version locked for an enqueue: its row id, version number and subject.</summary>
+internal sealed record LockedLiveVersion(Guid Id, int VersionId, string Subject);
+
 /// <summary>
 /// Which template version is live at a moment, using the same resolver CMS pages use, fed each
 /// template's non-deleted version windows. There is no cached flag: the page model's own cached
@@ -11,9 +14,6 @@ namespace DfE.CheckPerformanceData.Persistence.Notifications;
 /// template flag would go stale the same way — at exactly the moment a stale value would pick the
 /// wrong words.
 /// </summary>
-/// <summary>A live template version locked for an enqueue: its row id, version number and subject.</summary>
-internal sealed record LockedLiveVersion(Guid Id, int VersionId, string Subject);
-
 internal static class EmailTemplateLiveVersions
 {
     /// <summary>Every non-deleted version's window, grouped by template. One query. Pass a specific

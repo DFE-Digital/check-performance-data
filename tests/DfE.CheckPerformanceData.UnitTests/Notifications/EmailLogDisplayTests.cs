@@ -69,4 +69,16 @@ public sealed class EmailLogDisplayTests
     public void DeliveryLabel_ReadsTheOutcomeAndTheNotifyStatus(
         EmailLogOutcome outcome, string? status, string expected) =>
         Assert.Equal(expected, EmailLogDisplay.DeliveryLabel(outcome, status));
+
+    [Theory]
+    [InlineData("PageChanged", "Page change")]
+    [InlineData("ListWelcome", "Mailing list welcome")]
+    [InlineData("DailyDigest", "Daily summary")]
+    [InlineData("WeeklyDigest", "Weekly summary")]
+    [InlineData(null, "Page change")]
+    public void TemplateLabel_NamesAnOutboxEmailByTheKindOfItsSend(string? sendKind, string expected)
+    {
+        Assert.Equal(expected, EmailLogDisplay.TemplateLabel(
+            "Generic", "0b1c2d3e-0000-4000-8000-000000000001", sendKind));
+    }
 }

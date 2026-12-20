@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using DfE.CheckPerformance.Persistence.Entities;
 using DfE.CheckPerformanceData.Application.CurrentUser;
+using DfE.CheckPerformanceData.Application.Common;
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Persistence.Contexts;
 using DfE.CheckPerformanceData.Persistence.Entities;
@@ -164,7 +165,7 @@ public sealed partial class EmailLog : IEmailLog
             query = query.Where(e => e.Outcome == value);
         }
 
-        var skip = (Math.Max(page, 1) - 1) * pageSize;
+        var skip = PageOffset.Skip(page, pageSize);
         if (!string.IsNullOrWhiteSpace(search))
         {
             return await SearchPageAsync(db, query, skip, pageSize, ct);
@@ -176,7 +177,7 @@ public sealed partial class EmailLog : IEmailLog
             .Skip(skip).Take(pageSize)
             .ToListAsync(ct);
 
-        return new EmailLogPage(rows.Select(ToView).ToList(), total);
+        return new EmailLogPage(await WithSendKindsAsync(db, rows.Select(ToView).ToList(), ct), total);
     }
 
     // A search cannot use an index (it matches inside the text), so it reads the table once: the
@@ -201,7 +202,7 @@ public sealed partial class EmailLog : IEmailLog
                 .ToDictionaryAsync(e => e.Id, ct);
 
         // A row deleted between the two reads is left out.
-        var rows = pageIds.Where(byId.ContainsKey).Select(id => ToView(byId[id])).ToList();
+        var rows = await WithSendKindsAsync(db, pageIds.Where(byId.ContainsKey).Select(id => ToView(byId[id])).ToList(), ct);
         return new EmailLogPage(rows, Math.Min(ids.Count, SearchMatchCap), capped);
     }
 
@@ -210,7 +211,7 @@ public sealed partial class EmailLog : IEmailLog
         await using var scope = _scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<IPortalDbContext>();
         var row = await db.EmailLogEntries.AsNoTracking().SingleOrDefaultAsync(e => e.Id == id, ct);
-        return row is null ? null : ToView(row);
+        return row is null ? null : (await WithSendKindsAsync(db, [ToView(row)], ct))[0];
     }
 
     // An admin's delete is audited. The bulk delete skips the automatic audit, so the entry is
@@ -345,6 +346,28 @@ public sealed partial class EmailLog : IEmailLog
     // Trimmed and lower-cased, valid or not, so a malformed address a sender still tried is findable.
     private static string Normalise(string? email) => EmailAddressNormaliser.Normalise(email);
 
+
+    // An outbox email carries its send id as the client reference, and the send says what kind of
+    // email it was (a page change, a welcome, a summary), which the template key does not.
+    private static async Task<List<EmailLogEntryView>> WithSendKindsAsync(
+        IPortalDbContext db, List<EmailLogEntryView> views, CancellationToken ct)
+    {
+        var sendIds = views
+            .Select(v => Guid.TryParse(v.ClientReference, out var id) ? id : (Guid?)null)
+            .OfType<Guid>().Distinct().ToList();
+        if (sendIds.Count == 0) return views;
+
+        var kinds = await db.NotificationSends.AsNoTracking()
+            .Where(s => sendIds.Contains(s.Id))
+            .Select(s => new { s.Id, s.Kind })
+            .ToDictionaryAsync(s => s.Id, s => s.Kind, ct);
+
+        return views
+            .Select(v => Guid.TryParse(v.ClientReference, out var id) && kinds.TryGetValue(id, out var kind)
+                ? v with { SendKind = kind }
+                : v)
+            .ToList();
+    }
     // Makes the user's text match literally in a LIKE pattern (backslash is LIKE's default escape).
     private static string EscapeLike(string value) =>
         value.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_");

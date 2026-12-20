@@ -52,7 +52,7 @@ public static class EmailLogDisplay
     /// client reference says more: a fixed word for a list confirmation or a test, a send id for a
     /// page-change email. Journey keys are type names, so they are split at their capitals;
     /// anything unrecognised is shown as it is stored.</summary>
-    public static string TemplateLabel(string templateKey, string? clientReference = null)
+    public static string TemplateLabel(string templateKey, string? clientReference = null, string? sendKind = null)
     {
         if (templateKey == "Generic")
         {
@@ -64,7 +64,7 @@ public static class EmailLogDisplay
                 "admin-test-email" => "Test email",
                 "template-test-send" => "Template test",
                 "page-change-preview" => "Preview",
-                _ => SendIdOf(clientReference) is null ? null : "Page change"
+                _ => SendIdOf(clientReference) is null ? null : SendKindLabel(sendKind)
             };
             if (byReference is not null) return byReference;
         }
@@ -78,6 +78,16 @@ public static class EmailLogDisplay
             _ => SplitWords(templateKey)
         };
     }
+
+    // What an outbox email is, from the kind of its send. A send of an unknown kind, or one that is
+    // gone, is shown as a page change, which is what most sends are.
+    private static string SendKindLabel(string? sendKind) => sendKind switch
+    {
+        NotificationSendKinds.ListWelcome => "Mailing list welcome",
+        NotificationSendKinds.DailyDigest => "Daily summary",
+        NotificationSendKinds.WeeklyDigest => "Weekly summary",
+        _ => "Page change"
+    };
 
     /// <summary>The send a page-change email belongs to: its client reference is the send id.
     /// Null for any other reference.</summary>

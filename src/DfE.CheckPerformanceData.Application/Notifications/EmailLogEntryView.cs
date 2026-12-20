@@ -13,6 +13,10 @@ public sealed record EmailLogEntryView
     public string? TemplateId { get; init; }
     public required IReadOnlyDictionary<string, string?> Personalisation { get; init; }
     public string? ClientReference { get; init; }
+
+    /// <summary>The kind of the send this email came from (<see cref="NotificationSendKinds"/>), when its
+    /// client reference is a send id and the send still exists.</summary>
+    public string? SendKind { get; init; }
     public string? UnsubscribeUrl { get; init; }
     public required EmailLogOutcome Outcome { get; init; }
     public string? OutcomeDetail { get; init; }

@@ -72,10 +72,31 @@ public sealed class NotificationHealthService(
             .Select(l => new { l.Key, l.IsActive })
             .ToDictionaryAsync(l => l.Key, l => l.IsActive, ct);
 
-        var versions = await dbContext.PageNodeVersions
-            .Where(v => v.IsCurrent && v.PageNode.DeletedDate == null && v.Content.Contains("\"subscribe\""))
-            .Select(v => new { v.PageNodeId, v.PageNode.Title, v.PageNode.Path, v.Content })
+        // The live version is read from the publish windows, not from IsCurrent: that column is a
+        // cache written when a page is saved, and nothing updates it as time passes, so a scheduled
+        // publish that has gone live, or a window that has closed, would be judged wrongly.
+        var candidates = await dbContext.PageNodeVersions
+            .Where(v => v.PageNode.DeletedDate == null && v.Content.Contains("\"subscribe\""))
+            .Select(v => v.PageNodeId)
+            .Distinct()
             .ToListAsync(ct);
+
+        var all = await dbContext.PageNodeVersions
+            .Where(v => candidates.Contains(v.PageNodeId))
+            .Select(v => new
+            {
+                v.PageNodeId, v.PageNode.Title, v.PageNode.Path, v.Content,
+                Window = new PageVersionWindow(v.VersionId, v.PublishFrom, v.PublishTo, v.SupersededById != null)
+            })
+            .ToListAsync(ct);
+
+        var now = _timeProvider.GetUtcNow().UtcDateTime;
+        var versions = all
+            .GroupBy(v => v.PageNodeId)
+            .Select(g => (Live: LiveVersionResolver.Resolve(g.Select(v => v.Window), now), Rows: g))
+            .Where(g => g.Live is not null)
+            .Select(g => g.Rows.First(v => v.Window.VersionId == g.Live))
+            .ToList();
 
         var result = new List<MisconfiguredWidget>();
 

@@ -69,7 +69,7 @@
         <dd class="govuk-summary-list__value">
             @EmailLogDisplay.SourceLabel(entry.Source)
             <div class="govuk-hint govuk-!-margin-bottom-0">
-                @EmailLogDisplay.TemplateLabel(entry.TemplateKey, entry.ClientReference)
+                @EmailLogDisplay.TemplateLabel(entry.TemplateKey, entry.ClientReference, entry.SendKind)
                 @if (Model.CanOpenSends && EmailLogDisplay.SendIdOf(entry.ClientReference) is { } sendId)
                 {
                     <text>(</text><a class="govuk-link" href="/admin/notifications/sends/@sendId">view the send</a><text>)</text>

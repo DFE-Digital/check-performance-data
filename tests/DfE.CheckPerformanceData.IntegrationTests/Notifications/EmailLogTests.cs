@@ -249,6 +249,48 @@ public sealed class EmailLogTests(PostgresFixture fixture) : IAsyncLifetime
         Assert.Contains("\"count\": 3", row.PersonalisationJson);
     }
 
+
+    // A page number from the address bar can be as large as an int. The offset must not overflow.
+    [Theory]
+    [InlineData(null)]
+    [InlineData("anything")]
+    public async Task List_with_a_huge_page_number_returns_an_empty_page(string? search)
+    {
+        var page = await Sut().ListAsync(int.MaxValue, 50, null, search);
+
+        Assert.Empty(page.Entries);
+    }
+
+    [Fact]
+    public async Task Get_carries_the_kind_of_the_send_the_client_reference_names()
+    {
+        var email = NewRecipient();
+        var sendId = Guid.NewGuid();
+        await using (var ctx = fixture.CreateContext())
+        {
+            ctx.NotificationSends.Add(new NotificationSend
+            {
+                Id = sendId, Kind = "DailyDigest", Subject = "Summary", CreatedAtUtc = DateTime.UtcNow
+            });
+            await ctx.SaveChangesAsync();
+        }
+
+        try
+        {
+            await Sut().RecordAsync(Entry(email) with { ClientReference = sendId.ToString() });
+            await using var verify = fixture.CreateContext();
+            var id = await verify.EmailLogEntries.Where(e => e.Recipient == email).Select(e => e.Id).SingleAsync();
+
+            Assert.Equal("DailyDigest", (await Sut().GetAsync(id))!.SendKind);
+            var listed = await Sut().ListAsync(1, 10, null, email);
+            Assert.Equal("DailyDigest", Assert.Single(listed.Entries).SendKind);
+        }
+        finally
+        {
+            await using var cleanup = fixture.CreateContext();
+            await cleanup.NotificationSends.Where(s => s.Id == sendId).ExecuteDeleteAsync();
+        }
+    }
     [Fact]
     public async Task List_filters_by_outcome()
     {

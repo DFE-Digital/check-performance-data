@@ -467,6 +467,36 @@ public sealed class NotificationHealthServiceTests(PostgresFixture fixture) : IA
         Assert.Equal(1, report.Suppressed);
     }
 
+    // IsCurrent is a cache written when a page is saved, and nothing updates it as time passes. The
+    // version that is live is the one whose window holds now.
+    [Fact]
+    public async Task AWidgetOnAVersionThatWentLiveSinceItWasSaved_IsReported()
+    {
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        var pageId = await WidgetPageAsync(ctx, "list", "scheduled-missing", isCurrent: false, now);
+        await ctx.PageNodeVersions.Where(v => v.PageNodeId == pageId)
+            .ExecuteUpdateAsync(set => set.SetProperty(v => v.PublishFrom, now.AddHours(-1)));
+
+        var report = await Sut(ctx, now).GetReportAsync();
+
+        Assert.Contains(report.Widgets, w => w.PageNodeId == pageId);
+    }
+
+    [Fact]
+    public async Task AWidgetOnAVersionWhoseWindowHasClosed_IsNotReported_WhateverIsCurrentSays()
+    {
+        var now = DateTime.UtcNow;
+        await using var ctx = fixture.CreateContext();
+        var pageId = await WidgetPageAsync(ctx, "list", "expired-missing", isCurrent: true, now);
+        await ctx.PageNodeVersions.Where(v => v.PageNodeId == pageId)
+            .ExecuteUpdateAsync(set => set.SetProperty(v => v.PublishTo, now.AddHours(-1)));
+
+        var report = await Sut(ctx, now).GetReportAsync();
+
+        Assert.DoesNotContain(report.Widgets, w => w.PageNodeId == pageId);
+    }
+
     // ── Seeding helpers ─────────────────────────────────────────────────────
 
     private static Task<Guid> SubscribeWidgetPageAsync(
@@ -492,6 +522,7 @@ public sealed class NotificationHealthServiceTests(PostgresFixture fixture) : IA
         ctx.PageNodeVersions.Add(new PageNodeVersion
         {
             Id = Guid.NewGuid(), PageNodeId = pageId, VersionId = 1, IsCurrent = isCurrent,
+            PublishFrom = isCurrent ? now.AddDays(-1) : null,
             Content = ContentPageJson.Serialize(tree), BodyPlainText = string.Empty,
             CreatedDate = now, UpdatedDate = now
         });

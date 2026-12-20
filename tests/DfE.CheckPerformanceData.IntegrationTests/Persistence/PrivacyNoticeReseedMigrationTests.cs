@@ -8,9 +8,10 @@ using Testcontainers.PostgreSql;
 
 namespace DfE.CheckPerformanceData.IntegrationTests.Persistence;
 
-// The migration that refreshes the privacy notice. A block no admin edited is deleted, so the page
-// seeds the current text. An edited block keeps its wording and loses only the review notes that
-// the old default text showed on the page.
+// The migration that refreshes the privacy notice. A block that is still the old seed (one version,
+// with the review notes every old default text carried) is deleted, so the page seeds the current
+// text. Any other block keeps its wording and loses only the review notes the old default text
+// showed on the page.
 public sealed class PrivacyNoticeReseedMigrationTests : IAsyncLifetime
 {
     private const string Note =
@@ -126,5 +127,36 @@ public sealed class PrivacyNoticeReseedMigrationTests : IAsyncLifetime
         await using var cmd = read.CreateCommand();
         cmd.CommandText = $"""SELECT count(*) FROM "ContentBlockVersions" WHERE "ContentBlockId" = {seeded}""";
         Assert.Equal(0L, (long)(await cmd.ExecuteScalarAsync())!);
+    }
+
+    // Content staging and an admin's create both make a block with one version. Their text is an
+    // approved notice, not the seed: it carries no review notes. It must survive, search settings
+    // and all.
+    [Theory]
+    [InlineData("privacy", 1)]
+    [InlineData("privacy", 0)]
+    [InlineData("privacy-v2", 1)]
+    public async Task AnImportedOrCreatedNotice_WithOneVersionAndNoReviewNotes_IsKept(string key, int versions)
+    {
+        await using var ctx = CreateContext();
+        var migrator = ctx.Database.GetService<IMigrator>();
+        var all = ctx.Database.GetMigrations().ToList();
+        var target = all.Single(m => m.EndsWith("_ReseedUneditedPrivacyNotice", StringComparison.Ordinal));
+        await migrator.MigrateAsync(all[all.IndexOf(target) - 1]);
+
+        const string approved = "<h1>Privacy notice</h1><p>The approved wording.</p>";
+        int imported;
+        await using (var conn = await OpenAsync())
+        {
+            imported = await BlockAsync(conn, key, approved, versions);
+        }
+
+        await migrator.MigrateAsync(target);
+
+        await using var read = await OpenAsync();
+        Assert.Equal(approved, (await ReadAsync(read, imported))?.Value);
+        await using var cmd = read.CreateCommand();
+        cmd.CommandText = $"""SELECT count(*) FROM "ContentBlockVersions" WHERE "ContentBlockId" = {imported}""";
+        Assert.Equal((long)versions, (long)(await cmd.ExecuteScalarAsync())!);
     }
 }

@@ -83,4 +83,15 @@ public sealed class EmailLinkGuardTests
     {
         Assert.False(EmailLinkGuard.TryCheck(value, "https://cpd.example.gov.uk/", out _));
     }
+
+    // A base copied from a settings page can carry white space. It is trimmed, not a reason to refuse every link.
+    [Theory]
+    [InlineData(" https://cpd.example.gov.uk/ ")]
+    [InlineData("https://cpd.example.gov.uk\t")]
+    public void ABaseWithSurroundingWhiteSpace_IsTrimmed(string baseUrl)
+    {
+        Assert.Equal("https://cpd.example.gov.uk/x", EmailLinkGuard.Absolute("/x", baseUrl));
+        Assert.True(EmailLinkGuard.TryCheck("https://cpd.example.gov.uk/x", baseUrl, out var normalised));
+        Assert.Equal("https://cpd.example.gov.uk/x", normalised);
+    }
 }

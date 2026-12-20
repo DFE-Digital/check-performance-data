@@ -96,4 +96,28 @@ public sealed class EmailLinkRedactionTests
     {
         Assert.Equal(expected, EmailLinkRedaction.MaskedLinksAreUnder(text, baseUrl));
     }
+
+    // The same rule finds a token for a preferences link as for any token link: any case of the
+    // path, and a percent-encoded character counts as part of the token.
+    [Theory]
+    [InlineData("https://cpd.example/NOTIFICATIONS/Preferences/{0}")]
+    [InlineData("https://cpd.example/notifications/preferences/{0}?x=1")]
+    public void PreferencesTokensIn_FindsALinkInAnyCase(string format)
+    {
+        Assert.Equal([Token], EmailLinkRedaction.PreferencesTokensIn(string.Format(format, Token)));
+    }
+
+    [Fact]
+    public void PreferencesTokensIn_ReadsAPercentEncodedCharacterAsItsLetter()
+    {
+        var encoded = "%41" + Token[1..];
+
+        Assert.Equal([Token], EmailLinkRedaction.PreferencesTokensIn("/notifications/preferences/" + encoded));
+    }
+
+    [Fact]
+    public void PreferencesTokensIn_IgnoresOtherTokenLinks()
+    {
+        Assert.Empty(EmailLinkRedaction.PreferencesTokensIn($"/notifications/unsubscribe/{Token}"));
+    }
 }

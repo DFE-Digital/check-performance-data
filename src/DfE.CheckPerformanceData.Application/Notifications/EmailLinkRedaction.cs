@@ -88,20 +88,21 @@ public static partial class EmailLinkRedaction
     // The characters that end a link in an email body: white space, brackets, quotes and angle brackets.
     private static bool LinkEnds(char ch) => char.IsWhiteSpace(ch) || "()[]<>\"'".Contains(ch);
 
-    /// <summary>The tokens in the preferences links that <paramref name="text"/> holds.</summary>
+    /// <summary>The tokens in the preferences links that <paramref name="text"/> holds. Found by the
+    /// same rule as every other token link, so the case of the path and a percent-encoded character
+    /// are read the same way.</summary>
     public static IReadOnlyList<string> PreferencesTokensIn(string? text) =>
-        string.IsNullOrEmpty(text)
-            ? []
-            : PreferencesLink().Matches(text).Select(m => m.Groups["token"].Value).Distinct().ToList();
+        TokenLinksIn(text)
+            .Where(l => string.Equals(l.Prefix, PreferencesPrefix, StringComparison.OrdinalIgnoreCase))
+            .Select(l => Uri.UnescapeDataString(l.Token))
+            .Distinct()
+            .ToList();
 
     /// <summary>The prefix and token of each token link that <paramref name="text"/> holds.</summary>
     public static IReadOnlyList<(string Prefix, string Token)> TokenLinksIn(string? text) =>
         string.IsNullOrEmpty(text)
             ? []
             : TokenLink().Matches(text).Select(m => (m.Groups["prefix"].Value, m.Groups["token"].Value)).Distinct().ToList();
-
-    [GeneratedRegex("/notifications/preferences/(?<token>[A-Za-z0-9_-]{32,})", RegexOptions.CultureInvariant)]
-    private static partial Regex PreferencesLink();
 
     [GeneratedRegex(
         "(?<prefix>/notifications/(?:confirm|preferences|unsubscribe)/)(?<token>(?:[A-Za-z0-9_-]|%[0-9A-Fa-f]{2}){32,})",

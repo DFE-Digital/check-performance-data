@@ -19,7 +19,7 @@ public static class EmailLinkGuard
     public static string Absolute(string pathOrUrl, string? linkBaseUrl)
     {
         if (string.IsNullOrWhiteSpace(linkBaseUrl)) return pathOrUrl;
-        return $"{linkBaseUrl.TrimEnd('/')}/{pathOrUrl.TrimStart('/')}";
+        return $"{linkBaseUrl.Trim().TrimEnd('/')}/{pathOrUrl.TrimStart('/')}";
     }
 
     /// <summary>
@@ -28,6 +28,7 @@ public static class EmailLinkGuard
     /// </summary>
     public static bool TryCheck(string? value, string? linkBaseUrl, out string normalised)
     {
+        linkBaseUrl = linkBaseUrl?.Trim();
         normalised = string.Empty;
         if (string.IsNullOrWhiteSpace(value)) return false;
 

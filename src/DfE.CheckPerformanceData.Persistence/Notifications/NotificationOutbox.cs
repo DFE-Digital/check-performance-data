@@ -93,65 +93,83 @@ public sealed class NotificationOutbox(IPortalDbContext dbContext, TimeProvider?
         // proven. What comes back is one row per PageSubscription; two rows can still share an
         // address, which Dedupe resolves next.
         var audience = await PageChangeAudience.LoadAsync(dbContext, pageNodeId, cancellationToken);
-        var (keep, duplicates) = AudienceDedupe.Dedupe(audience);
 
         // Nobody to tell. Writing an empty send would put a row in the history that says an email
         // went out when none did.
-        if (keep.Count == 0) return null;
+        if (AudienceDedupe.Dedupe(audience).Keep.Count == 0) return null;
 
         var sendId = Guid.NewGuid();
         var now = _clock.GetUtcNow().UtcDateTime;
 
-        var send = new NotificationSend
-        {
-            Id = sendId,
-            Kind = NotificationSendKinds.PageChanged,
-            PageNodeId = pageNodeId,
-            PageNodeVersionId = pageNodeVersionId,
-            EmailTemplateVersionId = templateVersionId,
-            RuleKey = ruleKey,
-            Subject = NotificationSubject.Fit(subject),
-            CreatedAtUtc = now,
-            CreatedBy = userId,
-            // The number of inboxes reached, not the number of rows: this is the figure the editor
-            // approved, and it has to agree with the recipient ceiling and the drift check, which
-            // read the same audience.
-            RecipientCount = keep.Count
-        };
-
-        // One explicit entry for the send itself, in the same SaveChangesAsync as the rows it
-        // describes, so a failure to write it is also a failure to queue. Neither outbox entity is
-        // auto-audited (see PortalDbContext.CollectAuditEntries), because a row per recipient would
-        // be thousands of audit rows per send in a table with no retention purge, and this entry
-        // already records who queued it and how many inboxes it reached.
-        var rows = QueuedSendRows.Create(
-            send,
-            OrderForInsert(keep, duplicates)
-                .Select(x => new QueuedRecipient(x.Member.SubscriberId, x.Status, x.SkipReason)),
-            new
-            {
-                sendId,
-                kind = NotificationSendKinds.PageChanged,
-                pageNodeId,
-                pageNodeVersionId,
-                subject,
-                emailTemplateVersionId = templateVersionId,
-                ruleKey,
-                recipientCount = keep.Count,
-                duplicatesSkipped = duplicates.Count,
-                recipientCeilingConfirmed
-            });
-
-        var heldFollowIds = keep.Where(m => m.IsHeldForDigest).Select(m => m.PageSubscriptionId).ToArray();
-        var subscriberIds = keep.Concat(duplicates).Select(m => m.SubscriberId).Distinct().ToArray();
+        var allSubscriberIds = audience.Select(m => m.SubscriberId).Distinct().ToArray();
+        int queuedRecipients = 0;
+        QueuedSendRows? staged = null;
         await dbContext.ExecuteInTransactionAsync(async () =>
         {
+            // The audience was read without a lock. A subscriber erased or merged away since then
+            // is dropped here, and the people left are counted again, so the insert cannot fail on
+            // the foreign key and the publish does not roll back. The caller's drift check then
+            // decides whether the smaller audience still matches what the editor approved.
+            if (BeforeSubscriberLock is not null) await BeforeSubscriberLock();
+            var locked = await LockSubscribersAsync(allSubscriberIds, cancellationToken);
+            var (keep, duplicates) = AudienceDedupe.Dedupe(audience.Where(m => locked.Contains(m.SubscriberId)));
+            if (keep.Count == 0)
+            {
+                queuedRecipients = 0;
+                return;
+            }
+
+            var send = new NotificationSend
+            {
+                Id = sendId,
+                Kind = NotificationSendKinds.PageChanged,
+                PageNodeId = pageNodeId,
+                PageNodeVersionId = pageNodeVersionId,
+                EmailTemplateVersionId = templateVersionId,
+                RuleKey = ruleKey,
+                Subject = NotificationSubject.Fit(subject),
+                CreatedAtUtc = now,
+                CreatedBy = userId,
+                // The number of inboxes reached, not the number of rows: this is the figure the editor
+                // approved, and it has to agree with the recipient ceiling and the drift check, which
+                // read the same audience.
+                RecipientCount = keep.Count
+            };
+
+            // One explicit entry for the send itself, in the same SaveChangesAsync as the rows it
+            // describes, so a failure to write it is also a failure to queue. Neither outbox entity is
+            // auto-audited (see PortalDbContext.CollectAuditEntries), because a row per recipient would
+            // be thousands of audit rows per send in a table with no retention purge, and this entry
+            // already records who queued it and how many inboxes it reached.
+            var rows = QueuedSendRows.Create(
+                send,
+                OrderForInsert(keep, duplicates)
+                    .Select(x => new QueuedRecipient(x.Member.SubscriberId, x.Status, x.SkipReason)),
+                new
+                {
+                    sendId,
+                    kind = NotificationSendKinds.PageChanged,
+                    pageNodeId,
+                    pageNodeVersionId,
+                    subject,
+                    emailTemplateVersionId = templateVersionId,
+                    ruleKey,
+                    recipientCount = keep.Count,
+                    duplicatesSkipped = duplicates.Count,
+                    recipientCeilingConfirmed
+                });
+
+            // A second attempt of this transaction builds its rows again from a fresh lock.
+            if (staged is not null) DetachSendRows(staged);
+            staged = rows;
+            queuedRecipients = keep.Count;
+
+            var heldFollowIds = keep.Where(m => m.IsHeldForDigest).Select(m => m.PageSubscriptionId).ToArray();
             StageSendRows(rows);
-            await LockSubscribersAsync(subscriberIds, cancellationToken);
             await dbContext.SaveChangesAsync(cancellationToken);
             if (heldFollowIds.Length > 0) await AddDigestItemsAsync(sendId, heldFollowIds, now, cancellationToken);
         }, cancellationToken);
-        return sendId;
+        return queuedRecipients == 0 ? null : sendId;
     }
 
     // Adds the send, its rows and its audit entry for one attempt of the transaction. A transient
@@ -161,16 +179,21 @@ public sealed class NotificationOutbox(IPortalDbContext dbContext, TimeProvider?
     // a caller's own tracked changes stay as they are.
     private void StageSendRows(QueuedSendRows rows)
     {
+        DetachSendRows(rows);
+
+        // The audit id comes from the database, so an id from a rolled-back attempt is not reused.
+        rows.Audit.Id = 0;
+        rows.AddTo(dbContext);
+    }
+
+    private void DetachSendRows(QueuedSendRows rows)
+    {
         var entities = new HashSet<object>(ReferenceEqualityComparer.Instance) { rows.Send, rows.Audit };
         entities.UnionWith(rows.Recipients);
         foreach (var entry in dbContext.ChangeTracker.Entries().Where(e => entities.Contains(e.Entity)).ToList())
         {
             entry.State = EntityState.Detached;
         }
-
-        // The audit id comes from the database, so an id from a rolled-back attempt is not reused.
-        rows.Audit.Id = 0;
-        rows.AddTo(dbContext);
     }
 
     // One item per held person, in the same transaction as the send. Each item hangs off the
@@ -202,15 +225,20 @@ public sealed class NotificationOutbox(IPortalDbContext dbContext, TimeProvider?
     // transaction the inserts commit in. The FK checks then find them already held, and a
     // concurrent erasure or merge on a shared address meets this path in the same order rather
     // than the opposite one.
-    private async Task LockSubscribersAsync(Guid[] subscriberIds, CancellationToken cancellationToken) =>
-        await dbContext.Database
+    // Returns the ids that still exist: a subscriber erased or merged away is not among them.
+    private async Task<HashSet<Guid>> LockSubscribersAsync(Guid[] subscriberIds, CancellationToken cancellationToken) =>
+        (await dbContext.Database
             .SqlQuery<Guid>($"""
                 SELECT id AS "Value" FROM subscribers
                 WHERE id = ANY({subscriberIds})
                 ORDER BY id
                 FOR KEY SHARE
                 """)
-            .ToListAsync(cancellationToken);
+            .ToListAsync(cancellationToken)).ToHashSet();
+
+    /// <summary>Runs inside the enqueue transaction, before the subscribers are locked. Tests use it
+    /// to erase a follower at that moment.</summary>
+    internal Func<Task>? BeforeSubscriberLock { get; init; }
 
     // The budget lock is a single fixed key, shared by every claim: there is one outbox, so one
     // lock is enough to serialise "how much budget is left" across both replicas. An ASCII-derived

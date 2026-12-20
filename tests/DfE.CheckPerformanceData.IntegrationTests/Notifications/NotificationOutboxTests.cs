@@ -2222,6 +2222,56 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         var row = await ctx.NotificationSendRecipients.SingleAsync(r => r.NotificationSendId == sendId);
         Assert.Equal("Pending", row.Status);
     }
+    // A follower erased between the audience read and the lock must not roll the publish back: the
+    // send carries the people who are still there, and the count says so.
+    [Fact]
+    public async Task Enqueue_AFollowerErasedBetweenTheReadAndTheLock_IsLeftOut_AndTheSendStillQueues()
+    {
+        var staying = await FollowerAsync();
+        var leaving = await FollowerAsync();
+        await using var ctx = fixture.CreateContext();
+        var sut = new NotificationOutbox(ctx)
+        {
+            BeforeSubscriberLock = async () =>
+            {
+                await using var eraseCtx = fixture.CreateContext();
+                await new SubscriberErasureService(eraseCtx, TestRateLimiter.For(eraseCtx))
+                    .EraseAsync(leaving, false, "admin-sub");
+            }
+        };
+
+        var sendId = await sut.EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null);
+
+        Assert.NotNull(sendId);
+        await using var verify = Fresh();
+        var send = await verify.NotificationSends.SingleAsync(s => s.Id == sendId);
+        Assert.Equal(1, send.RecipientCount);
+        var row = await verify.NotificationSendRecipients.SingleAsync(r => r.NotificationSendId == sendId);
+        Assert.Equal(staying, row.SubscriberId);
+    }
+
+    // Everyone erased before the lock leaves nobody to tell, the same as an empty audience.
+    [Fact]
+    public async Task Enqueue_WhenEveryFollowerIsErasedBeforeTheLock_QueuesNothing()
+    {
+        var only = await FollowerAsync();
+        await using var ctx = fixture.CreateContext();
+        var sut = new NotificationOutbox(ctx)
+        {
+            BeforeSubscriberLock = async () =>
+            {
+                await using var eraseCtx = fixture.CreateContext();
+                await new SubscriberErasureService(eraseCtx, TestRateLimiter.For(eraseCtx))
+                    .EraseAsync(only, false, "admin-sub");
+            }
+        };
+
+        Assert.Null(await sut.EnqueuePageChangeAsync(_pageId, "Page updated", null, "editor", null));
+
+        await using var verify = Fresh();
+        Assert.False(await verify.NotificationSends.AnyAsync(s => s.PageNodeId == _pageId));
+    }
+
     // ── Erasure while a send is in flight ───────────────────────────────────
 
     // Erasure leaves a row inside its lease to the worker holding it. The worker may finish the

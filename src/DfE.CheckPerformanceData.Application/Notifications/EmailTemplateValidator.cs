@@ -164,6 +164,14 @@ public static class EmailTemplateValidator
                 "because it is a private link for the person who gets the email"));
         }
 
+        foreach (var name in field == "Subject" ? [] : EmailTemplateRenderer.PlaceholdersInsideLinkAddresses(text, definition))
+        {
+            errors.Add(new TemplateValidationError(
+                field,
+                $"{{{{{name}}}}} cannot go inside the address of a link, because the address could belong to another site. " +
+                "Put it in the words of the email instead"));
+        }
+
         ValidateFallbacks(field, text, definition, errors);
     }
 

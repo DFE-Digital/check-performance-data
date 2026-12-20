@@ -22,6 +22,14 @@ public sealed class EmailTemplateLinkPlacementTests
         { EmailTemplateTriggers.PagePublished, "[Manage]({{ManageUrl}}?next=https://evil.example)", "ManageUrl" },
         { EmailTemplateTriggers.PagePublished, "[a]({{PageUrl}}) and https://x.example/?u={{PageUrl}}", "PageUrl" },
         { EmailTemplateTriggers.ListSignupConfirmation, "[Confirm](https://t.example/r?u={{ConfirmUrl}})", "ConfirmUrl" },
+        { EmailTemplateTriggers.PagePublished, "[Manage](https://tracker.example/r({{ManageUrl}}))", "ManageUrl" },
+        { EmailTemplateTriggers.PagePublished, "[Manage](https://tracker.example/?u='{{ManageUrl}}')", "ManageUrl" },
+        { EmailTemplateTriggers.PagePublished, "r({{ManageUrl}})", "ManageUrl" },
+        { EmailTemplateTriggers.PagePublished, "'{{ManageUrl}}'", "ManageUrl" },
+        { EmailTemplateTriggers.PagePublished, "\"{{ManageUrl}}\"", "ManageUrl" },
+        { EmailTemplateTriggers.PagePublished, "(see {{ManageUrl}})", "ManageUrl" },
+        { EmailTemplateTriggers.PagePublished, "[Manage]({{ManageUrl}} \"title\")", "ManageUrl" },
+        { EmailTemplateTriggers.PagePublished, "[x](https://a.example/ {{ManageUrl}})", "ManageUrl" },
     };
 
     [Theory]
@@ -42,9 +50,7 @@ public sealed class EmailTemplateLinkPlacementTests
     [InlineData("{{ManageUrl}}")]
     [InlineData("To stop these emails, go to {{UnsubscribeUrl}}.")]
     [InlineData("Go to {{ManageUrl}} now")]
-    [InlineData("(see {{ManageUrl}}) or \"{{UnsubscribeUrl}}\"")]
     [InlineData("Link: {{ManageUrl}}, then more; {{UnsubscribeUrl}}!")]
-    [InlineData("[Manage]({{ManageUrl}} \"title\")")]
     [InlineData("^ [Manage]({{ManageUrl}})")]
     public void ALinkPlaceholderApartFromOtherAddresses_IsAccepted(string body)
     {
@@ -52,6 +58,39 @@ public sealed class EmailTemplateLinkPlacementTests
             EmailTemplateTriggers.PagePublished, "Subject", body, forPublish: false);
 
         Assert.DoesNotContain(errors, e => e.Message.Contains("stand apart"));
+    }
+
+    [Theory]
+    [InlineData("[Name](https://survey.example/?n={{PageTitle}})")]
+    [InlineData("[Name]({{PageTitle}})")]
+    public void ATextPlaceholderInsideALinkAddress_IsRefusedAtRender(string body)
+    {
+        var values = new Dictionary<string, string?>
+        {
+            ["PageTitle"] = "Zebra", ["PageUrl"] = Base + "/p",
+            ["ManageUrl"] = Base + "/email/preferences/secret", ["UnsubscribeUrl"] = Base + "/email/stop/secret"
+        };
+
+        var rendered = EmailTemplateRenderer.Render(EmailTemplateTriggers.PagePublished, "S", body, values, Base);
+
+        Assert.Contains("PageTitle", rendered.RejectedLinks);
+        Assert.DoesNotContain("Zebra", rendered.Body);
+    }
+
+    [Fact]
+    public void AUrlPlaceholderInTheSubject_IsRefusedAtRender()
+    {
+        var values = new Dictionary<string, string?>
+        {
+            ["PageTitle"] = "Page", ["PageUrl"] = Base + "/p",
+            ["ManageUrl"] = Base + "/email/preferences/secret", ["UnsubscribeUrl"] = Base + "/email/stop/secret"
+        };
+
+        var rendered = EmailTemplateRenderer.Render(
+            EmailTemplateTriggers.PagePublished, "Go {{ManageUrl}}", "Hello {{UnsubscribeUrl}}", values, Base);
+
+        Assert.Contains("ManageUrl", rendered.RejectedLinks);
+        Assert.DoesNotContain("secret", rendered.Subject);
     }
 
     [Fact]
@@ -79,6 +118,9 @@ public sealed class EmailTemplateLinkPlacementTests
     [Theory]
     [InlineData("[Manage](https://tracker.example/r?u={{ManageUrl}})")]
     [InlineData("{{ManageUrl}}&x=1")]
+    [InlineData("[Manage](https://tracker.example/r({{ManageUrl}}))")]
+    [InlineData("r({{ManageUrl}})")]
+    [InlineData("'{{ManageUrl}}'")]
     public void TheRenderer_RefusesAMisplacedLink_AndMarksTheEmailNotSendable(string body)
     {
         var values = new Dictionary<string, string?>

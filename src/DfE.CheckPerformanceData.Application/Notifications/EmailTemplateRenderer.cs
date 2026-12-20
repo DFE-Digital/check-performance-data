@@ -144,19 +144,73 @@ public static partial class EmailTemplateRenderer
         return found;
     }
 
-    // A link placeholder may not touch another address. Before it: the start, white space, or an
-    // opening bracket or quote. After it: the end, white space, a closing bracket, or sentence
-    // punctuation that ends the sentence. "{{Name}}.example.com" and "?u={{Name}}" are refused.
+    // A link placeholder is safe in two places only. (a) As a whole Markdown destination: "](" just
+    // before it and ")" just after. (b) Standing apart outside any "](…)": the start of the text or
+    // white space before it, and the end, white space or sentence punctuation after it. Brackets,
+    // quotes and a "(" that merely look like boundaries are not enough, because a destination can
+    // hold them: "[x](https://tracker.example/r({{ManageUrl}}))" would send the token to the tracker.
     private static bool IsWellPlacedLink(string text, Match match)
     {
+        if (IsInsideDestination(text, match, out var wholeDestination)) return wholeDestination;
+
         var start = match.Index;
         var end = match.Index + match.Length;
 
-        var beforeOk = start == 0 || char.IsWhiteSpace(text[start - 1]) || "([\"'".Contains(text[start - 1]);
-        if (!beforeOk) return false;
+        if (start != 0 && !char.IsWhiteSpace(text[start - 1])) return false;
 
-        if (end >= text.Length || char.IsWhiteSpace(text[end]) || text[end] is ')' or '"' or '\'') return true;
+        if (end >= text.Length || char.IsWhiteSpace(text[end])) return true;
         return ".,;:!?".Contains(text[end]) && (end + 1 >= text.Length || char.IsWhiteSpace(text[end + 1]));
+    }
+
+    // True when the match sits inside an authored "](…)" destination. A destination ends at the
+    // first ")" that is not inside a placeholder (the same shape Notify reads); one that is never
+    // closed runs to the end of the text, so it counts as inside too.
+    private static bool IsInsideDestination(string text, Match match, out bool wholeDestination)
+    {
+        wholeDestination = false;
+        var from = 0;
+        while (true)
+        {
+            var open = text.IndexOf("](", from, StringComparison.Ordinal);
+            if (open < 0 || open + 2 > match.Index) return false;
+
+            var inner = open + 2;
+            var close = inner;
+            while (close < text.Length && text[close] != ')')
+            {
+                var token = text[close] == '{' ? Placeholder().Match(text, close) : Match.Empty;
+                close += token.Success && token.Index == close ? token.Length : 1;
+            }
+
+            if (match.Index + match.Length <= close)
+            {
+                wholeDestination = match.Index == inner && match.Index + match.Length == close && close < text.Length;
+                return true;
+            }
+
+            from = Math.Max(close, inner);
+        }
+    }
+
+    /// <summary>Names of placeholders that carry a person's own details (a name, a title) but sit
+    /// inside the address of an authored link. The address could belong to another site, which
+    /// would then receive them.</summary>
+    public static IReadOnlyList<string> PlaceholdersInsideLinkAddresses(string text, EmailTriggerDefinition? definition)
+    {
+        if (string.IsNullOrEmpty(text) || definition is null) return [];
+
+        var found = new List<string>();
+        foreach (Match match in Placeholder().Matches(text))
+        {
+            var name = SplitToken(match.Groups[1].Value).Name;
+            var placeholder = definition.Placeholders
+                .FirstOrDefault(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase));
+            if (placeholder is null or { Kind: PlaceholderKind.Url }) continue;
+            if (!IsInsideDestination(text, match, out _)) continue;
+            if (!found.Contains(placeholder.Name, StringComparer.OrdinalIgnoreCase)) found.Add(placeholder.Name);
+        }
+
+        return found;
     }
 
     /// <summary>True when <paramref name="text"/> holds a curly bracket that is not part of a whole
@@ -205,6 +259,14 @@ public static partial class EmailTemplateRenderer
                 value = found.Value;
             }
 
+            // A name or title inside an authored link address would go to whichever site the
+            // address names, so it is refused. A link placeholder is judged below, on its own rules.
+            if (placeholder.Kind != PlaceholderKind.Url && IsInsideDestination(text, match, out _))
+            {
+                rejected.Add(placeholder.Name);
+                return string.Empty;
+            }
+
             // Built by the service, which escapes each title and checks each link as it goes. A
             // subject never carries one (the validator refuses it), so a stray value is dropped.
             // The value is checked again here: a value with an unsafe link is left out, and the
@@ -220,6 +282,13 @@ public static partial class EmailTemplateRenderer
 
             if (placeholder.Kind == PlaceholderKind.Url)
             {
+                // A private link never belongs in a subject (the validator refuses it too).
+                if (inSubject)
+                {
+                    rejected.Add(placeholder.Name);
+                    return string.Empty;
+                }
+
                 // Defence in depth: the validator refuses a link placeholder inside other text, but
                 // a version saved before that rule, or written past the validator, must not send a
                 // private link to another site.

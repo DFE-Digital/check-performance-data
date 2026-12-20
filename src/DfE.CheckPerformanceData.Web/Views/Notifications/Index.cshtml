@@ -1,6 +1,7 @@
 @model DfE.CheckPerformanceData.Web.Models.Notifications.NotificationPreferencesViewModel
 @using DfE.CheckPerformanceData.Web.Models.Notifications
 @using DfE.CheckPerformanceData.Application.Notifications
+@using DfE.CheckPerformanceData.Web.Extensions
 @{
     ViewData["Title"] = "Your email notifications";
     var isManualTurnOff = Model.Preferences.SuppressionReason == SuppressionReasons.Manual;
@@ -67,7 +68,7 @@
                                 <td class="govuk-table__cell">
                                     <a class="govuk-link" href="/@followed.Path.TrimStart('/')">@followed.Title</a>
                                 </td>
-                                <td class="govuk-table__cell">@followed.SinceUtc.ToString("d MMMM yyyy")</td>
+                                <td class="govuk-table__cell">@LondonTime.ToLondon(followed.SinceUtc).ToString("d MMMM yyyy")</td>
                                 <td class="govuk-table__cell">
                                     <form method="post" action="/notifications/page/unfollow">
                                         @Html.AntiForgeryToken()
@@ -104,7 +105,7 @@
                         {
                             <tr class="govuk-table__row">
                                 <td class="govuk-table__cell">@list.Name</td>
-                                <td class="govuk-table__cell">@list.SinceUtc.ToString("d MMMM yyyy")</td>
+                                <td class="govuk-table__cell">@LondonTime.ToLondon(list.SinceUtc).ToString("d MMMM yyyy")</td>
                                 <td class="govuk-table__cell">
                                     <form method="post" action="/notifications/list/leave">
                                         @Html.AntiForgeryToken()
@@ -126,8 +127,7 @@
             <p class="govuk-body">
                 You can unsubscribe from everything at once.
             </p>
-            <a class="govuk-button govuk-button--warning" role="button" draggable="false" data-module="govuk-button" href="/notifications/stop-all"
-               data-module="govuk-button">
+            <a class="govuk-button govuk-button--warning" role="button" draggable="false" data-module="govuk-button" href="/notifications/stop-all">
                 Stop all email notifications
             </a>
         }

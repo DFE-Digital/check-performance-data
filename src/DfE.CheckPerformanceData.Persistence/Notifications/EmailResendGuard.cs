@@ -121,8 +121,8 @@ public sealed class EmailResendGuard(
         return changed > 0;
     }
 
-    // An email from the outbox carries its send id as its client reference. The send's kind says
-    // who still wants the email, by the rule the outbox uses before it sends:
+    // An email from the outbox carries its send id as its client reference. A stopped send wants
+    // none of its emails sent again. Otherwise the send's kind says who still wants the email, by the rule the outbox uses before it sends:
     //   - a list welcome: a confirmed row on the address is on the list, and the list is not deleted;
     //   - a daily or weekly summary: a confirmed row on the address still follows a page of this
     //     summary, and still gets summaries at this frequency;
@@ -136,9 +136,15 @@ public sealed class EmailResendGuard(
 
         var send = await dbContext.NotificationSends.AsNoTracking()
             .Where(s => s.Id == sendId)
-            .Select(s => new { s.Kind, s.PageNodeId, s.MailingListId })
+            .Select(s => new { s.Kind, s.PageNodeId, s.MailingListId, s.CancelledAtUtc })
             .FirstOrDefaultAsync(ct);
         if (send is null) return null;
+
+        // "Retry failed" refuses a stopped send, so the log must not be a way round the stop.
+        if (send.CancelledAtUtc is not null)
+        {
+            return "This email's send was stopped, so it is not sent again.";
+        }
 
         if (send.MailingListId is { } listId)
         {

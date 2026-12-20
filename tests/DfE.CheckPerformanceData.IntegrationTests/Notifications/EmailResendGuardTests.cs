@@ -142,6 +142,27 @@ public sealed class EmailResendGuardTests(PostgresFixture fixture) : IAsyncLifet
         Assert.Contains("no longer follows", refusal);
     }
 
+    // "Retry failed" refuses a send an admin stopped, so a resend from the log refuses it too:
+    // otherwise the log would be a way round the stop.
+    [Fact]
+    public async Task AnEmailFromAStoppedSend_IsRefused()
+    {
+        var email = NewAddress();
+        var subscriberId = await AddSubscriberAsync(email, follows: true);
+        var sendId = await AddSendAsync();
+        await AddRecipientAsync(sendId, subscriberId, "Failed");
+        await using (var stop = fixture.CreateContext())
+        {
+            await stop.NotificationSends.Where(s => s.Id == sendId)
+                .ExecuteUpdateAsync(set => set.SetProperty(s => s.CancelledAtUtc, DateTime.UtcNow));
+        }
+        await using var ctx = fixture.CreateContext();
+
+        var refusal = await Sut(ctx).RefuseAsync(Entry(email, clientReference: sendId.ToString()));
+
+        Assert.Contains("was stopped", refusal);
+    }
+
     [Fact]
     public async Task APageChangeEmail_ToAFollower_IsAllowed()
     {

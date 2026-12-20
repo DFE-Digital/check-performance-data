@@ -55,7 +55,9 @@ public sealed class EmailTemplateTestSendControllerTests
 
     private EmailTemplateTestSendController Sut()
     {
-        var controller = new EmailTemplateTestSendController(_testSends, _adminAccess, _currentUser, _runtime);
+        var controller = new EmailTemplateTestSendController(
+            _testSends, _adminAccess, _currentUser, _runtime,
+            Microsoft.Extensions.Options.Options.Create(new NotificationAbuseSettings { TestSendMaxRecipients = 7 }));
         var httpContext = new DefaultHttpContext
         {
             User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, "admin-1")], "test"))
@@ -141,6 +143,15 @@ public sealed class EmailTemplateTestSendControllerTests
     }
 
     // ── Index ───────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task Index_ShowsTheConfiguredMaximumNumberOfRecipients()
+    {
+        var model = Assert.IsType<TemplateTestSendViewModel>(
+            Assert.IsType<ViewResult>(await Sut().Index(_templateId, 2, CancellationToken.None)).Model);
+
+        Assert.Equal(7, model.MaxRecipients);
+    }
 
     [Fact]
     public async Task Index_UnknownVersion_Returns404()

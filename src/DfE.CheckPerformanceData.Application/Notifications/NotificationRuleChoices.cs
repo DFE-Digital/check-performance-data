@@ -29,7 +29,10 @@ public static class NotificationRuleChoices
         var choices = new List<RuleTemplateChoice>(published);
         if (currentKey is not null && choices.All(c => c.Key != currentKey))
         {
-            choices.Add(new RuleTemplateChoice(currentKey, $"{currentKey} — not published", null));
+            // A template published for the other trigger is not unpublished: say what is true.
+            var publishedElsewhere = all.Any(t => t.Key == currentKey && t.PublishedVersion is not null);
+            var note = publishedElsewhere ? "published for another email" : "not published";
+            choices.Add(new RuleTemplateChoice(currentKey, $"{currentKey} — {note}", null));
         }
 
         return new RuleTemplateChoices(choices, published.Count > 0);

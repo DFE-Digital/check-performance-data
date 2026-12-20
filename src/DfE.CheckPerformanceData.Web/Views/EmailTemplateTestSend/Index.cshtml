@@ -146,7 +146,7 @@
         <div class="govuk-form-group @(Model.AddressesError is not null ? "govuk-form-group--error" : "")">
             <label class="govuk-label" for="test-addresses">Email addresses</label>
             <div id="test-addresses-hint" class="govuk-hint">
-                Enter up to 10 email addresses, separated by commas.
+                Enter up to @Model.MaxRecipients email addresses, separated by commas.
             </div>
             @if (Model.AddressesError is not null)
             {

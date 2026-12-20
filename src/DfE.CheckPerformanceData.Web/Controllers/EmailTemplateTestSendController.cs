@@ -20,7 +20,8 @@ public sealed class EmailTemplateTestSendController(
     ITemplateTestSendService testSends,
     IAdminAccessPolicy adminAccess,
     ICurrentUserService currentUser,
-    INotifyRuntime notifyRuntime) : Controller
+    INotifyRuntime notifyRuntime,
+    Microsoft.Extensions.Options.IOptions<NotificationAbuseSettings> abuseOptions) : Controller
 {
     private const string BannerHeadingKey = "TestSendBannerHeading";
     private const string BannerBodyKey = "TestSendBannerBody";
@@ -145,6 +146,7 @@ public sealed class EmailTemplateTestSendController(
             YourEmail = string.IsNullOrWhiteSpace(currentUser.Email) ? null : currentUser.Email,
             CanSendToAddress = canSendToAddress,
             IsFakeNotify = !notifyState.IsLive,
+            MaxRecipients = abuseOptions.Value.TestSendMaxRecipients,
             MarkdownWarnings = context.MarkdownWarnings,
             Recent = recent,
             Addresses = addresses,

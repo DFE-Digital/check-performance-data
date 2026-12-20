@@ -7,6 +7,7 @@ using DfE.CheckPerformanceData.Application.Settings;
 using DfE.CheckPerformanceData.Web.Admin;
 using DfE.CheckPerformanceData.Web.Admin.Nav;
 using DfE.CheckPerformanceData.Web.Authentication;
+using DfE.CheckPerformanceData.Web.Models.Notifications;
 using DfE.CheckPerformanceData.Web.Models.NotifySettings;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
@@ -207,9 +208,7 @@ public sealed class NotifySettingsController(
     private async Task<string> SendingOnMessageAsync()
     {
         var state = await notifyRuntime.GetStateAsync();
-        return state.Outbox == OutboxBehaviour.Send
-            ? "Page-change emails that were waiting will now be sent. Stop any you no longer want from the send history."
-            : "Sending is on, but emails are still held because the service is not fully configured yet.";
+        return OutboxWording.AfterSendingTurnedOn(state.Outbox);
     }
 
     [HttpGet("/admin/notifications/settings/ids")]

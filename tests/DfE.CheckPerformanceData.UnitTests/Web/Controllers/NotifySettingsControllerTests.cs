@@ -83,12 +83,13 @@ public sealed class NotifySettingsControllerTests
         ValueSource templateSource = ValueSource.None, string? replyToId = null,
         ValueSource replyToSource = ValueSource.None, string serviceLabel = "No GOV.UK Notify service",
         IReadOnlyList<string>? warnings = null, bool adminKeyUnreadable = false,
-        bool configuredKeyFallback = false, NotifyApiKeyParts? configuredKey = null) => new(
+        bool configuredKeyFallback = false, NotifyApiKeyParts? configuredKey = null,
+        OutboxBehaviour outbox = OutboxBehaviour.Hold) => new(
         Mode: mode, KeySource: keySource, KeyName: keyName, KeyLast4: keyLast4,
         TemplateId: templateId, TemplateIdSource: templateSource,
         ReplyToId: replyToId, ReplyToIdSource: replyToSource,
         SendingEnabled: mode != NotifyMode.SendingOff, ServiceLabel: serviceLabel,
-        ConfiguredValueWarnings: warnings ?? [], DirectSends: DirectSendBehaviour.Mock, Outbox: OutboxBehaviour.Hold,
+        ConfiguredValueWarnings: warnings ?? [], DirectSends: DirectSendBehaviour.Mock, Outbox: outbox,
         AdminKeyUnreadable: adminKeyUnreadable, ConfiguredKeyFallback: configuredKeyFallback,
         ConfiguredKey: configuredKey);
 
@@ -616,6 +617,21 @@ public sealed class NotifySettingsControllerTests
         Assert.IsType<RedirectResult>(off);
         await _store.Received(1).SetSendingAsync(true, 0, "admin-1", Arg.Any<CancellationToken>());
         await _store.Received(1).SetSendingAsync(false, 1, "admin-1", Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task SendingPost_On_WhileSimulating_SaysNobodyIsEmailed_NotThatEmailsAreHeld()
+    {
+        _store.SetSendingAsync(true, 0, "admin-1", Arg.Any<CancellationToken>())
+            .Returns(NotifySettingsSaveResult.Saved(1));
+        _runtime.GetStateAsync(Arg.Any<CancellationToken>()).Returns(State(outbox: OutboxBehaviour.Simulate));
+
+        var sut = Sut();
+        await sut.Sending(0, true);
+
+        var body = (string)sut.TempData["NotifySettingsBannerBody"]!;
+        Assert.Contains("nobody is emailed", body);
+        Assert.DoesNotContain("held", body);
     }
 
     [Fact]

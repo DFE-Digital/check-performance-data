@@ -59,6 +59,19 @@ public sealed class NotificationRuleChoicesTests
         Assert.False(result.HasPublished);
     }
 
+    // A template that is published, but for the other trigger, is not "not published". The label
+    // must not tell the admin to publish something that already is.
+    [Fact]
+    public void Templates_LabelATemplatePublishedForAnotherEmail_AsSuch()
+    {
+        var result = NotificationRuleChoices.Templates(
+            [Template("w-key", "W", EmailTemplateTriggers.ListJoined, published: 2)], "w-key", EmailTemplateTriggers.PagePublished);
+
+        var choice = Assert.Single(result.Choices);
+        Assert.Contains("published for another email", choice.Label);
+        Assert.DoesNotContain("not published", choice.Label);
+    }
+
     [Fact]
     public void Templates_DoNotRepeatTheCurrentKey_WhenItIsPublished()
     {

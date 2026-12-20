@@ -171,6 +171,27 @@ public sealed partial class PageTreeAdminControllerTests
     }
 
     [Fact]
+    public async Task PublishAndNotify_Success_WhileSimulating_SaysNobodyIsEmailed()
+    {
+        var id = Guid.NewGuid();
+        _publishNotifier.PublishAndNotifyAsync(id, Arg.Any<PublishAndNotifyApproval>(), Arg.Any<string?>(),
+            Arg.Any<CancellationToken>()).Returns(new PublishAndNotifyOutcome(PublishAndNotifyResult.Published, 5));
+        _notifyRuntime.GetStateAsync(Arg.Any<CancellationToken>()).Returns(new NotifyRuntimeState(
+            Mode: NotifyMode.NoKey, KeySource: ValueSource.None, KeyName: null, KeyLast4: null,
+            TemplateId: null, TemplateIdSource: ValueSource.None,
+            ReplyToId: null, ReplyToIdSource: ValueSource.None,
+            SendingEnabled: true, ServiceLabel: "svc",
+            ConfiguredValueWarnings: [], DirectSends: DirectSendBehaviour.Mock, Outbox: OutboxBehaviour.Simulate));
+        var sut = Sut();
+
+        await sut.PublishAndNotify(id, 5, "page-change", Guid.NewGuid(), 1, null, false, CancellationToken.None);
+
+        Assert.Equal(
+            "Page published. 5 people follow this page. Emails are simulated on this site, so nobody is emailed.",
+            sut.TempData["PublishNotifyResult"]);
+    }
+
+    [Fact]
     public async Task PublishAndNotify_Success_ReportsTheCountTheServiceQueued_NotTheCountPosted()
     {
         var id = Guid.NewGuid();

@@ -16,6 +16,9 @@ public sealed class TemplateTestSendViewModel
     public required bool CanSendToAddress { get; init; }
 
     public required bool IsFakeNotify { get; init; }
+
+    /// <summary>The most addresses one test send accepts, from the abuse settings.</summary>
+    public required int MaxRecipients { get; init; }
     public IReadOnlyList<string> MarkdownWarnings { get; init; } = [];
     public IReadOnlyList<TemplateTestSendRecord> Recent { get; init; } = [];
 

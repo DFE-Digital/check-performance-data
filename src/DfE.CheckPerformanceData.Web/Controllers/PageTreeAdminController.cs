@@ -349,13 +349,11 @@ public sealed class PageTreeAdminController(
         // read by the /notifications preferences page, and a page never redirects there, so
         // writing to it here only ever leaked the message forward to whoever read that key next.
         // The count is the people who follow the page. Some of them get the change in a summary.
-        // While sending is off the emails stay in the outbox, so the banner says they wait.
-        var held = (await notifyRuntime.GetStateAsync(cancellationToken)).Outbox == OutboxBehaviour.Hold;
+        // The banner ends with what the outbox does now: send, simulate or hold.
+        var outbox = (await notifyRuntime.GetStateAsync(cancellationToken)).Outbox;
         TempData["PublishNotifyResult"] =
             $"Page published. {PreviewCount(outcome.QueuedCount)} {(outcome.QueuedCount == 1 ? "follows" : "follow")} this page. " +
-            (held
-                ? "Email sending is turned off, so their emails will wait until it is turned back on."
-                : "Each gets an email now or in their next summary email.");
+            OutboxWording.AfterPublish(outbox);
         TempData["PublishNotifyShowHistory"] = user is not null
             && await adminAccess.CanAccessAsync(user, AdminNavKeys.NotificationSends);
         return Redirect($"/admin/pages/{id}/edit");

@@ -331,6 +331,53 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
         Assert.Equal(first, row.SourcePageNodeId);
     }
 
+    // A confirmation that may have gone is recorded as not sent, and the link is not revoked. A
+    // repeat request sends a second email, and the first link must still do its job.
+    [Fact]
+    public async Task Request_Again_AfterAFailedSend_LeavesTheFirstLinkConfirmable()
+    {
+        var address = NewAddress();
+        var page = Guid.NewGuid();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx);
+        await sut.RequestAsync(address, _listKey, NewClient(), sourcePageNodeId: page);
+        var firstUrl = CapturedUrl(_mailer);
+        await ctx.SubscriberTokens
+            .Where(t => t.Subscriber!.EmailNormalised == address)
+            .ExecuteUpdateAsync(set => set
+                .SetProperty(t => t.EmailedAtUtc, (DateTime?)null)
+                .SetProperty(t => t.EmailFailedAtUtc, DateTime.UtcNow));
+        await sut.RequestAsync(address, _listKey, NewClient(), sourcePageNodeId: page);
+        Assert.NotEqual(firstUrl, CapturedUrl(_mailer));
+
+        var outcome = await sut.ConfirmAsync(TokenFrom(firstUrl), null, null);
+
+        Assert.Equal(ConfirmSignupResult.Confirmed, outcome.Result);
+        var subscriber = await ctx.Subscribers.SingleAsync(s => s.EmailNormalised == address);
+        var row = await ctx.ListSubscriptions.SingleAsync(s => s.SubscriberId == subscriber.Id);
+        Assert.Equal(page, row.SourcePageNodeId);
+    }
+
+    // The page an earlier link came from stopped offering the list. That link cannot be confirmed,
+    // so it is not a live link, and a request through a page that still offers the list gets an email.
+    [Fact]
+    public async Task Request_ThroughAnotherPage_WhenTheFirstPageNoLongerOffersTheList_SendsAnEmail()
+    {
+        var address = NewAddress();
+        var pageA = Guid.NewGuid();
+        var pageB = Guid.NewGuid();
+        var sourceCheck = new FakeSourceCheck();
+        await using var ctx = fixture.CreateContext();
+        var sut = Sut(ctx, sourceCheck: sourceCheck);
+        await sut.RequestAsync(address, _listKey, NewClient(), sourcePageNodeId: pageA);
+        sourceCheck.ClosedSources.Add(pageA);
+
+        await sut.RequestAsync(address, _listKey, NewClient(), sourcePageNodeId: pageB);
+
+        Assert.Equal(2, _mailer.ReceivedCalls().Count(
+            c => c.GetMethodInfo().Name == nameof(INotificationMailer.SendListConfirmationAsync)));
+    }
+
     [Fact]
     public async Task Confirm_ClearsThePendingSourcePage()
     {

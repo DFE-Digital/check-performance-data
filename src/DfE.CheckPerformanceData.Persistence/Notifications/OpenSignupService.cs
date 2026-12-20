@@ -64,7 +64,7 @@ public sealed class OpenSignupService(
                 $"list {list.Key}", MailingListId: list.Id, PageNodeId: null,
                 (subscriberId, ct) => dbContext.ListSubscriptions.AnyAsync(
                     s => s.SubscriberId == subscriberId && s.MailingListId == list.Id, ct),
-                SignupConfirmationKind.List, list.Name, sourcePageNodeId),
+                SignupConfirmationKind.List, list.Name, sourcePageNodeId, list.Key),
             cancellationToken);
     }
 
@@ -318,7 +318,8 @@ public sealed class OpenSignupService(
         Func<Guid, CancellationToken, Task<bool>> IsAlreadyMemberAsync,
         SignupConfirmationKind Kind,
         string Title,
-        Guid? SourcePageNodeId = null);
+        Guid? SourcePageNodeId = null,
+        string? ListKey = null);
 
     private async Task<OpenSignupOutcome> StartAsync(
         string normalised, string clientKey, NameCollection nameCollection, SubscriberNames? names,
@@ -601,6 +602,8 @@ public sealed class OpenSignupService(
     // Every earlier ConfirmAddress token for this subscriber and target — live or not — loses
     // whichever name was parked on it. Nothing else ever clears these off a token that goes
     // unused, so without this a stranger's typed name would sit in the database indefinitely.
+    // Only the names go. The source page stays: an earlier email may have been delivered although
+    // it was recorded as not sent, and a list link with no source page is refused at confirm.
     private async Task ClearSupersededPendingNamesAsync(
         Guid subscriberId, PendingTarget target, CancellationToken cancellationToken)
     {
@@ -609,8 +612,7 @@ public sealed class OpenSignupService(
             .Where(t => t.SubscriberId == subscriberId
                 && t.MailingListId == target.MailingListId && t.PageNodeId == target.PageNodeId
                 && t.Scope == scope
-                && (t.PendingFirstName != null || t.PendingLastName != null
-                    || t.PendingSourcePageNodeId != null))
+                && (t.PendingFirstName != null || t.PendingLastName != null))
             .ToListAsync(cancellationToken);
 
         if (earlier.Count == 0) return;
@@ -619,7 +621,6 @@ public sealed class OpenSignupService(
         {
             row.PendingFirstName = null;
             row.PendingLastName = null;
-            row.PendingSourcePageNodeId = null;
         }
 
         await dbContext.SaveChangesAsync(cancellationToken);
@@ -646,6 +647,19 @@ public sealed class OpenSignupService(
                 && (t.EmailedAtUtc != null
                     || (t.EmailFailedAtUtc == null && t.CreatedAtUtc > stillQueuedAfter)))
             .ToListAsync(cancellationToken);
+
+        // A list link counts only while its source page still opens the list: confirming it would
+        // be refused otherwise, and a repeat request through another page would send nothing.
+        if (target.ListKey is { } listKey)
+        {
+            var confirmable = new List<SubscriberToken>();
+            foreach (var link in live)
+            {
+                if (await sourceCheck.AllowsOpenListSignupAsync(link.PendingSourcePageNodeId, listKey, cancellationToken))
+                    confirmable.Add(link);
+            }
+            live = confirmable;
+        }
 
         if (live.Count == 0) return false;
 

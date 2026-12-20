@@ -11,6 +11,9 @@ internal sealed class FakeSourceCheck : IOpenSignupSourceCheck
 {
     public bool Open { get; set; } = true;
 
+    /// <summary>Source pages that no longer offer the list, while others still do.</summary>
+    public HashSet<Guid> ClosedSources { get; } = [];
+
     /// <summary>Whether the live widget asks for names, as the editor can change it at any time.</summary>
     public bool AskName { get; set; }
 
@@ -26,7 +29,7 @@ internal sealed class FakeSourceCheck : IOpenSignupSourceCheck
         Guid? sourcePageId, string listKey, CancellationToken cancellationToken = default)
     {
         ListSourcesAsked.Add(sourcePageId);
-        return Task.FromResult(Open);
+        return Task.FromResult(Open && !(sourcePageId is { } id && ClosedSources.Contains(id)));
     }
 
     public Task<bool> OffersListAsync(

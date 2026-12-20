@@ -280,6 +280,34 @@ public sealed class NotifyServiceEmailLogTests
     }
 
     [Fact]
+    public async Task DlqAlert_Mocked_ReportsNotAccepted()
+    {
+        var accepted = await Sut(mode: new JourneyNotifyMode(true, "no key"))
+            .SendDlqThresholdEmailAsync("ops@school.edu", 10, 5);
+
+        Assert.False(accepted);
+    }
+
+    [Fact]
+    public async Task DlqAlert_Sent_ReportsAccepted() =>
+        Assert.True(await Sut().SendDlqThresholdEmailAsync("ops@school.edu", 10, 5));
+
+    [Fact]
+    public async Task DlqAlert_WithNoTemplateId_IsNotSentAndIsRecordedAsNotSent()
+    {
+        var settings = Settings();
+        settings.DlqThresholdTemplateId = "";
+
+        var accepted = await Sut(settings).SendDlqThresholdEmailAsync("ops@school.edu", 10, 5);
+
+        Assert.False(accepted);
+        await _client.DidNotReceiveWithAnyArgs().SendEmailAsync(default!, default!, default);
+        var row = Assert.Single(_rows);
+        Assert.Equal(EmailLogOutcome.NotSent, row.Outcome);
+        Assert.Contains("DlqThresholdTemplateId", row.OutcomeDetail);
+    }
+
+    [Fact]
     public async Task DlqAlert_Mocked_IsRecordedAsNotSent()
     {
         await Sut(mode: new JourneyNotifyMode(true, "no key")).SendDlqThresholdEmailAsync("ops@school.edu", 10, 5);

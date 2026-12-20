@@ -111,4 +111,26 @@ public sealed class DlqRetentionJobTests
         await _notify.Received(1).SendDlqThresholdEmailAsync("owner@example.com", 36, Threshold);
         await _throttle.DidNotReceiveWithAnyArgs().ResetAsync(default);
     }
+
+    [Fact]
+    public async Task WhenStoppedBeforeAnyEmailIsAccepted_ResetsTheClaimWithAFreshTokenAndRethrows()
+    {
+        using var cts = new CancellationTokenSource();
+        _notify.SendDlqThresholdEmailAsync(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>())
+            .Returns<Task<bool>>(_ =>
+            {
+                cts.Cancel();
+                throw new OperationCanceledException(cts.Token);
+            });
+
+        var job = new DlqRetentionJob(
+            Substitute.For<IServiceScopeFactory>(),
+            NullLogger<DlqRetentionJob>.Instance,
+            timeProvider: new FakeTimeProvider(Now));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => job.RunOnceAsync(_settings, _queue, _notify, _throttle, cts.Token));
+
+        await _throttle.Received(1).ResetAsync(CancellationToken.None);
+    }
 }

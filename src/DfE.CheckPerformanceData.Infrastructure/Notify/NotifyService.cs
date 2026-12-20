@@ -148,6 +148,21 @@ public class NotifyService : INotifyService
             ["threshold"] = threshold
         };
 
+        // The same guard as the journey emails: no template id means Notify would reject the call,
+        // so say so in the log and report the alert as not sent. A mocked host carries on.
+        if (string.IsNullOrWhiteSpace(_settings.DlqThresholdTemplateId) && !_mode.IsMocked)
+        {
+            _logger.LogWarning(
+                "No GOV.UK Notify template is configured for the dead-letter alert; not sending it. " +
+                "Set Notify:{SettingName}.", nameof(NotifySettings.DlqThresholdTemplateId));
+            await RecordAsync(
+                DlqThresholdTemplateKey, toEmail, subject, templateId: null, personalisation,
+                EmailLogOutcome.NotSent,
+                $"No GOV.UK Notify template is configured for the dead-letter alert. Set Notify:{nameof(NotifySettings.DlqThresholdTemplateId)}.",
+                messageId: null);
+            return false;
+        }
+
         try
         {
             _logger.LogInformation(
@@ -160,7 +175,9 @@ public class NotifyService : INotifyService
                 personalisation: personalisation);
             await RecordAttemptAsync(
                 DlqThresholdTemplateKey, toEmail, subject, _settings.DlqThresholdTemplateId, personalisation, result);
-            return true;
+            // A mocked host's console client "succeeds" without emailing anyone, so it is not an
+            // accepted alert: the caller must not treat the alert as delivered.
+            return !_mode.IsMocked;
         }
         catch (Exception ex)
         {

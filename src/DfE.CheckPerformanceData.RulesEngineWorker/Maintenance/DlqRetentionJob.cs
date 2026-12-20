@@ -153,7 +153,7 @@ public sealed class DlqRetentionJob : BackgroundService
             "Dead-letter depth {DlqDepth} crossed the alert threshold {Threshold}; alerting {RecipientCount} recipient(s).",
             dlqDepth, threshold, recipients.Count);
 
-        if (!await SendToAnyAsync(recipients, dlqDepth, threshold, notifyService, cancellationToken))
+        if (!await SendToAnyAsync(recipients, dlqDepth, threshold, notifyService, alertThrottle, cancellationToken))
         {
             _logger.LogWarning("No dead-letter alert email was accepted; the next tick tries again.");
             await alertThrottle.ResetAsync(cancellationToken);
@@ -162,7 +162,7 @@ public sealed class DlqRetentionJob : BackgroundService
 
     private async Task<bool> SendToAnyAsync(
         IReadOnlyList<string> recipients, int dlqDepth, int threshold, INotifyService notifyService,
-        CancellationToken cancellationToken)
+        IDeadLetterAlertThrottle alertThrottle, CancellationToken cancellationToken)
     {
         var anyAccepted = false;
         foreach (var recipient in recipients)
@@ -176,6 +176,10 @@ public sealed class DlqRetentionJob : BackgroundService
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
+                // A stop before any alert was accepted must not keep the claim, or the next run
+                // would stay quiet for a whole interval. The reset cannot use the stopped token.
+                if (!anyAccepted)
+                    await alertThrottle.ResetAsync(CancellationToken.None);
                 throw;
             }
             catch (Exception ex)

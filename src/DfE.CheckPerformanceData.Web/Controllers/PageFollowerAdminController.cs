@@ -36,7 +36,6 @@ public sealed class PageFollowerAdminController(
     public static string ListNameTakenMessage(string name) =>
         $"Another list is already called '{name}'. Enter a different name.";
 
-    private const int DefaultPageSize = 20;
     private const int MaxFilterLength = 200;
     private const int RecentSendCount = 10;
 
@@ -198,6 +197,6 @@ public sealed class PageFollowerAdminController(
     private async Task<int> ResolvePageSizeAsync()
     {
         var size = await settings.GetIntAsync(SettingKeys.CmsPageLength);
-        return size > 0 ? size : DefaultPageSize;
+        return AdminListPaging.Size(size);
     }
 }

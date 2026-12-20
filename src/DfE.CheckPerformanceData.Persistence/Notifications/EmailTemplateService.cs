@@ -676,7 +676,7 @@ public sealed class EmailTemplateService(
         // refuses the second, which then rejects its refused rows and picks the next free key.
         for (var attempt = 1; ; attempt++)
         {
-            var key = await UniqueKeyAsync(Slugify(name), cancellationToken);
+            var key = await UniqueKeyAsync(KeySlug.From(name, "template"), cancellationToken);
             try
             {
                 return await InsertTemplateAsync(name, description, definition.Trigger, key, userId, cancellationToken);
@@ -1155,26 +1155,9 @@ public sealed class EmailTemplateService(
                 """)
             .ToListAsync(cancellationToken);
 
-    private async Task<string> UniqueKeyAsync(string baseSlug, CancellationToken cancellationToken)
-    {
-        var candidate = baseSlug;
-        var suffix = 1;
-        while (await dbContext.EmailTemplates.AnyAsync(t => t.Key == candidate, cancellationToken))
-        {
-            suffix++;
-            candidate = $"{baseSlug}-{suffix}";
-        }
-
-        return candidate;
-    }
-
-    private static string Slugify(string name)
-    {
-        var lowered = (name ?? string.Empty).Trim().ToLowerInvariant();
-        var slug = System.Text.RegularExpressions.Regex.Replace(lowered, @"[^a-z0-9]+", "-").Trim('-');
-        if (slug.Length > 60) slug = slug[..60].Trim('-');
-        return string.IsNullOrEmpty(slug) ? "template" : slug;
-    }
+    private Task<string> UniqueKeyAsync(string baseSlug, CancellationToken cancellationToken) =>
+        KeySlug.UniqueAsync(baseSlug, candidate =>
+            dbContext.EmailTemplates.AnyAsync(t => t.Key == candidate, cancellationToken));
 
     private static EmailTemplateVersionDto Map(EmailTemplateVersion v, bool isLive) => new()
     {

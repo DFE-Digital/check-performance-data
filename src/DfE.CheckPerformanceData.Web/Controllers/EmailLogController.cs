@@ -25,7 +25,6 @@ public sealed class EmailLogController(
 {
     private const string ResultBannerKey = "EmailLogResult";
     private const string ResultBannerKindKey = "EmailLogResultKind";
-    private const int DefaultPageSize = 20;
 
     [HttpGet("/admin/notifications/email-log")]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
@@ -193,7 +192,7 @@ public sealed class EmailLogController(
     private async Task<int> ResolvePageSizeAsync()
     {
         var size = await settings.GetIntAsync(SettingKeys.CmsPageLength);
-        return size > 0 ? size : DefaultPageSize;
+        return AdminListPaging.Size(size);
     }
 
     private static int TotalPages(int total, int pageSize) =>

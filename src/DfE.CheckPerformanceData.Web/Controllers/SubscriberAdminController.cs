@@ -25,7 +25,6 @@ public sealed class SubscriberAdminController(
     IMailingListMembershipAdminService memberships,
     IPageFollowerAdminService followers) : Controller
 {
-    private const int DefaultPageSize = 20;
     private const string ResultBannerKey = "SubscriberAdminResult";
 
     [HttpGet("/admin/notifications/subscribers")]
@@ -57,7 +56,7 @@ public sealed class SubscriberAdminController(
     private async Task<int> ResolvePageSizeAsync()
     {
         var size = await settings.GetIntAsync(SettingKeys.CmsPageLength);
-        return size > 0 ? size : DefaultPageSize;
+        return AdminListPaging.Size(size);
     }
 
     [HttpGet("/admin/notifications/subscribers/{id:guid}")]

@@ -23,7 +23,6 @@ public sealed class MailingListAdminController(
     ICurrentUserService currentUser) : Controller
 {
     private const string ResultBannerKey = "MailingListsResult";
-    private const int DefaultPageSize = 20;
 
     public const string KeyImmutableMessage =
         "The key cannot be changed. Sign-up buttons on pages and files already exported refer to " +
@@ -421,7 +420,7 @@ public sealed class MailingListAdminController(
     private async Task<int> ResolvePageSizeAsync()
     {
         var size = await settings.GetIntAsync(SettingKeys.CmsPageLength);
-        return size > 0 ? size : DefaultPageSize;
+        return AdminListPaging.Size(size);
     }
 
     // Streams the query results straight to the response body as CSV — no intermediate string

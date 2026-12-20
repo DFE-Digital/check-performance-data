@@ -85,7 +85,7 @@ public sealed class NotificationRuleService(
         if (await TemplateArchivedErrorAsync(template!.Key, ct) is { } archived) return archived;
 
         var now = _clock.GetUtcNow().UtcDateTime;
-        var baseSlug = Slugify(input.Name!);
+        var baseSlug = KeySlug.From(input.Name, "rule");
         var rule = new NotificationRule
         {
             Id = Guid.NewGuid(),
@@ -611,23 +611,7 @@ public sealed class NotificationRuleService(
                 .ToList();
     }
 
-    private async Task<string> UniqueKeyAsync(string baseSlug, CancellationToken ct)
-    {
-        var candidate = baseSlug;
-        var suffix = 1;
-        while (await dbContext.NotificationRules.AnyAsync(r => r.Key == candidate, ct))
-        {
-            suffix++;
-            candidate = $"{baseSlug}-{suffix}";
-        }
-        return candidate;
-    }
-
-    private static string Slugify(string? name)
-    {
-        var lowered = (name ?? string.Empty).Trim().ToLowerInvariant();
-        var slug = Regex.Replace(lowered, "[^a-z0-9]+", "-").Trim('-');
-        if (slug.Length > 60) slug = slug[..60].Trim('-');
-        return string.IsNullOrEmpty(slug) ? "rule" : slug;
-    }
+    private Task<string> UniqueKeyAsync(string baseSlug, CancellationToken ct) =>
+        KeySlug.UniqueAsync(baseSlug, candidate =>
+            dbContext.NotificationRules.AnyAsync(r => r.Key == candidate, ct));
 }

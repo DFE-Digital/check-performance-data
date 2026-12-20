@@ -23,7 +23,6 @@ public sealed class NotificationSendsController(
 {
     private const string ResultBannerKey = "SendHistoryResult";
     private const string ResultBannerKindKey = "SendHistoryResultKind";
-    private const int DefaultPageSize = 20;
 
     // The audit actor is the sign-in subject, the same identifier
     // ICurrentUserService.UserId gives every other notification admin action.
@@ -208,7 +207,7 @@ public sealed class NotificationSendsController(
     private async Task<int> ResolvePageSizeAsync()
     {
         var size = await settings.GetIntAsync(SettingKeys.CmsPageLength);
-        return size > 0 ? size : DefaultPageSize;
+        return AdminListPaging.Size(size);
     }
 
     private static int ParsePage(string? value) =>

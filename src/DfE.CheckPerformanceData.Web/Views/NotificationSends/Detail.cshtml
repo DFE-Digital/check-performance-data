@@ -228,7 +228,9 @@
         <govuk-confirm-modal id="confirm-stop-send"
             title="Stop sending this email?"
             warning-text="Emails that have already been sent cannot be recalled."
-            body="@($"The {send.Counts.Waiting:N0} emails still waiting will not be sent. A stopped send cannot be restarted.")"
+            body="@($"The {send.Counts.Waiting:N0} emails still waiting will not be sent."
+                + (send.Counts.HeldWaiting > 0 ? $" The {send.Counts.HeldWaiting:N0} changes waiting for a summary email will be left out of it." : "")
+                + " A stopped send cannot be restarted.")"
             confirm-label="Yes, stop sending"
             destructive="true"
             form-action="/admin/notifications/sends/@send.Id/stop"

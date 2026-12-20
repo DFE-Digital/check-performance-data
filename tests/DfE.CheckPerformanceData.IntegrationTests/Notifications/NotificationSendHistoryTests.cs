@@ -435,6 +435,26 @@ public sealed partial class NotificationSendHistoryTests(PostgresFixture fixture
         }
     }
 
+    // A Pending row that holds a Notify reference may already be at Notify, so it counts as in
+    // flight, not as waiting. The stop does not promise to prevent it.
+    [Fact]
+    public async Task List_APendingRowWithAReference_CountsAsInFlight_NotWaiting()
+    {
+        var sendId = await SeedSendAsync(DateTime.UtcNow.AddYears(5), "Uncertain",
+            [new SeededRow("Pending"), new SeededRow("Pending")]);
+        await using var ctx = fixture.CreateContext();
+        var first = await ctx.NotificationSendRecipients.Where(r => r.NotificationSendId == sendId)
+            .OrderBy(r => r.Id).Select(r => r.Id).FirstAsync();
+        await ctx.NotificationSendRecipients.Where(r => r.Id == first)
+            .ExecuteUpdateAsync(set => set.SetProperty(r => r.UnconfirmedClientReference, sendId.ToString()));
+
+        var summary = await Sut(ctx).GetAsync(sendId);
+
+        Assert.NotNull(summary);
+        Assert.Equal(1, summary!.Counts.Waiting);
+        Assert.Equal(1, summary.Counts.InFlight);
+    }
+
     [Fact]
     public async Task Get_UnknownSend_IsNull()
     {

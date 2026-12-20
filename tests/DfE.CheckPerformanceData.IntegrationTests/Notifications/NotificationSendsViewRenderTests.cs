@@ -192,6 +192,29 @@ public sealed class NotificationSendsViewRenderTests
         Assert.Contains("__RequestVerificationToken", html);
     }
 
+    // Stopping also removes the held changes from the summary emails, so the pop-up says so.
+    [Fact]
+    public async Task Detail_StopConfirmation_CountsTheHeldChangesToo()
+    {
+        var send = new NotificationSendSummary
+        {
+            Id = Guid.NewGuid(), QueuedAtUtc = DateTime.UtcNow, Subject = "KS4 checking window: dates changed",
+            Kind = "PageChanged", PageNodeId = Guid.NewGuid(), PageTitle = "KS4 guidance", PagePath = "ks4-guidance",
+            RecipientCount = 4,
+            Counts = new NotificationSendCounts(0, 0, 0, 0, 0, 0, new DeliveryBreakdown(0, 0, 0), Held: 4, HeldWaiting: 4)
+        };
+        var model = new NotificationSendDetailViewModel
+        {
+            Send = send, Recipients = new NotificationRecipientPage([], 0), Filter = RecipientStateFilter.All,
+            CurrentPage = 1, TotalPages = 0, CanStop = true, PageSize = 20,
+            CanOpenPages = false, CanOpenTemplates = false, CanOpenRules = false, CanOpenSuppressions = false
+        };
+
+        var html = await RenderAsync("Detail", model);
+
+        Assert.Contains("4 changes waiting for a summary email will be left out of it", html);
+    }
+
     [Fact]
     public async Task Detail_SaysSentEmailsCannotBeRecalled()
     {

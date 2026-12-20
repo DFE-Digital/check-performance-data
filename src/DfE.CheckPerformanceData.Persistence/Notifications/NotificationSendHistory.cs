@@ -151,10 +151,15 @@ public sealed class NotificationSendHistory(
 
         var countRows = await dbContext.NotificationSendRecipients
             .Where(r => sendIds.Contains(r.NotificationSendId))
-            .GroupBy(r => new { r.NotificationSendId, r.Status, r.DeliveryStatus, r.SkipReason })
+            .GroupBy(r => new
+            {
+                r.NotificationSendId, r.Status, r.DeliveryStatus, r.SkipReason,
+                // A Pending row with a reference may already be at Notify.
+                Uncertain = r.UnconfirmedClientReference != null
+            })
             .Select(g => new
             {
-                g.Key.NotificationSendId, g.Key.Status, g.Key.DeliveryStatus, g.Key.SkipReason,
+                g.Key.NotificationSendId, g.Key.Status, g.Key.DeliveryStatus, g.Key.SkipReason, g.Key.Uncertain,
                 Count = g.Count()
             })
             .ToListAsync(ct);
@@ -214,7 +219,9 @@ public sealed class NotificationSendHistory(
                 .Select(c => (DeliveryOutcomes.Classify(c.Status, c.DeliveryStatus), c.Count)));
 
             var counts = new NotificationSendCounts(
-                Waiting: CountOf("Pending"), InFlight: CountOf("Sending"),
+                Waiting: forSend.Where(c => c.Status == "Pending" && !c.Uncertain).Sum(c => c.Count),
+                InFlight: CountOf("Sending")
+                    + forSend.Where(c => c.Status == "Pending" && c.Uncertain).Sum(c => c.Count),
                 Sent: CountOf("Sent"), Failed: CountOf("Failed"),
                 // A duplicate-address row was never a candidate to send — it is recorded so the
                 // audit shows the address was seen, not because the drain had anything left to do

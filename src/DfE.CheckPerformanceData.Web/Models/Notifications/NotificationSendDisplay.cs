@@ -16,7 +16,10 @@ public static class NotificationSendDisplay
     /// <summary>One line that says how far the delivery of a send has got.</summary>
     public static string DeliveryText(NotificationSendCounts counts)
     {
-        if (counts.Delivery.Attempted == 0 && counts.Waiting + counts.InFlight == 0) return "Not started";
+        // Rows that were skipped or held for a summary mean the send has begun, even though no
+        // email has been tried yet.
+        if (counts.Delivery.Attempted == 0 && counts.Waiting + counts.InFlight == 0
+            && counts.Skipped == 0 && counts.Held == 0) return "Not started";
         var parts = new List<string>
         {
             $"{counts.Delivery.Delivered:N0} delivered",

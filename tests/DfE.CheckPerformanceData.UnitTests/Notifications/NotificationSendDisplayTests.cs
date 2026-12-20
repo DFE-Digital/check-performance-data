@@ -14,6 +14,25 @@ public sealed class NotificationSendDisplayTests
         Assert.Equal("Not started", NotificationSendDisplay.DeliveryText(counts));
     }
 
+    // A send whose every change went into summary emails has nothing sent yet, but it has started:
+    // its changes are waiting for a summary.
+    [Fact]
+    public void DeliveryText_IsNotNotStarted_WhenEveryRowIsHeldForASummary()
+    {
+        var counts = new NotificationSendCounts(0, 0, 0, 0, 0, 0, new DeliveryBreakdown(0, 0, 0), Held: 3, HeldWaiting: 3);
+
+        Assert.Equal("0 delivered · 0 failed · 0 unknown · 3 in a summary email",
+            NotificationSendDisplay.DeliveryText(counts));
+    }
+
+    [Fact]
+    public void DeliveryText_IsNotNotStarted_WhenEveryRowWasSkipped()
+    {
+        var counts = new NotificationSendCounts(0, 0, 0, 0, 2, 0, new DeliveryBreakdown(0, 0, 0));
+
+        Assert.Equal("0 delivered · 0 failed · 0 unknown · 2 not sent", NotificationSendDisplay.DeliveryText(counts));
+    }
+
     [Fact]
     public void DeliveryText_ListsTheParts_AndAddsWaitingAndNotSentOnlyWhenPresent()
     {

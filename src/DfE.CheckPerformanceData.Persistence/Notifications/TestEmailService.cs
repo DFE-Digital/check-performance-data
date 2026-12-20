@@ -27,8 +27,6 @@ public sealed class TestEmailService(
     private const string AuditEntityType = "NotifyTestEmail";
     private const string AuditAction = "SendTest";
     private const string ClientReference = "admin-test-email";
-    private const int AuditSubjectMaxLength = 200;
-
     private const int SubjectMaxLength = 200;
     private const int BodyMaxLength = 5000;
     private const string SignedInMessage = "You must be signed in to send a test.";
@@ -157,15 +155,13 @@ public sealed class TestEmailService(
         CancellationToken cancellationToken)
     {
         var state = await runtime.GetStateAsync(cancellationToken);
-        var subject = request.Subject.Length > AuditSubjectMaxLength
-            ? request.Subject[..AuditSubjectMaxLength]
-            : request.Subject;
 
         var payload = JsonSerializer.Serialize(new
         {
             recipientHash = hash,
             recipientMasked = masked,
-            subject,
+            // Never the text: the admin typed it, and the audit row is permanent.
+            subjectLength = request.Subject.Length,
             bodyLength = request.Body.Length,
             environment = environment.Name,
             serviceLabel = state.ServiceLabel,

@@ -10,12 +10,9 @@ namespace DfE.CheckPerformanceData.Application.Notifications;
 /// </summary>
 public interface ITestEmailService
 {
-    Task<TestEmailSendResult> SendAsync(
-        TestEmailRequest request, TemplateTestSender sender, CancellationToken cancellationToken = default);
-
     /// <summary>The admin test-email form's whole send: validates the recipient list, subject and
-    /// body, then sends to each address under the shared test-send rate limits. Callers use this,
-    /// not <see cref="SendAsync"/>, so no path sends without the limits.</summary>
+    /// body, then sends to each address under the shared test-send rate limits. It is the only way
+    /// in, so no path sends without the limits.</summary>
     Task<TestEmailBatchResult> SendToAddressesAsync(
         string? to, string? subject, string? body, TemplateTestSender sender,
         CancellationToken cancellationToken = default);

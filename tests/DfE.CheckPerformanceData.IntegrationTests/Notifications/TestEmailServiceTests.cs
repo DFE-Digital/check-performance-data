@@ -348,18 +348,22 @@ public sealed class TestEmailServiceTests : IAsyncLifetime
         Assert.Equal("SendTest", row.Action);
         Assert.DoesNotContain("audited@example.com", row.NewValues);
         Assert.DoesNotContain("My body text", row.NewValues);
+        // The admin typed the subject, so it may hold a name or a pasted address. The audit row is
+        // permanent: it records how long the subject was, never what it said.
+        Assert.DoesNotContain("My subject", row.NewValues);
 
         using var doc = JsonDocument.Parse(row.NewValues!);
         var root = doc.RootElement;
         Assert.False(string.IsNullOrEmpty(root.GetProperty("recipientHash").GetString()));
-        Assert.Equal("My subject", root.GetProperty("subject").GetString());
+        Assert.False(root.TryGetProperty("subject", out _));
+        Assert.Equal("My subject".Length, root.GetProperty("subjectLength").GetInt32());
         Assert.Equal("My body text".Length, root.GetProperty("bodyLength").GetInt32());
         Assert.Equal("review-99", root.GetProperty("environment").GetString());
         Assert.Equal("Sent", root.GetProperty("outcome").GetString());
     }
 
     [Fact]
-    public async Task SendAsync_LongSubject_IsTruncatedTo200CharactersInTheAudit()
+    public async Task SendAsync_LongSubject_IsAuditedByLengthOnly()
     {
         await using var ctx = _fixture.CreateContext();
         var sender = Sender();
@@ -373,7 +377,8 @@ public sealed class TestEmailServiceTests : IAsyncLifetime
             .OrderByDescending(a => a.Timestamp)
             .FirstAsync();
         using var doc = JsonDocument.Parse(row.NewValues!);
-        Assert.Equal(200, doc.RootElement.GetProperty("subject").GetString()!.Length);
+        Assert.DoesNotContain("aaaaaaaaaa", row.NewValues);
+        Assert.Equal(250, doc.RootElement.GetProperty("subjectLength").GetInt32());
     }
 
     [Fact]

@@ -3180,13 +3180,16 @@ public sealed partial class NotificationOutboxJobTests(PostgresFixture fixture) 
     public async Task ASkippedRowBetweenUnavailableAnswers_DoesNotResetTheCount()
     {
         var sendId = await SeedSendAsync(watchers: 4);
-        // The claim takes rows oldest first. Distinct times fix the order, and the third row's
-        // address is suppressed, so the drain skips it between the unavailable answers.
+        // The claim takes rows oldest first, from every send in the database. Distinct times fix the
+        // order, and the third row's address is suppressed, so the drain skips it between the
+        // unavailable answers. The times are years back, so these rows come before any row another
+        // test left waiting: the suite runs for longer than ten minutes, and a row left an earlier
+        // test would otherwise be claimed first and take one of the three answers.
         await using (var ctx = fixture.CreateContext())
         {
             var ids = await ctx.NotificationSendRecipients.Where(r => r.NotificationSendId == sendId)
                 .Select(r => r.Id).ToListAsync();
-            var start = DateTime.UtcNow.AddMinutes(-10);
+            var start = DateTime.UtcNow.AddYears(-20);
             for (var i = 0; i < ids.Count; i++)
             {
                 var id = ids[i];

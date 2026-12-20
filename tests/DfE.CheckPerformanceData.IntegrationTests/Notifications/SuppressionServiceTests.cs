@@ -456,7 +456,7 @@ public sealed class SuppressionServiceTests(PostgresFixture fixture) : IAsyncLif
             {
                 Id = Guid.NewGuid(), NotificationSendId = sendId, SubscriberId = subscriberId,
                 Status = "Sent", CreatedAtUtc = sentAtUtc, SentAtUtc = sentAtUtc,
-                NotifyMessageId = messageId, Attempts = 1
+                NotifyMessageId = messageId, Attempts = 1, SentToEmail = $"{subscriberId:N}@school.test"
             });
             return (sendId, messageId);
         }

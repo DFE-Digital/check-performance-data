@@ -303,6 +303,7 @@ public sealed class NotificationStatsPageRenderTests(PostgresFixture fixture) : 
         ctx.PageNodeVersions.Add(new PageNodeVersion
         {
             Id = Guid.NewGuid(), PageNodeId = pageId, VersionId = 1, IsCurrent = true,
+            PublishFrom = now.AddHours(-1),
             Content = ContentPageJson.Serialize(tree), BodyPlainText = string.Empty,
             CreatedDate = now, UpdatedDate = now
         });

@@ -133,7 +133,7 @@ public sealed class NotificationClockTests(PostgresFixture fixture) : IAsyncLife
         await using var ctx = fixture.CreateContext();
         ctx.SubscriberTokens.Add(new SubscriberToken
         {
-            Id = Guid.NewGuid(), SubscriberId = _subscriberId, TokenHash = hash,
+            Id = Guid.NewGuid(), SubscriberId = _subscriberId, TokenHash = hash, EmailNormalised = _address,
             Scope = nameof(SubscriberTokenScope.ConfirmAddress),
             CreatedAtUtc = Start.UtcDateTime, ExpiresAtUtc = expiresAt
         });

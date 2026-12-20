@@ -1267,7 +1267,7 @@ public sealed class SubscriberReconcilerTests(PostgresFixture fixture) : IAsyncL
             {
                 Id = mineRecipientId, NotificationSendId = sendId, SubscriberId = mineId,
                 Status = "Sent", CreatedAtUtc = DateTime.UtcNow, SentAtUtc = DateTime.UtcNow,
-                NotifyMessageId = messageId, Attempts = 1
+                NotifyMessageId = messageId, Attempts = 1, SentToEmail = _email
             });
             await seed.SaveChangesAsync();
         }

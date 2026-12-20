@@ -172,7 +172,7 @@ public sealed class NotifySettingsTests(PlaywrightFixture fixture) : PageTest
             // The second sentence depends on the environment's Notify configuration. Unit tests
             // check which sentence the controller picks.
             await Expect(Page.Locator(".govuk-notification-banner--success")).ToContainTextAsync(
-                new Regex("Page-change emails that were waiting will now be sent|Sending is on, but emails are still held"));
+                new Regex("Page-change emails that were waiting will now be sent|Sending is on, but emails are (still held|simulated)"));
             await Expect(Page.GetByText("not currently being sent")).ToHaveCountAsync(0);
         }
         finally

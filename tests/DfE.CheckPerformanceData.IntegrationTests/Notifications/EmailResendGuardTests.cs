@@ -493,6 +493,57 @@ public sealed class EmailResendGuardTests(PostgresFixture fixture) : IAsyncLifet
         Assert.False(await Sut(ctx).RecordResentAsync(Entry(email, clientReference: "list-signup-confirmation"), "m"));
     }
 
+    // A resend that failed but may have reached Notify marks the send's failed row with the send id,
+    // so "Retry failed" asks Notify about the email before it sends.
+    [Fact]
+    public async Task RecordMayHaveGone_PutsTheClientReferenceOnTheSendsFailedRow()
+    {
+        var email = NewAddress();
+        var subscriberId = await AddSubscriberAsync(email, follows: true);
+        var sendId = await AddSendAsync();
+        await AddRecipientAsync(sendId, subscriberId, "Failed");
+
+        bool changed;
+        await using (var ctx = fixture.CreateContext())
+        {
+            changed = await Sut(ctx).RecordMayHaveGoneAsync(Entry(email, clientReference: sendId.ToString()));
+        }
+
+        Assert.True(changed);
+        await using var verify = fixture.CreateContext();
+        var row = await verify.NotificationSendRecipients.AsNoTracking()
+            .SingleAsync(r => r.NotificationSendId == sendId);
+        Assert.Equal("Failed", row.Status);
+        Assert.Equal(sendId.ToString(), row.UnconfirmedClientReference);
+    }
+
+    [Theory]
+    [InlineData("Pending")]
+    [InlineData("Sent")]
+    [InlineData("Skipped")]
+    public async Task RecordMayHaveGone_LeavesARowThatIsNotFailed(string status)
+    {
+        var email = NewAddress();
+        var subscriberId = await AddSubscriberAsync(email, follows: true);
+        var sendId = await AddSendAsync();
+        await AddRecipientAsync(sendId, subscriberId, status);
+
+        await using var ctx = fixture.CreateContext();
+        Assert.False(await Sut(ctx).RecordMayHaveGoneAsync(Entry(email, clientReference: sendId.ToString())));
+        Assert.Null((await ctx.NotificationSendRecipients.AsNoTracking()
+            .SingleAsync(r => r.NotificationSendId == sendId)).UnconfirmedClientReference);
+    }
+
+    [Fact]
+    public async Task RecordMayHaveGone_ForAnEmailAboutNoSend_ChangesNothing()
+    {
+        var email = NewAddress();
+        await AddSubscriberAsync(email, follows: true);
+        await using var ctx = fixture.CreateContext();
+
+        Assert.False(await Sut(ctx).RecordMayHaveGoneAsync(Entry(email, clientReference: "list-signup-confirmation")));
+    }
+
     [Fact]
     public async Task APageChangeEmail_WhenOnlyAnotherAddressIsPending_IsAllowed()
     {

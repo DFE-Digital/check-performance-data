@@ -29,4 +29,12 @@ public interface IEmailResendGuard
     /// is checked with the rest of the send. True when a send's row changed.
     /// </summary>
     Task<bool> RecordResentAsync(EmailLogEntryView entry, string notifyMessageId, CancellationToken ct = default);
+
+    /// <summary>
+    /// Records a failed resend that may have reached GOV.UK Notify (a 5xx or a timeout). When the
+    /// row came from a send, and that send's row for this address failed, the row keeps the send id
+    /// as its client reference. "Retry failed" then asks Notify about the email before it sends.
+    /// True when a send's row changed.
+    /// </summary>
+    Task<bool> RecordMayHaveGoneAsync(EmailLogEntryView entry, CancellationToken ct = default);
 }

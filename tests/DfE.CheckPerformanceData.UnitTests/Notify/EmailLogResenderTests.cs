@@ -391,6 +391,59 @@ public sealed class EmailLogResenderTests
         Assert.Equal(EmailLogResendStatus.Sent, result.Status);
     }
 
+    // The two records go in separate try blocks: an outcome record that throws must not stop the
+    // send's failed row being taken over, or "Retry failed" delivers the email a second time.
+    [Fact]
+    public async Task WhenTheOutcomeCannotBeRecorded_TheSendsFailedRowIsStillTakenOver()
+    {
+        var entry = StoredGeneric();
+        MailerReturns(new NotifySendOutcome { Succeeded = true, MessageId = "new-message" });
+        _links.RecordResendOutcomeAsync(Arg.Any<EmailLogEntryView>(), Arg.Any<EmailLogOutcome>(), Arg.Any<CancellationToken>())
+            .Returns<Task>(_ => throw new InvalidOperationException("database down"));
+
+        var result = await _sut.ResendAsync(entry.Id, ResentBy);
+
+        Assert.Equal(EmailLogResendStatus.Sent, result.Status);
+        await _guard.Received(1).RecordResentAsync(entry, "new-message", Arg.Any<CancellationToken>());
+    }
+
+    // A timeout or a 5xx may have reached Notify, so the failed row keeps the send's reference and
+    // "Retry failed" asks Notify before it sends. A 4xx did not go, so the row stays as it is.
+    [Fact]
+    public async Task AFailedResendThatMayHaveGone_MarksTheSendsRowAsUncertain()
+    {
+        var entry = StoredGeneric();
+        MailerReturns(new NotifySendOutcome { Succeeded = false, Error = "timeout" });
+
+        await _sut.ResendAsync(entry.Id, ResentBy);
+
+        await _guard.Received(1).RecordMayHaveGoneAsync(entry, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task AFailedResendThatNotifyRefused_LeavesTheSendsRowAlone()
+    {
+        var entry = StoredGeneric();
+        MailerReturns(new NotifySendOutcome { Succeeded = false, NotSent = true, Error = "bad request" });
+
+        await _sut.ResendAsync(entry.Id, ResentBy);
+
+        await _guard.DidNotReceiveWithAnyArgs().RecordMayHaveGoneAsync(default!, default);
+    }
+
+    [Fact]
+    public async Task WhenTheUncertainRowCannotBeMarked_TheResendStillReportsTheFailure()
+    {
+        var entry = StoredGeneric();
+        MailerReturns(new NotifySendOutcome { Succeeded = false, Error = "timeout" });
+        _guard.RecordMayHaveGoneAsync(entry, Arg.Any<CancellationToken>())
+            .Returns<Task>(_ => throw new InvalidOperationException("database down"));
+
+        var result = await _sut.ResendAsync(entry.Id, ResentBy);
+
+        Assert.Equal(EmailLogResendStatus.Failed, result.Status);
+    }
+
     // --- Fresh links: the log keeps no live token ---
 
     private const string MaskedBody = "[Stop](https://x.test/notifications/unsubscribe/[redacted])";

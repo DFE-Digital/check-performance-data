@@ -103,6 +103,23 @@ public sealed class EmailResendGuard(
         }, ct);
     }
 
+    // A failed resend that may have reached Notify: the send's failed row keeps the send id as its
+    // reference, so the outbox asks Notify before it sends that row again. Only a row that is still
+    // Failed and holds no reference changes.
+    public async Task<bool> RecordMayHaveGoneAsync(EmailLogEntryView entry, CancellationToken ct = default)
+    {
+        if (!Guid.TryParse(entry.ClientReference, out var sendId)) return false;
+        var address = EmailAddressNormaliser.Normalise(entry.Recipient);
+        var reference = sendId.ToString();
+
+        var changed = await dbContext.NotificationSendRecipients
+            .Where(r => r.NotificationSendId == sendId && r.Status == "Failed"
+                        && r.UnconfirmedClientReference == null
+                        && r.Subscriber != null && r.Subscriber.EmailNormalised == address)
+            .ExecuteUpdateAsync(set => set.SetProperty(r => r.UnconfirmedClientReference, reference), ct);
+        return changed > 0;
+    }
+
     // An email from the outbox carries its send id as its client reference. The send's kind says
     // who still wants the email, by the rule the outbox uses before it sends:
     //   - a list welcome: a confirmed row on the address is on the list, and the list is not deleted;

@@ -123,19 +123,32 @@ public sealed class EmailLogResender(
         }
 
         // The outcome is known now, so it is recorded whatever the caller's token says. A failure
-        // here must not turn an email that went into an error for the admin.
+        // here must not turn an email that went into an error for the admin. Each record has its own
+        // try: one that fails must not stop the other, or "Retry failed" could send the email again.
+        // A confirm link that went is kept by a repeat sign-up request; one that did not is
+        // replaced.
+        await TryRecordAsync(entry, () => links.RecordResendOutcomeAsync(renewed, attempt.Outcome, CancellationToken.None));
+
+        // An email that went takes over a failed row of the send it came from, so "Retry failed"
+        // does not deliver it a second time. One that failed but may have reached Notify marks that
+        // row, so "Retry failed" asks Notify first.
+        if (attempt.Outcome == EmailLogOutcome.Sent && attempt.NotifyMessageId is { } messageId)
+        {
+            await TryRecordAsync(entry, () => guard.RecordResentAsync(entry, messageId, CancellationToken.None));
+        }
+        else if (attempt.Outcome == EmailLogOutcome.Failed && attempt.MayHaveGone)
+        {
+            await TryRecordAsync(entry, () => guard.RecordMayHaveGoneAsync(entry, CancellationToken.None));
+        }
+
+        return EmailLogResendResult.From(attempt);
+    }
+
+    private async Task TryRecordAsync(EmailLogEntryView entry, Func<Task> record)
+    {
         try
         {
-            // A confirm link that went is kept by a repeat sign-up request; one that did not is
-            // replaced.
-            await links.RecordResendOutcomeAsync(renewed, attempt.Outcome, CancellationToken.None);
-
-            // An email that went takes over a failed row of the send it came from, so "Retry
-            // failed" does not deliver it a second time.
-            if (attempt.Outcome == EmailLogOutcome.Sent && attempt.NotifyMessageId is { } messageId)
-            {
-                await guard.RecordResentAsync(entry, messageId, CancellationToken.None);
-            }
+            await record();
         }
         catch (Exception ex)
         {
@@ -143,8 +156,6 @@ public sealed class EmailLogResender(
                 "Email log entry {EntryId} was resent, but its outcome could not be recorded: {ExceptionType}",
                 entry.Id, ex.GetType().Name);
         }
-
-        return EmailLogResendResult.From(attempt);
     }
 
     private Task ReleaseAsync(EmailLogEntryView entry, string claimedBy, DateTime claimedAt, CancellationToken ct) =>
@@ -237,7 +248,8 @@ public sealed class EmailLogResender(
         {
             return new EmailResendResult(
                 EmailLogOutcome.Failed,
-                outcome.Error is null ? null : EmailLogRecording.DescribeNotifyError(outcome.Error));
+                outcome.Error is null ? null : EmailLogRecording.DescribeNotifyError(outcome.Error),
+                MayHaveGone: !outcome.NotSent);
         }
 
         if (outcome.Mocked)

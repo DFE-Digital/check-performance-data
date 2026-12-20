@@ -12,7 +12,9 @@ namespace DfE.CheckPerformanceData.Infrastructure.Notify;
 /// lookup also finds an email that Notify accepted on any earlier attempt of that row.
 ///
 /// Always uses the real status client. A mocked send never fails without an answer, so there is
-/// nothing for the database-backed fake to report. With no key to read Notify with, this throws.
+/// nothing for the database-backed fake to report. A mocked channel sent nothing to Notify, so it
+/// answers "not found" and a reclaimed row sends again as a mocked attempt. A live channel with no
+/// key to read Notify with throws.
 ///
 /// Registered per scope. The outbox opens one scope for each pass, so a pass reads each reference
 /// once, however many of its rows need the answer. A failed read is not kept.
@@ -49,6 +51,8 @@ public sealed class NotifyAcceptedLookup(
         string clientReference, CancellationToken cancellationToken)
     {
         var channel = await runtime.GetChannelAsync(NotifyChannelPurpose.Status, cancellationToken);
+        if (channel.IsMocked) return [];
+
         var client = channel.StatusClient ?? throw new NotifyStatusUnavailableException();
 
         var all = new List<NotifyMessageStatus>();

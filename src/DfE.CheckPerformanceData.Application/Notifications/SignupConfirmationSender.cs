@@ -36,9 +36,10 @@ public sealed class SignupConfirmationSender(
                 _ => throw new ArgumentOutOfRangeException(nameof(email), email.Kind, "Unknown confirmation kind.")
             };
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception)
         {
             // Recorded whatever the caller's token says, so a repeat request sends a fresh link.
+            // A cancelled send may have reached Notify, so it is marked like any other failure.
             await gate.RecordNotSentAsync(email, CancellationToken.None);
             throw;
         }
@@ -56,8 +57,9 @@ public sealed class SignupConfirmationSender(
         // NotSent and MayHaveGone are recorded the same way, on purpose. This only stamps the
         // failure time. It does not revoke the link, so a link that was in fact delivered still
         // works, source page included. A repeat request then sends a fresh link at once, so the
-        // worst case is two confirmation emails. The follow welcome keeps its reservation when the email may have
-        // gone, because it has a 24-hour wait to protect. A sign-up confirmation has no such wait.
+        // worst case is two confirmation emails. The follow welcome keeps its reservation when the
+        // email may have gone, because it has a 24-hour wait to protect. A sign-up confirmation has
+        // no such wait.
         await gate.RecordNotSentAsync(email, CancellationToken.None);
 
         if (result == DirectSendResult.Mocked)

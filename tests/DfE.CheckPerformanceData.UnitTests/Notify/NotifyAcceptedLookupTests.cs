@@ -101,7 +101,7 @@ public sealed class NotifyAcceptedLookupTests
     {
         _runtime.GetChannelAsync(NotifyChannelPurpose.Status, Arg.Any<CancellationToken>())
             .Returns(new NotifyChannel(
-                Substitute.For<INotifyEmailClient>(), null, IsMocked: true, MockReason: null,
+                Substitute.For<INotifyEmailClient>(), null, IsMocked: false, MockReason: null,
                 TemplateId: null, ReplyToId: null));
 
         await Assert.ThrowsAsync<NotifyStatusUnavailableException>(
@@ -258,5 +258,23 @@ public sealed class NotifyAcceptedLookupTests
         Assert.Null(await Sut().FindAcceptedAsync(Reference, Address));
         await _status.Received(1).GetEmailStatusesByReferenceAsync(
             Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>());
+    }
+
+    private void ChannelIs(bool mocked)
+    {
+        _runtime.GetChannelAsync(NotifyChannelPurpose.Status, Arg.Any<CancellationToken>())
+            .Returns(new NotifyChannel(
+                Substitute.For<INotifyEmailClient>(), StatusClient: null, IsMocked: mocked, MockReason: null,
+                TemplateId: null, ReplyToId: null));
+    }
+
+    // In simulate mode nothing was sent to Notify, so Notify cannot hold an email. "Not found" lets
+    // a reclaimed row send as a mocked attempt instead of failing after 72 hours.
+    [Fact]
+    public async Task AMockedChannel_AnswersNotFound_WithoutAskingNotify()
+    {
+        ChannelIs(mocked: true);
+
+        Assert.Null(await Sut().FindAcceptedAsync(Reference, Address));
     }
 }

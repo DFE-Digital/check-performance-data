@@ -55,6 +55,39 @@ public static partial class EmailLinkRedaction
     public static string Fill(string text, string prefix, string token) =>
         text.Replace(prefix + Marker, prefix + token, StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// Whether every masked token link in <paramref name="text"/> points at this service: the link
+    /// starts with <paramref name="linkBaseUrl"/> exactly, or, with no base configured, starts at
+    /// the root. A masked link to another host, or one that only has the service's address inside
+    /// a longer address, is not ours to fill with a live token.
+    /// </summary>
+    public static bool MaskedLinksAreUnder(string? text, string? linkBaseUrl)
+    {
+        if (string.IsNullOrEmpty(text)) return true;
+
+        var expected = string.IsNullOrWhiteSpace(linkBaseUrl) ? string.Empty : linkBaseUrl.Trim().TrimEnd('/');
+        foreach (var prefix in TokenPathPrefixes)
+        {
+            var from = 0;
+            while (text.IndexOf(prefix + Marker, from, StringComparison.OrdinalIgnoreCase) is var at and >= 0)
+            {
+                var start = at;
+                while (start > 0 && !LinkEnds(text[start - 1])) start--;
+
+                var origin = text[start..at];
+                if (!string.Equals(origin, expected, StringComparison.OrdinalIgnoreCase)) return false;
+                if (expected.Length > 0 && !EmailLinkGuard.TryCheck(origin + prefix + "x", expected, out _)) return false;
+
+                from = at + prefix.Length;
+            }
+        }
+
+        return true;
+    }
+
+    // The characters that end a link in an email body: white space, brackets, quotes and angle brackets.
+    private static bool LinkEnds(char ch) => char.IsWhiteSpace(ch) || "()[]<>\"'".Contains(ch);
+
     /// <summary>The tokens in the preferences links that <paramref name="text"/> holds.</summary>
     public static IReadOnlyList<string> PreferencesTokensIn(string? text) =>
         string.IsNullOrEmpty(text)

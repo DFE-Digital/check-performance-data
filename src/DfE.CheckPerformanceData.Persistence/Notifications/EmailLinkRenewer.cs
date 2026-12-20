@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.Application.Notify;
 using DfE.CheckPerformanceData.Persistence.Contexts;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
@@ -22,11 +23,13 @@ namespace DfE.CheckPerformanceData.Persistence.Notifications;
 /// renewer does not guess. A confirmation whose token row is gone is refused too.
 /// A confirmation gets a new confirm token for the same sign-up, as a repeated sign-up request
 /// does. A masked unsubscribe link gets a new page token, and a masked preferences link gets a new
-/// preferences token, as the outbox mints them. A row with no masked link goes as it is.
+/// preferences token, as the outbox mints them. A masked link is filled only when it starts with the
+/// current link base address (or at the root when none is set), otherwise the resend is refused.
+/// A row with no masked link goes as it is.
 /// </summary>
 public sealed partial class EmailLinkRenewer(
     IPortalDbContext dbContext, ISubscriberTokenService tokens, IOptions<NotificationAbuseSettings> abuse,
-    IOpenSignupSourceCheck sourceCheck, TimeProvider? clock = null)
+    IOpenSignupSourceCheck sourceCheck, IOptions<NotifySettings> notify, TimeProvider? clock = null)
     : IEmailLinkRenewer
 {
     // How long before its log row the first send can have started its follow. A send does that,
@@ -74,6 +77,10 @@ public sealed partial class EmailLinkRenewer(
         if (plan.Refusal is not null) return null;
 
         var texts = TextsOf(entry).ToList();
+
+        // A masked link is filled only when it points at this service now. Checked before any token
+        // is made, so a refusal leaves no live token behind.
+        if (!texts.All(t => EmailLinkRedaction.MaskedLinksAreUnder(t, notify.Value.LinkBaseUrl))) return null;
         var replacements = new List<(string Prefix, string Token)>();
         var settingsLink = false;
 

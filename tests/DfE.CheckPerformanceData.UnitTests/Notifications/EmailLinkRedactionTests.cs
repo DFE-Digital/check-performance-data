@@ -80,4 +80,20 @@ public sealed class EmailLinkRedactionTests
         Assert.DoesNotContain("%", redacted);
         Assert.DoesNotContain("xYz09876", redacted);
     }
+
+    [Theory]
+    [InlineData("[a](https://cpd.example/notifications/preferences/[redacted])", "https://cpd.example", true)]
+    [InlineData("[a](HTTPS://CPD.example/notifications/unsubscribe/[redacted]) x", "https://cpd.example/", true)]
+    [InlineData("go to /notifications/confirm/[redacted]", null, true)]
+    [InlineData("no masked link at https://other.example/page", "https://cpd.example", true)]
+    [InlineData("[a](https://old.example/notifications/preferences/[redacted])", "https://cpd.example", false)]
+    [InlineData("[a](https://cpd.example.evil.test/notifications/preferences/[redacted])", "https://cpd.example", false)]
+    [InlineData("[a](https://x.test/?u=https://cpd.example/notifications/preferences/[redacted])", "https://cpd.example", false)]
+    [InlineData("[a](https://cpd.example/r?to=/notifications/preferences/[redacted])", "https://cpd.example", false)]
+    [InlineData("[a](/notifications/preferences/[redacted])", "https://cpd.example", false)]
+    [InlineData("[a](https://cpd.example/notifications/preferences/[redacted])", null, false)]
+    public void MaskedLinksAreUnder_AcceptsOnlyLinksStartingWithTheBase(string text, string? baseUrl, bool expected)
+    {
+        Assert.Equal(expected, EmailLinkRedaction.MaskedLinksAreUnder(text, baseUrl));
+    }
 }

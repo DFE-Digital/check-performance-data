@@ -1,4 +1,5 @@
 using DfE.CheckPerformanceData.Application.Notifications;
+using DfE.CheckPerformanceData.Application.Notify;
 using DfE.CheckPerformanceData.IntegrationTests.Fixtures;
 using DfE.CheckPerformanceData.Persistence.Contexts;
 using DfE.CheckPerformanceData.Persistence.Entities;
@@ -85,9 +86,10 @@ public sealed class EmailLinkRenewerTests(PostgresFixture fixture) : IAsyncLifet
             .ExecuteDeleteAsync();
     }
 
-    private static EmailLinkRenewer Sut(PortalDbContext ctx, IOpenSignupSourceCheck? sourceCheck = null) =>
+    private static EmailLinkRenewer Sut(
+        PortalDbContext ctx, IOpenSignupSourceCheck? sourceCheck = null, string? linkBaseUrl = Host) =>
         new(ctx, new SubscriberTokenService(ctx, new Fixtures.StubSettingService()), Options.Create(new NotificationAbuseSettings()),
-            sourceCheck ?? new FakeSourceCheck());
+            sourceCheck ?? new FakeSourceCheck(), Options.Create(new NotifySettings { LinkBaseUrl = linkBaseUrl }));
 
     private static string NewAddress() => $"{Guid.NewGuid():N}@school.test";
 
@@ -205,6 +207,45 @@ public sealed class EmailLinkRenewerTests(PostgresFixture fixture) : IAsyncLifet
         Assert.Equal($"{Host}/notifications/unsubscribe/{unsubscribe}", renewed.UnsubscribeUrl);
         await AssertLiveAsync(unsubscribe, subscriberId, SubscriberTokenScope.UnsubscribePage, _pageId);
         await AssertLiveAsync(manage, subscriberId, SubscriberTokenScope.ManagePreferences, null);
+    }
+
+    // A masked link is filled only when it points at this service now. A link to the host that the
+    // first send used, or one that merely looks like a token path, must never receive a live token.
+    [Theory]
+    [InlineData("[Manage](https://old-host.example/notifications/preferences/[redacted])")]
+    [InlineData("[Manage](https://evil.example/r?u=https://cpd.example.gov.uk/notifications/preferences/[redacted])")]
+    [InlineData("[Manage](https://cpd.example.gov.uk.evil.example/notifications/preferences/[redacted])")]
+    [InlineData("[Manage](https://cpd.example.gov.uk/redirect?to=/notifications/preferences/[redacted])")]
+    [InlineData("[Manage](http://cpd.example.gov.uk/notifications/preferences/[redacted])")]
+    [InlineData("[Manage](/notifications/preferences/[redacted])")]
+    public async Task AMaskedLink_NotUnderTheCurrentBase_IsNotRenewed_AndLeavesNoLiveToken(string body)
+    {
+        var email = NewAddress();
+        var subscriberId = await AddSubscriberAsync(email);
+        var sendId = await AddSendAsync();
+        var entry = Stored(email, sendId.ToString(), body, unsubscribeUrl: null);
+
+        await using var ctx = fixture.CreateContext();
+        var renewed = await Sut(ctx).RenewAsync(entry);
+
+        Assert.Null(renewed);
+        Assert.Equal(0, await TokenCountAsync(subscriberId));
+    }
+
+    [Fact]
+    public async Task AMaskedLink_WithNoBaseConfigured_IsRenewedOnlyWhenRootRelative()
+    {
+        var email = NewAddress();
+        var subscriberId = await AddSubscriberAsync(email);
+        var sendId = await AddSendAsync();
+
+        await using var ctx = fixture.CreateContext();
+        var relative = Stored(email, sendId.ToString(), "[Manage](/notifications/preferences/[redacted])", null);
+        var absolute = Stored(email, sendId.ToString(), $"[Manage]({Host}/notifications/preferences/[redacted])", null);
+
+        Assert.Null(await Sut(ctx, linkBaseUrl: null).RenewAsync(absolute));
+        Assert.Equal(0, await TokenCountAsync(subscriberId));
+        Assert.NotNull(await Sut(ctx, linkBaseUrl: null).RenewAsync(relative));
     }
 
     // A resend that sends nothing after the renewal leaves no live link behind.

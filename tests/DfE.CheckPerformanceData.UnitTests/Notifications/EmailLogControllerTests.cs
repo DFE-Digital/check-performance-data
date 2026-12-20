@@ -1,3 +1,4 @@
+using DfE.CheckPerformanceData.Web.Common;
 using DfE.CheckPerformanceData.Application.Admin;
 using System.Reflection;
 using System.Security.Claims;
@@ -336,7 +337,7 @@ public sealed class EmailLogControllerTests
         var result = await Build().Resend(Guid.NewGuid(), "sent", "jo@school.test", "2", CancellationToken.None);
 
         Assert.Equal("/admin/notifications/email-log?status=sent&q=jo%40school.test&page=2",
-            Assert.IsType<RedirectResult>(result).Url);
+            Assert.IsType<SeeOtherRedirectResult>(result).Url);
     }
 
     [Fact]
@@ -346,7 +347,7 @@ public sealed class EmailLogControllerTests
 
         var result = await Build().Delete(Guid.NewGuid(), null, "needle", null, CancellationToken.None);
 
-        Assert.Equal("/admin/notifications/email-log?q=needle", Assert.IsType<RedirectResult>(result).Url);
+        Assert.Equal("/admin/notifications/email-log?q=needle", Assert.IsType<SeeOtherRedirectResult>(result).Url);
     }
 
     // ── Detail ─────────────────────────────────────────────────────────────
@@ -391,7 +392,7 @@ public sealed class EmailLogControllerTests
         var result = await controller.Resend(id, "not-sent", null, "2", CancellationToken.None);
 
         await _resender.Received(1).ResendAsync(id, "subject-lead", Arg.Any<CancellationToken>());
-        var redirect = Assert.IsType<RedirectResult>(result);
+        var redirect = Assert.IsType<SeeOtherRedirectResult>(result);
         Assert.Equal("/admin/notifications/email-log?status=not-sent&page=2", redirect.Url);
         Assert.Equal("success", controller.TempData["EmailLogResultKind"]);
         Assert.Contains("sent", (string)controller.TempData["EmailLogResult"]!, StringComparison.OrdinalIgnoreCase);
@@ -410,7 +411,7 @@ public sealed class EmailLogControllerTests
         var controller = Build();
         var result = await controller.Resend(id, null, null, null, CancellationToken.None);
 
-        var redirect = Assert.IsType<RedirectResult>(result);
+        var redirect = Assert.IsType<SeeOtherRedirectResult>(result);
         Assert.Equal("/admin/notifications/email-log", redirect.Url);
         Assert.Equal("important", controller.TempData["EmailLogResultKind"]);
         var message = (string)controller.TempData["EmailLogResult"]!;
@@ -437,7 +438,7 @@ public sealed class EmailLogControllerTests
 
         var result = await Build().Resend(Guid.NewGuid(), "//evil.example", null, "-4", CancellationToken.None);
 
-        Assert.Equal("/admin/notifications/email-log", Assert.IsType<RedirectResult>(result).Url);
+        Assert.Equal("/admin/notifications/email-log", Assert.IsType<SeeOtherRedirectResult>(result).Url);
     }
 
     // ── Delete ─────────────────────────────────────────────────────────────
@@ -475,7 +476,7 @@ public sealed class EmailLogControllerTests
         var result = await controller.Delete(id, "failed", null, null, CancellationToken.None);
 
         await _log.Received(1).DeleteAsync(id, Arg.Any<CancellationToken>());
-        Assert.Equal("/admin/notifications/email-log?status=failed", Assert.IsType<RedirectResult>(result).Url);
+        Assert.Equal("/admin/notifications/email-log?status=failed", Assert.IsType<SeeOtherRedirectResult>(result).Url);
         Assert.Equal("Email log entry deleted", controller.TempData["EmailLogResult"]);
         Assert.Equal("success", controller.TempData["EmailLogResultKind"]);
     }

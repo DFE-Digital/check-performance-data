@@ -198,7 +198,7 @@ public sealed class EmailTemplateTestSendControllerTests
         var sut = Sut();
         var result = await sut.SendToMe(_templateId, 2, CancellationToken.None);
 
-        Assert.IsType<RedirectToActionResult>(result);
+        Assert.Equal($"/admin/notifications/templates/{_templateId}/versions/2/test", Assert.IsType<SeeOtherRedirectResult>(result).Url);
         var banner = (string)sut.TempData["TestSendBannerBody"]!;
         Assert.DoesNotContain("delivered", banner, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("received", banner, StringComparison.OrdinalIgnoreCase);
@@ -213,7 +213,7 @@ public sealed class EmailTemplateTestSendControllerTests
         var sut = Sut();
         var result = await sut.SendToMe(_templateId, 2, CancellationToken.None);
 
-        Assert.IsType<RedirectToActionResult>(result);
+        Assert.Equal($"/admin/notifications/templates/{_templateId}/versions/2/test", Assert.IsType<SeeOtherRedirectResult>(result).Url);
         Assert.Equal("Test email logged, not sent", sut.TempData["TestSendBannerHeading"]);
         Assert.False((bool)sut.TempData["TestSendBannerIsSuccess"]!);
     }

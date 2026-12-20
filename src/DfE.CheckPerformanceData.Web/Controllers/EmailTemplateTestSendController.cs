@@ -96,7 +96,7 @@ public sealed class EmailTemplateTestSendController(
                 TempData[BannerHeadingKey] = "Success";
                 TempData[BannerBodyKey] = $"Test email sent to {result.MaskedRecipient}.";
                 TempData[BannerIsSuccessKey] = true;
-                return RedirectToAction(nameof(Index), new { id, version });
+                return new SeeOtherRedirectResult($"/admin/notifications/templates/{id}/versions/{version}/test");
 
             case TemplateTestSendStatus.Logged:
                 TempData[BannerHeadingKey] = "Test email logged, not sent";
@@ -104,7 +104,7 @@ public sealed class EmailTemplateTestSendController(
                     $"Written to the application log for {result.MaskedRecipient}. This environment " +
                     "uses the console fake, so nothing was actually sent.";
                 TempData[BannerIsSuccessKey] = false;
-                return RedirectToAction(nameof(Index), new { id, version });
+                return new SeeOtherRedirectResult($"/admin/notifications/templates/{id}/versions/{version}/test");
 
             case TemplateTestSendStatus.NoSuchVersion:
                 return NotFound();

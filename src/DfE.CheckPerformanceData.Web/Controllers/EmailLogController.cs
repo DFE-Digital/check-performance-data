@@ -1,4 +1,5 @@
 using DfE.CheckPerformanceData.Application.Admin;
+using DfE.CheckPerformanceData.Web.Common;
 using DfE.CheckPerformanceData.Web.Extensions;
 using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Application.Settings;
@@ -132,7 +133,7 @@ public sealed class EmailLogController(
                 break;
         }
 
-        return Redirect(EmailLogListQuery.ListUrl(status, page, q));
+        return new SeeOtherRedirectResult(EmailLogListQuery.ListUrl(status, page, q));
     }
 
     // A plain confirmation page rather than a script-driven dialogue: no JavaScript runs on the
@@ -164,7 +165,7 @@ public sealed class EmailLogController(
 
         TempData[ResultBannerKey] = "Email log entry deleted";
         TempData[ResultBannerKindKey] = "success";
-        return Redirect(EmailLogListQuery.ListUrl(status, page, q));
+        return new SeeOtherRedirectResult(EmailLogListQuery.ListUrl(status, page, q));
     }
 
     private static EmailLogDetailViewModel DetailModel(

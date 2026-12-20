@@ -187,12 +187,15 @@ public sealed class MailingListAdminService(
     }
 
     public async Task SetActiveAsync(
-        Guid id, bool isActive, string? userId, CancellationToken cancellationToken = default)
+        Guid id, bool isActive, string? userId, uint? expectedVersion = null,
+        CancellationToken cancellationToken = default)
     {
         // Loaded and tracked rather than an ExecuteUpdateAsync, so closing or reopening a list goes
         // through the context's own change audit instead of bypassing it.
         var list = await dbContext.MailingLists.SingleOrDefaultAsync(l => l.Id == id, cancellationToken);
-        if (list is null || list.IsActive == isActive) return;
+        if (list is null) return;
+        RowVersion.Expect(dbContext, list, expectedVersion);
+        if (list.IsActive == isActive) return;
 
         list.IsActive = isActive;
 
@@ -208,10 +211,11 @@ public sealed class MailingListAdminService(
             UserId = userId
         });
 
-        await dbContext.SaveChangesAsync(cancellationToken);
+        await RowVersion.SaveAsync(dbContext, cancellationToken);
     }
 
-    public async Task DeleteAsync(Guid id, string? userId, CancellationToken cancellationToken = default)
+    public async Task DeleteAsync(
+        Guid id, string? userId, uint? expectedVersion = null, CancellationToken cancellationToken = default)
     {
         await dbContext.ExecuteInTransactionAsync(async () =>
         {
@@ -230,6 +234,11 @@ public sealed class MailingListAdminService(
 
             var list = await dbContext.MailingLists.SingleOrDefaultAsync(l => l.Id == id, cancellationToken);
             if (list is null) return;
+
+            // Checked under the row lock, before anything is removed, so a list that was renamed or
+            // closed since the confirmation page loaded keeps its members.
+            if (expectedVersion is { } expected && RowVersion.Of(dbContext, list) != expected)
+                throw new ConcurrencyConflictException();
 
             // The memberships hold names, and nothing sends to a deleted list, so they go with it.
             // The ledger records each one as a list deletion, which the statistics do not count
@@ -409,6 +418,7 @@ public sealed class MailingListAdminService(
             IsActive = l.IsActive,
             NameCollection = l.NameCollection,
             CreatedAtUtc = l.CreatedAtUtc,
+            Version = EF.Property<uint>(l, RowVersion.Column),
             ActiveMembers = l.Subscriptions.Count(s =>
                 s.Subscriber.ConfirmedAtUtc != null
                 && !AddressSuppression.SuppressedEmails(dbContext).Contains(s.Subscriber.EmailNormalised)),

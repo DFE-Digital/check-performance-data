@@ -55,16 +55,23 @@ public interface IMailingListAdminService
     /// <summary>
     /// Opens or closes a list. Closing keeps the members and the export and refuses new joins.
     /// </summary>
-    Task SetActiveAsync(Guid id, bool isActive, string? userId, CancellationToken cancellationToken = default);
+    /// <remarks>With <paramref name="expectedVersion"/> set, a list that changed since the page loaded is refused
+    /// with <see cref="ConcurrencyConflictException"/> and nothing changes.</remarks>
+    Task SetActiveAsync(
+        Guid id, bool isActive, string? userId, uint? expectedVersion = null,
+        CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Hides a list rather than destroying it. The list row stays in the database for the record,
     /// but it disappears from every admin page, sign-up widget and preferences page, and its key
     /// stays taken so it cannot be reused. Its memberships are deleted, because they hold names
     /// and nothing sends to a deleted list. Writes an audit entry holding the name, key and member
-    /// count, never an address. Does nothing for an unknown or already hidden list.
+    /// count, never an address. Does nothing for an unknown or already hidden list. With
+    /// <paramref name="expectedVersion"/> set, a list that changed since the page loaded is refused with
+    /// <see cref="ConcurrencyConflictException"/> and nothing is deleted.
     /// </summary>
-    Task DeleteAsync(Guid id, string? userId, CancellationToken cancellationToken = default);
+    Task DeleteAsync(
+        Guid id, string? userId, uint? expectedVersion = null, CancellationToken cancellationToken = default);
 
     Task<IReadOnlyList<MailingListMember>> GetMembersAsync(
         Guid id, MailingListMemberFilter filter, CancellationToken cancellationToken = default);

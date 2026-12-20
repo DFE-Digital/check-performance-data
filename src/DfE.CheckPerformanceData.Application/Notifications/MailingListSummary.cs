@@ -24,4 +24,8 @@ public sealed record MailingListSummary
     public required int JoinedLast7Days { get; init; }
     public required int JoinedLast30Days { get; init; }
     public required DateTime CreatedAtUtc { get; init; }
+
+    /// <summary>The row version read in the same query as the rest, so a form built from this summary
+    /// carries the version of the values it shows.</summary>
+    public uint Version { get; init; }
 }

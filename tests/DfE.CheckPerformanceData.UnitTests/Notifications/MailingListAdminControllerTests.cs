@@ -483,10 +483,10 @@ public sealed class MailingListAdminControllerTests
         _lists.GetByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(Summary());
         var controller = Build();
 
-        var result = await controller.Close("ks4", CancellationToken.None);
+        var result = await controller.Close("ks4", null, CancellationToken.None);
 
         Assert.IsType<RedirectResult>(result);
-        await _lists.Received(1).SetActiveAsync(ListId, false, "admin-sub", Arg.Any<CancellationToken>());
+        await _lists.Received(1).SetActiveAsync(ListId, false, "admin-sub", Arg.Any<uint?>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -495,10 +495,88 @@ public sealed class MailingListAdminControllerTests
         _lists.GetByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(Summary(isActive: false));
         var controller = Build();
 
-        var result = await controller.Reopen("ks4", CancellationToken.None);
+        var result = await controller.Reopen("ks4", null, CancellationToken.None);
 
         Assert.IsType<RedirectResult>(result);
-        await _lists.Received(1).SetActiveAsync(ListId, true, "admin-sub", Arg.Any<CancellationToken>());
+        await _lists.Received(1).SetActiveAsync(ListId, true, "admin-sub", Arg.Any<uint?>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Close_PassesThePostedVersionToTheService()
+    {
+        _lists.GetByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(Summary());
+
+        await Build().Close("ks4", 42u, CancellationToken.None);
+
+        await _lists.Received(1).SetActiveAsync(ListId, false, "admin-sub", 42u, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Reopen_PassesThePostedVersionToTheService()
+    {
+        _lists.GetByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(Summary(isActive: false));
+
+        await Build().Reopen("ks4", 42u, CancellationToken.None);
+
+        await _lists.Received(1).SetActiveAsync(ListId, true, "admin-sub", 42u, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Close_WhenTheListChangedMeanwhile_ShowsTheBanner_AndRedirectsToTheList()
+    {
+        _lists.GetByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(Summary());
+        _lists.SetActiveAsync(ListId, false, "admin-sub", 42u, Arg.Any<CancellationToken>())
+            .Returns(Task.FromException(new ConcurrencyConflictException()));
+        var controller = Build();
+
+        var result = await controller.Close("ks4", 42u, CancellationToken.None);
+
+        Assert.Equal("/admin/notifications/lists/ks4", Assert.IsType<RedirectResult>(result).Url);
+        Assert.Equal(AdminConcurrency.Message, controller.TempData["MailingListsResult"]);
+    }
+
+    [Fact]
+    public async Task ConfirmClose_CarriesTheListVersion()
+    {
+        _lists.GetByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(Summary() with { Version = 17 });
+
+        var result = await Build().ConfirmClose("ks4", CancellationToken.None);
+
+        Assert.Equal(17u, Assert.IsType<MailingListCloseViewModel>(Assert.IsType<ViewResult>(result).Model).Version);
+    }
+
+    [Fact]
+    public async Task ConfirmDelete_CarriesTheListVersion()
+    {
+        _lists.GetByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(Summary() with { Version = 17 });
+
+        var result = await Build().ConfirmDelete("ks4", CancellationToken.None);
+
+        Assert.Equal(17u, Assert.IsType<MailingListDeleteViewModel>(Assert.IsType<ViewResult>(result).Model).Version);
+    }
+
+    [Fact]
+    public async Task Delete_PassesThePostedVersionToTheService()
+    {
+        _lists.GetByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(Summary());
+
+        await Build().Delete("ks4", 0, 42u, CancellationToken.None);
+
+        await _lists.Received(1).DeleteAsync(ListId, "admin-sub", 42u, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Delete_WhenTheListChangedMeanwhile_ShowsTheBanner_AndRedirectsToTheList()
+    {
+        _lists.GetByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(Summary());
+        _lists.DeleteAsync(ListId, "admin-sub", 42u, Arg.Any<CancellationToken>())
+            .Returns(Task.FromException(new ConcurrencyConflictException()));
+        var controller = Build();
+
+        var result = await controller.Delete("ks4", 0, 42u, CancellationToken.None);
+
+        Assert.Equal("/admin/notifications/lists/ks4", Assert.IsType<RedirectResult>(result).Url);
+        Assert.Equal(AdminConcurrency.Message, controller.TempData["MailingListsResult"]);
     }
 
     // ── Delete ──────────────────────────────────────────────────────────────
@@ -540,11 +618,11 @@ public sealed class MailingListAdminControllerTests
         _lists.GetByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(Summary());
         var controller = Build();
 
-        var result = await controller.Delete("ks4", 0, CancellationToken.None);
+        var result = await controller.Delete("ks4", 0, null, CancellationToken.None);
 
         var redirect = Assert.IsType<RedirectResult>(result);
         Assert.Equal("/admin/notifications/lists", redirect.Url);
-        await _lists.Received(1).DeleteAsync(ListId, "admin-sub", Arg.Any<CancellationToken>());
+        await _lists.Received(1).DeleteAsync(ListId, "admin-sub", Arg.Any<uint?>(), Arg.Any<CancellationToken>());
         Assert.Equal("'KS4 updates' has been deleted.", controller.TempData["MailingListsResult"]);
     }
 
@@ -553,14 +631,14 @@ public sealed class MailingListAdminControllerTests
     {
         _lists.GetByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(Summary(total: 9));
 
-        var result = await Build().Delete("ks4", 7, CancellationToken.None);
+        var result = await Build().Delete("ks4", 7, null, CancellationToken.None);
 
         var view = Assert.IsType<ViewResult>(result);
         Assert.Equal("Delete", view.ViewName);
         var model = Assert.IsType<MailingListDeleteViewModel>(view.Model);
         Assert.Equal(9, model.TotalMembers);
         Assert.True(model.CountChanged);
-        await _lists.DidNotReceive().DeleteAsync(Arg.Any<Guid>(), Arg.Any<string?>(), Arg.Any<CancellationToken>());
+        await _lists.DidNotReceive().DeleteAsync(Arg.Any<Guid>(), Arg.Any<string?>(), Arg.Any<uint?>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -568,10 +646,10 @@ public sealed class MailingListAdminControllerTests
     {
         _lists.GetByKeyAsync("ks4", Arg.Any<CancellationToken>()).Returns(Summary(total: 0));
 
-        var result = await Build().Delete("ks4", null, CancellationToken.None);
+        var result = await Build().Delete("ks4", null, null, CancellationToken.None);
 
         Assert.IsType<ViewResult>(result);
-        await _lists.DidNotReceive().DeleteAsync(Arg.Any<Guid>(), Arg.Any<string?>(), Arg.Any<CancellationToken>());
+        await _lists.DidNotReceive().DeleteAsync(Arg.Any<Guid>(), Arg.Any<string?>(), Arg.Any<uint?>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -579,10 +657,10 @@ public sealed class MailingListAdminControllerTests
     {
         _lists.GetByKeyAsync("nope", Arg.Any<CancellationToken>()).Returns((MailingListSummary?)null);
 
-        var result = await Build().Delete("nope", 0, CancellationToken.None);
+        var result = await Build().Delete("nope", 0, null, CancellationToken.None);
 
         Assert.IsType<NotFoundResult>(result);
-        await _lists.DidNotReceive().DeleteAsync(Arg.Any<Guid>(), Arg.Any<string?>(), Arg.Any<CancellationToken>());
+        await _lists.DidNotReceive().DeleteAsync(Arg.Any<Guid>(), Arg.Any<string?>(), Arg.Any<uint?>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]

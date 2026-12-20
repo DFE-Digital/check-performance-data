@@ -186,6 +186,48 @@ public sealed class MailingListAdminServiceTests(PostgresFixture fixture) : IAsy
         Assert.Equal(1, summary.ActiveMembers);
     }
 
+    [Fact]
+    public async Task Closing_WithAStaleVersion_IsRefused_AndLeavesTheListOpen()
+    {
+        var listId = await NewListAsync();
+        uint seen;
+        await using (var read = fixture.CreateContext()) seen = await Sut(read).GetRowVersionAsync(listId);
+        await using (var other = fixture.CreateContext())
+            await Sut(other).UpdateAsync(listId, "Renamed meanwhile", null, "other-admin");
+
+        await using var ctx = fixture.CreateContext();
+        await Assert.ThrowsAsync<ConcurrencyConflictException>(
+            () => Sut(ctx).SetActiveAsync(listId, isActive: false, "admin", seen));
+
+        await using var verify = fixture.CreateContext();
+        Assert.True((await Sut(verify).GetAsync(listId))!.IsActive);
+    }
+
+    [Fact]
+    public async Task Closing_WithTheCurrentVersion_Closes()
+    {
+        var listId = await NewListAsync();
+        uint seen;
+        await using (var read = fixture.CreateContext()) seen = await Sut(read).GetRowVersionAsync(listId);
+
+        await using var ctx = fixture.CreateContext();
+        await Sut(ctx).SetActiveAsync(listId, isActive: false, "admin", seen);
+
+        await using var verify = fixture.CreateContext();
+        Assert.False((await Sut(verify).GetAsync(listId))!.IsActive);
+    }
+
+    [Fact]
+    public async Task TheSummaryCarriesTheSameVersionAsGetRowVersion()
+    {
+        var listId = await NewListAsync();
+        await using var ctx = fixture.CreateContext();
+
+        var summary = await Sut(ctx).GetAsync(listId);
+
+        Assert.Equal(await Sut(ctx).GetRowVersionAsync(listId), summary!.Version);
+    }
+
     // Closing or reopening a list is an admin action, so the audit names who did it, as the
     // delete and the export do. The actor comes from the caller, not from the context's user.
     [Theory]

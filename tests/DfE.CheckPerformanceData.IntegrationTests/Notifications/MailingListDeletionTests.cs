@@ -221,6 +221,44 @@ public sealed class MailingListDeletionTests(PostgresFixture fixture) : IAsyncLi
         Assert.NotNull((await verify.MailingLists.IgnoreQueryFilters().SingleAsync(l => l.Id == id)).DeletedAtUtc);
     }
 
+    // The confirmation page carries the list's version. If somebody renamed or closed the list
+    // since, the delete is refused and neither the list nor its members change.
+    [Fact]
+    public async Task Deleting_WithAStaleVersion_IsRefused_AndChangesNothing()
+    {
+        var (id, _) = await NewListAsync();
+        await AddMemberAsync(id);
+        uint seen;
+        await using (var read = fixture.CreateContext()) seen = await Admin(read).GetRowVersionAsync(id);
+        await using (var other = fixture.CreateContext())
+            await Admin(other).UpdateAsync(id, "Renamed meanwhile", null, "other-admin");
+
+        await using (var ctx = fixture.CreateContext())
+        {
+            await Assert.ThrowsAsync<ConcurrencyConflictException>(
+                () => Admin(ctx).DeleteAsync(id, "admin-sub", seen));
+        }
+
+        await using var verify = fixture.CreateContext();
+        Assert.Null((await verify.MailingLists.IgnoreQueryFilters().SingleAsync(l => l.Id == id)).DeletedAtUtc);
+        Assert.True(await verify.ListSubscriptions.IgnoreQueryFilters().AnyAsync(s => s.MailingListId == id));
+        Assert.Equal(0, await verify.AuditEntries.CountAsync(a =>
+            a.EntityId == id.ToString() && a.Action == "MailingListDelete"));
+    }
+
+    [Fact]
+    public async Task Deleting_WithTheCurrentVersion_Deletes()
+    {
+        var (id, _) = await NewListAsync();
+        uint seen;
+        await using (var read = fixture.CreateContext()) seen = await Admin(read).GetRowVersionAsync(id);
+
+        await using (var ctx = fixture.CreateContext()) await Admin(ctx).DeleteAsync(id, "admin-sub", seen);
+
+        await using var verify = fixture.CreateContext();
+        Assert.NotNull((await verify.MailingLists.IgnoreQueryFilters().SingleAsync(l => l.Id == id)).DeletedAtUtc);
+    }
+
     [Fact]
     public async Task DeletingAnUnknownOrAlreadyDeletedList_DoesNothing()
     {

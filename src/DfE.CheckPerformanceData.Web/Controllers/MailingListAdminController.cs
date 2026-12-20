@@ -153,6 +153,13 @@ public sealed class MailingListAdminController(
         });
     }
 
+    // The list changed after the page loaded: nothing was saved, so show the list as it is now.
+    private RedirectResult ConflictRedirect(string key, ConcurrencyConflictException ex)
+    {
+        TempData[ResultBannerKey] = ex.Message;
+        return Redirect($"/admin/notifications/lists/{key}");
+    }
+
     [HttpGet("/admin/notifications/lists/{key}/edit")]
     [RequiresNoStore]
     public async Task<IActionResult> Edit([FromRoute] string key, CancellationToken cancellationToken)
@@ -165,7 +172,7 @@ public sealed class MailingListAdminController(
         {
             IsNew = false, Key = summary.Key, Name = summary.Name, Description = summary.Description,
             NameCollection = summary.NameCollection,
-            Version = await lists.GetRowVersionAsync(summary.Id, cancellationToken)
+            Version = summary.Version
         });
     }
 
@@ -245,21 +252,28 @@ public sealed class MailingListAdminController(
         // ConfirmClose.cshtml, which does not exist, and 500 with "view not found".
         return View("Close", new MailingListCloseViewModel
         {
-            Key = summary.Key, Name = summary.Name, TotalMembers = summary.TotalMembers
+            Key = summary.Key, Name = summary.Name, TotalMembers = summary.TotalMembers, Version = summary.Version
         });
     }
 
     [HttpPost("/admin/notifications/lists/{key}/close")]
     [ValidateAntiForgeryToken]
     [RequiresNoStore]
-    public async Task<IActionResult> Close([FromRoute] string key, CancellationToken cancellationToken)
+    public async Task<IActionResult> Close([FromRoute] string key, uint? version, CancellationToken cancellationToken)
     {
         Response.NoStore();
 
         var summary = await lists.GetByKeyAsync(key, cancellationToken);
         if (summary is null) return NotFound();
 
-        await lists.SetActiveAsync(summary.Id, isActive: false, currentUser.UserId, cancellationToken);
+        try
+        {
+            await lists.SetActiveAsync(summary.Id, isActive: false, currentUser.UserId, version, cancellationToken);
+        }
+        catch (ConcurrencyConflictException ex)
+        {
+            return ConflictRedirect(summary.Key, ex);
+        }
         TempData[ResultBannerKey] = $"'{summary.Name}' is closed. Nobody new can join it.";
         return Redirect($"/admin/notifications/lists/{summary.Key}");
     }
@@ -267,14 +281,21 @@ public sealed class MailingListAdminController(
     [HttpPost("/admin/notifications/lists/{key}/reopen")]
     [ValidateAntiForgeryToken]
     [RequiresNoStore]
-    public async Task<IActionResult> Reopen([FromRoute] string key, CancellationToken cancellationToken)
+    public async Task<IActionResult> Reopen([FromRoute] string key, uint? version, CancellationToken cancellationToken)
     {
         Response.NoStore();
 
         var summary = await lists.GetByKeyAsync(key, cancellationToken);
         if (summary is null) return NotFound();
 
-        await lists.SetActiveAsync(summary.Id, isActive: true, currentUser.UserId, cancellationToken);
+        try
+        {
+            await lists.SetActiveAsync(summary.Id, isActive: true, currentUser.UserId, version, cancellationToken);
+        }
+        catch (ConcurrencyConflictException ex)
+        {
+            return ConflictRedirect(summary.Key, ex);
+        }
         TempData[ResultBannerKey] = $"'{summary.Name}' is open again.";
         return Redirect($"/admin/notifications/lists/{summary.Key}");
     }
@@ -290,7 +311,7 @@ public sealed class MailingListAdminController(
         // The view file is Delete.cshtml; the explicit name stops MVC looking for ConfirmDelete.cshtml.
         return View("Delete", new MailingListDeleteViewModel
         {
-            Key = summary.Key, Name = summary.Name, TotalMembers = summary.TotalMembers
+            Key = summary.Key, Name = summary.Name, TotalMembers = summary.TotalMembers, Version = summary.Version
         });
     }
 
@@ -298,7 +319,7 @@ public sealed class MailingListAdminController(
     [ValidateAntiForgeryToken]
     [RequiresNoStore]
     public async Task<IActionResult> Delete(
-        [FromRoute] string key, int? seenMembers, CancellationToken cancellationToken)
+        [FromRoute] string key, int? seenMembers, uint? version, CancellationToken cancellationToken)
     {
         Response.NoStore();
 
@@ -311,11 +332,19 @@ public sealed class MailingListAdminController(
         {
             return View("Delete", new MailingListDeleteViewModel
             {
-                Key = summary.Key, Name = summary.Name, TotalMembers = summary.TotalMembers, CountChanged = true
+                Key = summary.Key, Name = summary.Name, TotalMembers = summary.TotalMembers, CountChanged = true,
+                Version = summary.Version
             });
         }
 
-        await lists.DeleteAsync(summary.Id, currentUser.UserId, cancellationToken);
+        try
+        {
+            await lists.DeleteAsync(summary.Id, currentUser.UserId, version, cancellationToken);
+        }
+        catch (ConcurrencyConflictException ex)
+        {
+            return ConflictRedirect(summary.Key, ex);
+        }
         TempData[ResultBannerKey] = $"'{summary.Name}' has been deleted.";
         return Redirect("/admin/notifications/lists");
     }

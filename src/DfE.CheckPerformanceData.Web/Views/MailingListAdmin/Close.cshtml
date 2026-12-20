@@ -20,6 +20,7 @@
 
 <form method="post" action="/admin/notifications/lists/@Model.Key/close">
     @Html.AntiForgeryToken()
+    <input type="hidden" name="version" value="@Model.Version" />
     <div class="govuk-button-group">
         <button class="govuk-button govuk-button--warning" data-module="govuk-button" type="submit">Close list</button>
         <a class="govuk-link" href="/admin/notifications/lists/@Model.Key">Cancel</a>

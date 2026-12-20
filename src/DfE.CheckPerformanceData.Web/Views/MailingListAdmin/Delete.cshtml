@@ -40,6 +40,7 @@
 <form method="post" action="/admin/notifications/lists/@Model.Key/delete">
     @Html.AntiForgeryToken()
     <input type="hidden" name="seenMembers" value="@Model.TotalMembers" />
+    <input type="hidden" name="version" value="@Model.Version" />
     <div class="govuk-button-group">
         <button class="govuk-button govuk-button--warning" data-module="govuk-button" type="submit">Delete list</button>
         <a class="govuk-link" href="/admin/notifications/lists/@Model.Key">Cancel</a>

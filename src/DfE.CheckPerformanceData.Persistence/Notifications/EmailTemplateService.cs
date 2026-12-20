@@ -337,9 +337,9 @@ public sealed class EmailTemplateService(
         // Publishes the revision this call saved and nothing else. If another editor saved or
         // published the draft in between, the words are no longer the ones this editor checked,
         // so the publish is refused and the editor sees the error on the edit page.
-        var outcome = await ScheduleVersionAsync(
+        var outcome = await ScheduleCoreAsync(
             templateId, saved.VersionId, fromUtc: null, toUtc: null, userId, cancellationToken,
-            expectedMinorVersion: saved.MinorVersion);
+            expectedMinorVersion: saved.MinorVersion, requireUndated: true);
 
         return outcome.Status switch
         {
@@ -468,12 +468,17 @@ public sealed class EmailTemplateService(
 
     public Task<TemplateScheduleOutcome> ScheduleVersionAsync(
         Guid templateId, int versionId, DateTime? fromUtc, DateTime? toUtc, string? userId,
-        CancellationToken cancellationToken = default) =>
-        ScheduleVersionAsync(templateId, versionId, fromUtc, toUtc, userId, cancellationToken, expectedMinorVersion: null);
+        CancellationToken cancellationToken = default, int? expectedMinorVersion = null) =>
+        ScheduleCoreAsync(
+            templateId, versionId, fromUtc, toUtc, userId, cancellationToken, expectedMinorVersion,
+            requireUndated: false);
 
-    private async Task<TemplateScheduleOutcome> ScheduleVersionAsync(
+    // requireUndated is for save-and-publish, which only ever publishes the draft it just saved: a
+    // version that already has a start date is not that draft. The schedule page edits versions that
+    // do have dates, so it checks the minor version alone.
+    private async Task<TemplateScheduleOutcome> ScheduleCoreAsync(
         Guid templateId, int versionId, DateTime? fromUtc, DateTime? toUtc, string? userId,
-        CancellationToken cancellationToken, int? expectedMinorVersion)
+        CancellationToken cancellationToken, int? expectedMinorVersion, bool requireUndated)
     {
         var ownsTransaction = dbContext.Database.CurrentTransaction is null;
         return await dbContext.ExecuteInTransactionAsync(async () =>
@@ -487,7 +492,7 @@ public sealed class EmailTemplateService(
             }
 
             if (expectedMinorVersion is { } expected
-                && (version.MinorVersion != expected || version.PublishFromUtc is not null))
+                && (version.MinorVersion != expected || (requireUndated && version.PublishFromUtc is not null)))
             {
                 return new TemplateScheduleOutcome
                 {

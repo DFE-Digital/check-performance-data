@@ -12,6 +12,10 @@ public sealed record EmailTemplateScheduleForm
     public string? EndAt { get; init; }
     public bool CancelSchedule { get; init; }
 
+    /// <summary>The version's minor version when the page was opened, posted back so a save made in
+    /// between is refused rather than silently scheduled.</summary>
+    public int? MinorVersion { get; init; }
+
     // What a native datetime-local control posts.
     private const string DateTimeLocalFormat = "yyyy-MM-ddTHH:mm";
 

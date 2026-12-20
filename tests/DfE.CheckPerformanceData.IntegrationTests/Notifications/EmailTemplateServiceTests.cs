@@ -821,6 +821,45 @@ public sealed class EmailTemplateServiceTests(PostgresFixture fixture) : IAsyncL
             e.EmailTemplateId == _templateId && e.Action == EmailTemplateEventActions.VersionScheduled));
     }
 
+    // The schedule page shows the words as they were when it was opened. If someone saves the
+    // draft meanwhile, the dates must not be applied to words the administrator never saw.
+    [Fact]
+    public async Task Scheduling_WithAStaleMinorVersion_IsRefused_AndChangesNothing()
+    {
+        await using var ctx = fixture.CreateContext();
+        var now = DateTime.UtcNow;
+        var sut = Sut(ctx, new FakeTimeProvider(now));
+        await sut.GetOrCreateDraftAsync(_templateId, "admin");
+        await sut.SaveDraftAsync(_templateId, "V1", "V1 body" + UnsubscribeSuffix, "admin");
+        var seen = (await sut.GetVersionAsync(_templateId, 1))!.MinorVersion;
+        await sut.SaveDraftAsync(_templateId, "V1 edited", "V1 edited body" + UnsubscribeSuffix, "other-admin");
+
+        var outcome = await sut.ScheduleVersionAsync(
+            _templateId, 1, now.AddHours(1), null, "admin", expectedMinorVersion: seen);
+
+        Assert.Equal(TemplateScheduleStatus.Invalid, outcome.Status);
+        Assert.Contains(outcome.Errors, e => e.Message == TemplateRevisionMessages.ChangedWhilePublishing);
+        await using var verify = fixture.CreateContext();
+        Assert.Equal(0, await verify.EmailTemplateEvents.CountAsync(e =>
+            e.EmailTemplateId == _templateId && e.Action == EmailTemplateEventActions.VersionScheduled));
+    }
+
+    [Fact]
+    public async Task Scheduling_WithTheCurrentMinorVersion_Succeeds()
+    {
+        await using var ctx = fixture.CreateContext();
+        var now = DateTime.UtcNow;
+        var sut = Sut(ctx, new FakeTimeProvider(now));
+        await sut.GetOrCreateDraftAsync(_templateId, "admin");
+        await sut.SaveDraftAsync(_templateId, "V1", "V1 body" + UnsubscribeSuffix, "admin");
+        var seen = (await sut.GetVersionAsync(_templateId, 1))!.MinorVersion;
+
+        var outcome = await sut.ScheduleVersionAsync(
+            _templateId, 1, now.AddHours(1), null, "admin", expectedMinorVersion: seen);
+
+        Assert.Equal(TemplateScheduleStatus.Scheduled, outcome.Status);
+    }
+
     [Fact]
     public async Task AScheduledVersion_IsSentOnceItsStartPasses()
     {

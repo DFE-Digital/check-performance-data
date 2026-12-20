@@ -393,14 +393,20 @@ public sealed class EmailTemplatesAdminController(
             return View("Schedule", await BuildScheduleViewModelAsync(detail.Summary.Name, id, versionDto, cancellationToken, form, errors));
         }
 
-        var outcome = await templates.ScheduleVersionAsync(id, version, fromUtc, toUtc, currentUser.UserId, cancellationToken);
+        var outcome = await templates.ScheduleVersionAsync(
+            id, version, fromUtc, toUtc, currentUser.UserId, cancellationToken, form.MinorVersion);
         // NoChange means a second, no-JS double submit read the version as already matching what
         // was asked for (most often "now" landing after an earlier request had already published
         // it) — a successful outcome from the admin's point of view, not a validation failure with
         // nothing to say about it.
         if (outcome.Status is not (TemplateScheduleStatus.Scheduled or TemplateScheduleStatus.NoChange))
         {
-            return View("Schedule", await BuildScheduleViewModelAsync(detail.Summary.Name, id, versionDto, cancellationToken, form, outcome.Errors));
+            // A refusal for changed words re-reads the version, so the next save is checked against
+            // what the administrator has now been told about.
+            var redisplay = outcome.Errors.Any(TemplateRevisionMessages.IsAboutAnotherEditor)
+                ? form with { MinorVersion = versionDto.MinorVersion }
+                : form;
+            return View("Schedule", await BuildScheduleViewModelAsync(detail.Summary.Name, id, versionDto, cancellationToken, redisplay, outcome.Errors));
         }
 
         TempData[ResultBannerKey] = versionDto.IsLive
@@ -707,14 +713,14 @@ public sealed class EmailTemplatesAdminController(
             CurrentFromUtc = versionDto.PublishFromUtc,
             CurrentToUtc = versionDto.PublishToUtc,
             CanCancel = context.CanCancel,
-            Form = form ?? new EmailTemplateScheduleForm
+            Form = (form ?? new EmailTemplateScheduleForm
             {
                 // No option preselected: GDS radios must start with nothing ticked rather than
                 // guessing which of "now" or "at a date and time" the administrator means.
                 StartOption = null,
                 StartAt = versionDto.IsLive ? null : EmailTemplateScheduleForm.DateTimeLocalValue(versionDto.PublishFromUtc),
                 EndAt = EmailTemplateScheduleForm.DateTimeLocalValue(versionDto.PublishToUtc)
-            },
+            }) with { MinorVersion = form?.MinorVersion ?? versionDto.MinorVersion },
             Errors = errors ?? [],
             NoSuccessorWarning = context.NoSuccessorWarning
         };

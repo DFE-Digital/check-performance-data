@@ -81,6 +81,7 @@
 
 <form method="post" action="/admin/notifications/templates/@Model.Id/versions/@Model.VersionId/schedule">
     @Html.AntiForgeryToken()
+    <input type="hidden" name="MinorVersion" value="@Model.Form.MinorVersion" />
 
     @if (!Model.IsLive)
     {

@@ -87,11 +87,13 @@ public interface IEmailTemplateService
     /// <summary>
     /// Gives a version a publish window: <paramref name="fromUtc"/> null means "start now". Validates
     /// the version's words every time, not only on first publish, because validation rules can have
-    /// changed since an old version was written.
+    /// changed since an old version was written. When <paramref name="expectedMinorVersion"/> is given
+    /// and the version's words have been saved since, nothing is changed and the outcome is Invalid
+    /// with <see cref="TemplateRevisionMessages.ChangedWhilePublishing"/>.
     /// </summary>
     Task<TemplateScheduleOutcome> ScheduleVersionAsync(
         Guid templateId, int versionId, DateTime? fromUtc, DateTime? toUtc, string? userId,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default, int? expectedMinorVersion = null);
 
     /// <summary>Clears a scheduled version's dates. Refused unless its start is still in the future —
     /// nothing has ever been sent from it, so turning it back into an undated version is safe.</summary>

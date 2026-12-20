@@ -1024,6 +1024,20 @@ public sealed class EmailTemplatesAdminControllerTests
     }
 
     [Fact]
+    public async Task SaveSchedule_PassesThePostedMinorVersionToTheService()
+    {
+        var id = Guid.NewGuid();
+        _templates.GetDetailAsync(id, Arg.Any<CancellationToken>()).Returns(new EmailTemplateDetail { Summary = Summary(id) });
+        _templates.GetVersionAsync(id, 1, Arg.Any<CancellationToken>()).Returns(Draft(versionId: 1, minorVersion: 4));
+        _templates.ScheduleVersionAsync(id, 1, null, null, "admin-1", Arg.Any<CancellationToken>(), 3)
+            .Returns(new TemplateScheduleOutcome { Status = TemplateScheduleStatus.Scheduled });
+
+        await Sut().SaveSchedule(id, 1, new EmailTemplateScheduleForm { StartOption = "now", MinorVersion = 3 }, CancellationToken.None);
+
+        await _templates.Received(1).ScheduleVersionAsync(id, 1, null, null, "admin-1", Arg.Any<CancellationToken>(), 3);
+    }
+
+    [Fact]
     public async Task SaveSchedule_TheBanner_ShowsTheStartInUtc()
     {
         var id = Guid.NewGuid();

@@ -56,9 +56,16 @@ public sealed class SubscriberSearchLatencyTests
         {
             await using var ctx = _fixture.CreateContext();
             var sw = Stopwatch.StartNew();
-            await new SubscriberDirectory(ctx).SearchAsync(term, 1, 20);
+            var page = await new SubscriberDirectory(ctx).SearchAsync(term, 1, 20);
             sw.Stop();
             latencies.Add(sw.ElapsedMilliseconds);
+
+            // A fast empty answer is not a pass: every term is built to match something, and an
+            // exact address matches exactly one subscriber.
+            Assert.True(page.Total > 0, $"Search for '{term}' found nothing.");
+            Assert.NotEmpty(page.Rows);
+            if (term.EndsWith("@school.test", StringComparison.Ordinal))
+                Assert.Equal(1, page.Total);
         }
 
         var p95 = Percentile95(latencies);

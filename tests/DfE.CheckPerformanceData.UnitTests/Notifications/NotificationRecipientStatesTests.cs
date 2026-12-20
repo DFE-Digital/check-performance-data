@@ -77,6 +77,24 @@ public sealed class NotificationRecipientStatesTests
         }
     }
 
+    // The scan above reads string literals, so a reason passed by constant name is not seen. The
+    // constants of the class are listed by reflection to cover those.
+    [Fact]
+    public void EverySkipReasonConstant_HasPlainEnglishText()
+    {
+        var constants = typeof(NotificationRecipientStates)
+            .GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static)
+            .Where(f => f.IsLiteral && f.FieldType == typeof(string))
+            .Select(f => (string)f.GetRawConstantValue()!)
+            .ToList();
+
+        Assert.NotEmpty(constants);
+        foreach (var reason in constants)
+        {
+            Assert.NotEqual(reason, NotificationSendDisplay.SkipReasonText(reason));
+        }
+    }
+
     [Theory]
     [InlineData(null, RecipientStateFilter.All)]
     [InlineData("", RecipientStateFilter.All)]

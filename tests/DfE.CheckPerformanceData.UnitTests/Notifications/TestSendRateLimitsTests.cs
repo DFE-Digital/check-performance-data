@@ -128,4 +128,55 @@ public sealed class TestSendRateLimitsTests
         await _rateLimiter.Received(1).AcquireAsync(
             "test-send:env-day:review-42", Arg.Any<int>(), Arg.Any<TimeSpan>(), Arg.Any<CancellationToken>());
     }
+
+    // A refused attempt spends nothing: the limits that passed before the refusal are given back,
+    // as the sign-up limits do.
+    [Theory]
+    [InlineData("test-send:user-day:u1", new[] { "test-send:user-hour:u1" })]
+    [InlineData("test-send:addr-day:hash1", new[] { "test-send:user-hour:u1", "test-send:user-day:u1" })]
+    [InlineData("test-send:env-day:test-env",
+        new[] { "test-send:user-hour:u1", "test-send:user-day:u1", "test-send:addr-day:hash1" })]
+    public async Task ARefusal_GivesBackTheLimitsThatPassedBeforeIt(string refusedKey, string[] givenBack)
+    {
+        Allow("test-send:user-hour:u1");
+        Allow("test-send:user-day:u1");
+        Allow("test-send:addr-day:hash1");
+        Allow("test-send:env-day:test-env");
+        Refuse(refusedKey, DateTime.UtcNow.AddHours(1));
+
+        var result = await Sut().CheckAsync("u1", isSelf: false, addressHash: "hash1");
+
+        Assert.NotNull(result);
+        var refunded = _rateLimiter.ReceivedCalls()
+            .Where(c => c.GetMethodInfo().Name == nameof(IRateLimiter.RefundAsync))
+            .Select(c => (string)c.GetArguments()[0]!)
+            .ToList();
+        Assert.Equal(givenBack.OrderBy(k => k), refunded.OrderBy(k => k));
+    }
+
+    [Fact]
+    public async Task AnAllowedAttempt_GivesNothingBack_UntilTheCallerSaysNothingWasSent()
+    {
+        Allow("test-send:user-hour:u1");
+        Allow("test-send:user-day:u1");
+        Allow("test-send:addr-day:hash1");
+        Allow("test-send:env-day:test-env");
+        var sut = Sut();
+
+        var allowance = await sut.AcquireAsync("u1", isSelf: false, addressHash: "hash1");
+
+        Assert.Null(allowance.Refusal);
+        await _rateLimiter.DidNotReceiveWithAnyArgs().RefundAsync(default!, default!, default);
+
+        await sut.GiveBackAsync(allowance);
+
+        var refunded = _rateLimiter.ReceivedCalls()
+            .Where(c => c.GetMethodInfo().Name == nameof(IRateLimiter.RefundAsync))
+            .Select(c => (string)c.GetArguments()[0]!)
+            .OrderBy(k => k)
+            .ToList();
+        Assert.Equal(
+            new[] { "test-send:addr-day:hash1", "test-send:env-day:test-env", "test-send:user-day:u1", "test-send:user-hour:u1" },
+            refunded);
+    }
 }

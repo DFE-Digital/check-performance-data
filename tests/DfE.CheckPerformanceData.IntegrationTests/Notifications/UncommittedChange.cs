@@ -28,6 +28,11 @@ internal sealed class UncommittedChange : IAsyncDisposable
     public static Task<UncommittedChange> CloseAsync(string connectionString, Guid listId) =>
         StartAsync(connectionString, listId, "is_active = false");
 
+    /// <summary>Saves a list's name setting, as an admin does.</summary>
+    public static Task<UncommittedChange> SetNameCollectionAsync(
+        string connectionString, Guid listId, string nameCollection) =>
+        StartAsync(connectionString, listId, $"name_collection = '{nameCollection}'");
+
     /// <summary>Archives an email template, as an archive does.</summary>
     public static Task<UncommittedChange> ArchiveTemplateAsync(string connectionString, Guid templateId) =>
         StartAsync(connectionString, templateId, "", """

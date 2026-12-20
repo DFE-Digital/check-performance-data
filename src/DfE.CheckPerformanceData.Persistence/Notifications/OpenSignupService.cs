@@ -146,8 +146,14 @@ public sealed class OpenSignupService(
 
         // The list was open when the link was read. The lock waits for a delete or a close in
         // flight and checks again, so the answer is the same as for a list already closed.
-        if (found.List is { } openList && !await OpenListLock.TakeAsync(dbContext, openList.Id, cancellationToken))
-            return ConfirmSignupOutcome.Invalid;
+        // The name setting comes from the lock too, because an admin can change it while this
+        // waits, and the names are checked against it below.
+        NameCollection? lockedCollection = null;
+        if (found.List is { } openList)
+        {
+            lockedCollection = await OpenListLock.TakeAsync(dbContext, openList.Id, cancellationToken);
+            if (lockedCollection is null) return ConfirmSignupOutcome.Invalid;
+        }
 
         // Then the subscriber row, so two confirms for one address (a double click, or two links
         // opened at once) take turns. Without it each holds its own link and then waits for the
@@ -200,7 +206,7 @@ public sealed class OpenSignupService(
         // follow keeps a name only when the widget still asks for one (read live at confirm, as an
         // editor can turn it off after the link was sent) and a name was parked, and never
         // requires it.
-        var collection = found.Page is not null ? found.PageNames : found.List!.NameCollection;
+        var collection = found.Page is not null ? found.PageNames : lockedCollection!.Value;
         var nameValidation = SubscriberNameRules.Validate(collection, firstName, lastName);
         if (!nameValidation.IsValid)
         {

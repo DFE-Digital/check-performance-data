@@ -1,3 +1,4 @@
+using DfE.CheckPerformanceData.Application.Notifications;
 using DfE.CheckPerformanceData.Persistence.Contexts;
 using Microsoft.EntityFrameworkCore;
 
@@ -15,16 +16,20 @@ internal static class OpenListLock
     /// <summary>
     /// Takes FOR SHARE on the list row and checks again, in the same statement, that the list is
     /// open and not deleted. A delete or a close in flight is waited for, and its result is seen.
-    /// False means the list can no longer take a member. Call it inside the transaction that
-    /// inserts the membership: the lock lasts until that transaction ends.
+    /// Null means the list can no longer take a member. Otherwise the answer is the list's name
+    /// setting as it is under the lock, because an admin can change it while a join waits, and the
+    /// caller must check the names against that setting and not the one it read earlier. Call it
+    /// inside the transaction that inserts the membership: the lock lasts until that transaction
+    /// ends.
     /// </summary>
-    public static async Task<bool> TakeAsync(IPortalDbContext db, Guid listId, CancellationToken cancellationToken)
+    public static async Task<NameCollection?> TakeAsync(
+        IPortalDbContext db, Guid listId, CancellationToken cancellationToken)
     {
-        var rows = await db.Database.SqlQuery<int>($"""
-            SELECT 1 AS "Value" FROM mailing_lists
+        var rows = await db.Database.SqlQuery<string>($"""
+            SELECT name_collection AS "Value" FROM mailing_lists
             WHERE id = {listId} AND is_active AND deleted_at_utc IS NULL
             FOR SHARE
             """).ToListAsync(cancellationToken);
-        return rows.Count > 0;
+        return rows.Count > 0 ? Enum.Parse<NameCollection>(rows[0]) : null;
     }
 }

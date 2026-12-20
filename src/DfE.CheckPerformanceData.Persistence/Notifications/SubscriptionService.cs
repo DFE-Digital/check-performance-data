@@ -87,18 +87,15 @@ public sealed class SubscriptionService(
 
         // A name typed on the names form wins over the sign-in claim. Both pass the same rules as a
         // name typed on the open sign-up form (SubscriberNameRules).
-        var names = SubscriberNameRules.ForSignedInJoin(
-            list.NameCollection, typedNames?.First ?? identity.FirstName, typedNames?.Last ?? identity.LastName);
+        var first = typedNames?.First ?? identity.FirstName;
+        var last = typedNames?.Last ?? identity.LastName;
 
         // A list that requires names cannot take a member without both. Someone already on the list
         // is never asked again, and nothing is stored (not even a subscriber row) when names are
-        // missing.
-        if (names is null)
-        {
-            var alreadyMember = await dbContext.ListSubscriptions.AnyAsync(
-                s => s.MailingListId == list.Id && s.Subscriber.UserSub == identity.UserSub, cancellationToken);
-            return alreadyMember ? JoinListResult.Done : JoinListResult.NamesNeeded;
-        }
+        // missing. The names are checked again under the list lock, against the setting as it is
+        // then. This early check only saves opening a transaction.
+        if (SubscriberNameRules.ForSignedInJoin(list.NameCollection, first, last) is null)
+            return await NamesMissingResultAsync(list.Id, identity, cancellationToken);
 
         // One transaction from the list lock to the membership insert, so a delete or a close of
         // the list cannot commit in between (see OpenListLock).
@@ -108,11 +105,24 @@ public sealed class SubscriptionService(
             // Cleared inside the delegate, so a retried transaction starts clean.
             if (ownsTransaction) dbContext.ChangeTracker.Clear();
 
-            if (!await OpenListLock.TakeAsync(dbContext, list.Id, cancellationToken))
+            // The setting is read under the lock. An admin who saves "collect no names" while this
+            // join waits must not leave a membership holding names.
+            if (await OpenListLock.TakeAsync(dbContext, list.Id, cancellationToken) is not { } collection)
                 return JoinListResult.NotJoined;
+
+            var names = SubscriberNameRules.ForSignedInJoin(collection, first, last);
+            if (names is null) return await NamesMissingResultAsync(list.Id, identity, cancellationToken);
 
             return await JoinOpenListAsync(identity, list, names, sourcePageNodeId, cancellationToken);
         }, cancellationToken);
+    }
+
+    private async Task<JoinListResult> NamesMissingResultAsync(
+        Guid listId, SubscriberIdentity identity, CancellationToken cancellationToken)
+    {
+        var alreadyMember = await dbContext.ListSubscriptions.AnyAsync(
+            s => s.MailingListId == listId && s.Subscriber.UserSub == identity.UserSub, cancellationToken);
+        return alreadyMember ? JoinListResult.Done : JoinListResult.NamesNeeded;
     }
 
     private async Task<JoinListResult> JoinOpenListAsync(

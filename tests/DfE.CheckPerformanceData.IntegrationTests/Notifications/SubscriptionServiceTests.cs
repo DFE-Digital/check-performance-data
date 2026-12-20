@@ -107,6 +107,31 @@ public sealed class SubscriptionServiceTests(PostgresFixture fixture) : IAsyncLi
         Assert.False(await verify.ListSubscriptions.IgnoreQueryFilters().AnyAsync(s => s.MailingListId == listId));
     }
 
+    // An admin saves "collect no names" while a join waits on the list lock. The names the person
+    // typed are checked against the setting under the lock, so none are stored.
+    [Fact]
+    public async Task Join_WhenTheNameSettingChangesWhileItWaits_StoresNoNames()
+    {
+        var key = await SeedListAsync(nameCollection: NameCollection.Optional);
+        Guid listId;
+        await using (var seed = fixture.CreateContext())
+        {
+            listId = (await seed.MailingLists.SingleAsync(l => l.Key == key)).Id;
+        }
+
+        await using var change = await UncommittedChange.SetNameCollectionAsync(fixture.ConnectionString, listId, "None");
+        await using var ctx = fixture.CreateContext();
+
+        var result = await change.CommitWhileRunningAsync(
+            () => Sut(ctx).JoinListAsync(Identity(), key, new SubscriberNames("Ada", "Lovelace")));
+
+        Assert.Equal(JoinListResult.Done, result);
+        await using var verify = fixture.CreateContext();
+        var row = await verify.ListSubscriptions.SingleAsync(s => s.MailingListId == listId);
+        Assert.Null(row.FirstName);
+        Assert.Null(row.LastName);
+    }
+
     [Fact]
     public async Task AFollowFromAnOlderSession_DoesNotOverwriteTheOrganisationASignInStored()
     {

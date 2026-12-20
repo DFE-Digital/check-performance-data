@@ -382,6 +382,36 @@ public sealed class OpenSignupServiceTests(PostgresFixture fixture) : IAsyncLife
         Assert.False(await verify.ListSubscriptions.AnyAsync(s => s.SubscriberId == subscriberId));
     }
 
+    // An admin saves "collect no names" while a confirm waits on the list lock. The names typed on
+    // the confirm page are checked against the setting under the lock, so none are stored.
+    [Fact]
+    public async Task Confirm_WhenTheNameSettingChangesWhileItWaits_StoresNoNames()
+    {
+        await using (var setup = fixture.CreateContext())
+        {
+            await setup.MailingLists.Where(l => l.Id == _listId)
+                .ExecuteUpdateAsync(set => set.SetProperty(l => l.NameCollection, NameCollection.Optional));
+        }
+        var address = NewAddress();
+        await using (var request = fixture.CreateContext())
+        {
+            await Sut(request).RequestAsync(address, _listKey, NewClient());
+        }
+        var token = TokenFrom(CapturedUrl(_mailer));
+
+        await using var change = await UncommittedChange.SetNameCollectionAsync(fixture.ConnectionString, _listId, "None");
+        await using var ctx = fixture.CreateContext();
+
+        var outcome = await change.CommitWhileRunningAsync(() => Sut(ctx).ConfirmAsync(token, "Ada", "Lovelace"));
+
+        Assert.Equal(ConfirmSignupResult.Confirmed, outcome.Result);
+        await using var verify = fixture.CreateContext();
+        var subscriberId = (await verify.Subscribers.SingleAsync(s => s.EmailNormalised == address)).Id;
+        var row = await verify.ListSubscriptions.SingleAsync(s => s.SubscriberId == subscriberId);
+        Assert.Null(row.FirstName);
+        Assert.Null(row.LastName);
+    }
+
     [Fact]
     public async Task Request_ThenConfirm_StoresTheSourcePageOnTheMembership()
     {

@@ -337,6 +337,68 @@ public sealed class EmailLogResenderTests
         await _guard.Received(1).GiveBackAsync(entry);
     }
 
+    // The claim lasts a minute. An exception before anything is sent must give it back, or the
+    // admin is told "resent a moment ago" for an email that never went.
+    [Fact]
+    public async Task WhenTheGuardThrows_TheClaimIsGivenBack_AndNothingIsSent()
+    {
+        var entry = StoredGeneric();
+        _guard.RefuseAsync(entry, Arg.Any<CancellationToken>())
+            .Returns<string?>(_ => throw new InvalidOperationException("database down"));
+
+        var result = await _sut.ResendAsync(entry.Id, ResentBy);
+
+        Assert.Equal(EmailLogResendStatus.NotResendable, result.Status);
+        await _log.Received(1).ReleaseResendClaimAsync(
+            entry.Id, ResentBy, ClaimedAt, entry.ResentAtUtc, entry.ResentBy, CancellationToken.None);
+        await _mailer.DidNotReceiveWithAnyArgs().SendRenderedAsync(default!, default!, default!, default, default, default);
+    }
+
+    [Fact]
+    public async Task WhenTheRenewerThrows_TheClaimAndTheAllowanceAreGivenBack()
+    {
+        var entry = StoredGeneric();
+        _links.RenewAsync(entry, Arg.Any<CancellationToken>())
+            .Returns<EmailLogEntryView?>(_ => throw new InvalidOperationException("database down"));
+
+        var result = await _sut.ResendAsync(entry.Id, ResentBy);
+
+        Assert.Equal(EmailLogResendStatus.NotResendable, result.Status);
+        await _log.Received(1).ReleaseResendClaimAsync(
+            entry.Id, ResentBy, ClaimedAt, entry.ResentAtUtc, entry.ResentBy, CancellationToken.None);
+        await _guard.Received(1).GiveBackAsync(entry);
+    }
+
+    [Fact]
+    public async Task WhenTheRequestIsCancelledInTheGuard_TheClaimIsGivenBack_AndTheCancellationRethrown()
+    {
+        var entry = StoredGeneric();
+        _guard.RefuseAsync(entry, Arg.Any<CancellationToken>())
+            .Returns<string?>(_ => throw new OperationCanceledException());
+
+        await Assert.ThrowsAsync<OperationCanceledException>(() => _sut.ResendAsync(entry.Id, ResentBy));
+
+        await _log.Received(1).ReleaseResendClaimAsync(
+            entry.Id, ResentBy, ClaimedAt, entry.ResentAtUtc, entry.ResentBy, CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task AGuardRefusal_GivesTheClaimBack_EvenWhenTheRequestIsCancelled()
+    {
+        var entry = StoredGeneric();
+        using var cts = new CancellationTokenSource();
+        _guard.RefuseAsync(entry, Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            cts.Cancel();
+            return "This address is suppressed, so nothing can be sent to it.";
+        });
+
+        await _sut.ResendAsync(entry.Id, ResentBy, cts.Token);
+
+        await _log.Received(1).ReleaseResendClaimAsync(
+            entry.Id, ResentBy, ClaimedAt, entry.ResentAtUtc, entry.ResentBy, CancellationToken.None);
+    }
+
     // --- A send's failed row ---
 
     [Fact]

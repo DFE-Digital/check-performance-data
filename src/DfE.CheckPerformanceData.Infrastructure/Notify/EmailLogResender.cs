@@ -60,16 +60,35 @@ public sealed class EmailLogResender(
         }
 
         // A refusal sends nothing and spends no allowance, so it gives the claim back and no cooldown
-        // sticks.
-        if (await guard.RefuseAsync(entry, ct) is { } refusal)
+        // sticks. An exception here (or a cancelled request) sent nothing either, so the claim goes
+        // back then too, whatever the caller's token says.
+        string? refusal;
+        EmailLogEntryView? renewed;
+        try
         {
-            await ReleaseAsync(entry, claimedBy, claimedAt, ct);
-            return new EmailLogResendResult(EmailLogResendStatus.NotResendable, refusal);
+            refusal = await guard.RefuseAsync(entry, ct);
+            if (refusal is not null)
+            {
+                await ReleaseAsync(entry, claimedBy, claimedAt, CancellationToken.None);
+                return new EmailLogResendResult(EmailLogResendStatus.NotResendable, refusal);
+            }
+
+            // Minted after the claim, so a double click makes no spare tokens.
+            renewed = await links.RenewAsync(entry, ct);
+        }
+        catch (Exception ex)
+        {
+            await NothingSentAsync(entry, null, claimedBy, claimedAt);
+            if (ex is OperationCanceledException) throw;
+
+            _logger.LogWarning(
+                "A resend from the email log could not be prepared, so nothing was sent. {ExceptionType}",
+                ex.GetType().Name);
+            return new EmailLogResendResult(
+                EmailLogResendStatus.NotResendable, "This email could not be sent. Nothing was sent. Try again later.");
         }
 
-        // Minted after the claim, so a double click makes no spare tokens. The last check stops a
-        // masked link going out whatever the renewer returned.
-        var renewed = await links.RenewAsync(entry, ct);
+        // The last check stops a masked link going out whatever the renewer returned.
         if (renewed is null || HoldsMaskedLink(renewed))
         {
             // A renewer that left one link masked may have made the others, and no email holds them.

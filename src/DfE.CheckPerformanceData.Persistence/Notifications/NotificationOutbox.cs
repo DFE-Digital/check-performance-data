@@ -402,22 +402,24 @@ public sealed class NotificationOutbox(IPortalDbContext dbContext, TimeProvider?
     public async Task<bool> MarkSentAsync(
         ClaimedRecipient recipient, string notifyMessageId, bool mocked, CancellationToken cancellationToken = default)
     {
-        var changed = await StillClaimed(recipient)
-            .ExecuteUpdateAsync(set => set
-                .SetProperty(r => r.Status, "Sent")
-                .SetProperty(r => r.NotifyMessageId, notifyMessageId)
-                .SetProperty(r => r.SentAtUtc, _clock.GetUtcNow().UtcDateTime)
-                .SetProperty(r => r.LastError, (string?)null)
-                .SetProperty(r => r.UnconfirmedClientReference, (string?)null)
-                .SetProperty(r => r.Mocked, mocked),
-                cancellationToken) > 0;
-
-        if (changed)
+        // One transaction with the forget statements: a worker that dies between them would leave
+        // a finished row that still holds an erased address and its email log row.
+        var changed = await dbContext.ExecuteInTransactionAsync(async () =>
         {
-            await CompleteSendIfDrainedAsync(recipient.SendId, cancellationToken);
-            await ForgetErasedAddressAsync(recipient, cancellationToken);
-            await ForgetSentToAddressAsync(recipient, cancellationToken);
-        }
+            var updated = await StillClaimed(recipient)
+                .ExecuteUpdateAsync(set => set
+                    .SetProperty(r => r.Status, "Sent")
+                    .SetProperty(r => r.NotifyMessageId, notifyMessageId)
+                    .SetProperty(r => r.SentAtUtc, _clock.GetUtcNow().UtcDateTime)
+                    .SetProperty(r => r.LastError, (string?)null)
+                    .SetProperty(r => r.UnconfirmedClientReference, (string?)null)
+                    .SetProperty(r => r.Mocked, mocked),
+                    cancellationToken) > 0;
+            if (updated) await ForgetErasedRecipientAsync(recipient, cancellationToken);
+            return updated;
+        }, cancellationToken);
+
+        if (changed) await CompleteSendIfDrainedAsync(recipient.SendId, cancellationToken);
         return changed;
     }
 
@@ -616,20 +618,21 @@ public sealed class NotificationOutbox(IPortalDbContext dbContext, TimeProvider?
         ClaimedRecipient recipient, string error, string? unconfirmedClientReference, CancellationToken cancellationToken)
     {
         var trimmed = Trim(error);
-        var parked = await StillClaimed(recipient)
-            .ExecuteUpdateAsync(set => set
-                .SetProperty(r => r.Status, "Failed")
-                .SetProperty(r => r.LastError, trimmed)
-                .SetProperty(r => r.UnconfirmedClientReference,
-                    r => unconfirmedClientReference ?? r.UnconfirmedClientReference),
-                cancellationToken) > 0;
-
-        if (parked)
+        // One transaction with the forget statements, as in MarkSentAsync.
+        var parked = await dbContext.ExecuteInTransactionAsync(async () =>
         {
-            await CompleteSendIfDrainedAsync(recipient.SendId, cancellationToken);
-            await ForgetErasedAddressAsync(recipient, cancellationToken);
-            await ForgetSentToAddressAsync(recipient, cancellationToken);
-        }
+            var updated = await StillClaimed(recipient)
+                .ExecuteUpdateAsync(set => set
+                    .SetProperty(r => r.Status, "Failed")
+                    .SetProperty(r => r.LastError, trimmed)
+                    .SetProperty(r => r.UnconfirmedClientReference,
+                        r => unconfirmedClientReference ?? r.UnconfirmedClientReference),
+                    cancellationToken) > 0;
+            if (updated) await ForgetErasedRecipientAsync(recipient, cancellationToken);
+            return updated;
+        }, cancellationToken);
+
+        if (parked) await CompleteSendIfDrainedAsync(recipient.SendId, cancellationToken);
         return parked;
     }
 
@@ -691,8 +694,7 @@ public sealed class NotificationOutbox(IPortalDbContext dbContext, TimeProvider?
         if (changed)
         {
             await CompleteSendIfDrainedAsync(recipient.SendId, cancellationToken);
-            await ForgetErasedAddressAsync(recipient, cancellationToken);
-            await ForgetSentToAddressAsync(recipient, cancellationToken);
+            await ForgetErasedRecipientAsync(recipient, cancellationToken);
         }
         return changed;
     }
@@ -719,6 +721,13 @@ public sealed class NotificationOutbox(IPortalDbContext dbContext, TimeProvider?
         await dbContext.EmailLogEntries
             .Where(e => e.Recipient == email)
             .ExecuteDeleteAsync(cancellationToken);
+    }
+
+    // Both forget statements, for a row the worker has just settled.
+    private async Task ForgetErasedRecipientAsync(ClaimedRecipient recipient, CancellationToken cancellationToken)
+    {
+        await ForgetErasedAddressAsync(recipient, cancellationToken);
+        await ForgetSentToAddressAsync(recipient, cancellationToken);
     }
 
     // The worker has settled an erased row, so the row no longer needs the address it was sent to.
@@ -950,12 +959,23 @@ public sealed class NotificationOutbox(IPortalDbContext dbContext, TimeProvider?
             DELETE FROM email_log_entries e
             USING notification_send_recipients r
             WHERE r.subscriber_id IS NULL
-              AND r.status = 'Sending' AND r.claimed_at_utc <= {leaseExpiry}
+              AND ((r.status = 'Sending' AND r.claimed_at_utc <= {leaseExpiry})
+                   OR r.status NOT IN ('Pending', 'Sending'))
               AND r.sent_to_email IS NOT NULL
               AND e.recipient = r.sent_to_email
               AND NOT EXISTS (
                   SELECT 1 FROM subscribers s
                   WHERE s.email_normalised = r.sent_to_email AND s.origin <> 'Blocked')
+            """, cancellationToken);
+
+        // A finished row can still hold the address when its worker died after the outcome was
+        // committed by an older build. Its log row went above; the address goes here.
+        await dbContext.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE notification_send_recipients
+            SET sent_to_email = NULL
+            WHERE subscriber_id IS NULL
+              AND sent_to_email IS NOT NULL
+              AND status NOT IN ('Pending', 'Sending')
             """, cancellationToken);
 
         var erasedSendIds = await dbContext.Database

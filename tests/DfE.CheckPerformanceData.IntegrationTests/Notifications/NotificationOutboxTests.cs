@@ -2586,6 +2586,76 @@ public sealed class NotificationOutboxTests(PostgresFixture fixture) : IAsyncLif
         }
     }
 
+    // A throw on the email-log clean-up stands in for a worker that dies between the outcome and
+    // its forget statements.
+    private sealed class FailOnEmailLogCleanup : DbCommandInterceptor
+    {
+        public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<int> result,
+            CancellationToken cancellationToken = default) =>
+            command.CommandText.Contains("DELETE FROM", StringComparison.Ordinal)
+            && command.CommandText.Contains("email_log_entries", StringComparison.Ordinal)
+                ? throw new InvalidOperationException("worker died before the forget statements")
+                : base.NonQueryExecutingAsync(command, eventData, result, cancellationToken);
+    }
+
+    // The outcome and the forget statements commit together: a worker that dies in between leaves
+    // the row still Sending, so the settle pass repairs it, instead of a finished row that keeps
+    // the erased address and its email log row.
+    [Fact]
+    public async Task MarkSent_ForAnErasedRow_CommitsTheOutcomeAndTheForgetTogether()
+    {
+        var (claimed, email) = await ClaimThenEraseAsync();
+        try
+        {
+            await WriteEmailLogRowAsync(email);
+            await using (var ctx = fixture.CreateRetryingContext(new FailOnEmailLogCleanup()))
+            {
+                await Assert.ThrowsAsync<InvalidOperationException>(
+                    () => Sut(ctx).MarkSentAsync(claimed, "notify-1", mocked: false));
+            }
+
+            await using var verify = Fresh();
+            Assert.Equal("Sending",
+                (await verify.NotificationSendRecipients.SingleAsync(r => r.Id == claimed.RecipientId)).Status);
+        }
+        finally
+        {
+            await DeleteEmailLogRowsAsync(email);
+        }
+    }
+
+    // A finished row of an erased subscriber that still holds an address (the worker died after
+    // the outcome but before the forget) is cleaned by the settle pass, log row included.
+    [Theory]
+    [InlineData("Sent")]
+    [InlineData("Failed")]
+    public async Task Settle_AFinishedRowWithNoSubscriberButAnAddress_IsCleaned(string status)
+    {
+        var (claimed, email) = await ClaimThenEraseAsync();
+        try
+        {
+            await WriteEmailLogRowAsync(email);
+            await using var ctx = fixture.CreateContext();
+            await ctx.NotificationSendRecipients.Where(r => r.Id == claimed.RecipientId)
+                .ExecuteUpdateAsync(set => set
+                    .SetProperty(r => r.Status, status)
+                    .SetProperty(r => r.SentToEmail, email));
+
+            await Sut(ctx).SettleAsync();
+
+            await using var verify = Fresh();
+            Assert.False(await verify.EmailLogEntries.AnyAsync(e => e.Recipient == email));
+            var row = await verify.NotificationSendRecipients.SingleAsync(r => r.Id == claimed.RecipientId);
+            Assert.Equal(status, row.Status);
+            Assert.Null(row.SentToEmail);
+        }
+        finally
+        {
+            await DeleteEmailLogRowsAsync(email);
+        }
+    }
+
     // ── The claim reaches only the work queue through its partial indexes ──
 
     private sealed class ClaimCommandCapture : DbCommandInterceptor

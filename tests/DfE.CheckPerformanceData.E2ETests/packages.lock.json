@@ -48,9 +48,9 @@
       },
       "Microsoft.Playwright": {
         "type": "Direct",
-        "requested": "[1.65.2, )",
-        "resolved": "1.65.2",
-        "contentHash": "kbjxVCf6p+ZBILrCq/mW4crhEQ+fNA0FCg9C6YF2RhqZ3l2CsX3eVSx2xd5WFP3FSXUHRMzlrhGEIYd6hkWyLg==",
+        "requested": "[1.66.0, )",
+        "resolved": "1.66.0",
+        "contentHash": "XDuj4zJk3x5wzchcZdH1EYPUNUFALgQSnJTeyCU9Sp0JIqd+dtDh3/CI3zciRHeP+o209i1/M7SMqEjY1FvTnQ==",
         "dependencies": {
           "Microsoft.Bcl.AsyncInterfaces": "6.0.0",
           "System.ComponentModel.Annotations": "5.0.0"
@@ -58,12 +58,12 @@
       },
       "Microsoft.Playwright.Xunit": {
         "type": "Direct",
-        "requested": "[1.65.2, )",
-        "resolved": "1.65.2",
-        "contentHash": "lXqosxGYYLwd6/qsBdexV/AFCx8iAJxk6Cbu6S4DEtUipayYepw0DimM3TLUn7voWd1GSEdTPOCzyXFWQgQnMg==",
+        "requested": "[1.66.0, )",
+        "resolved": "1.66.0",
+        "contentHash": "tx/x91EgkjRt51P8iGfbC9lT/VctQQXdKQyv72MkZTdyhgRiE+BpjDZ83pgFPsbqwk9ETctFI0gnrQtCgcG5Vg==",
         "dependencies": {
-          "Microsoft.Playwright": "1.65.2",
-          "Microsoft.Playwright.TestAdapter": "1.65.2",
+          "Microsoft.Playwright": "1.66.0",
+          "Microsoft.Playwright.TestAdapter": "1.66.0",
           "xunit.extensibility.core": "2.8.0"
         }
       },
@@ -246,10 +246,10 @@
       },
       "Microsoft.Playwright.TestAdapter": {
         "type": "Transitive",
-        "resolved": "1.65.2",
-        "contentHash": "PQGatgMvkyfwdunc9aaJJMrpoSm09vjUWpg2HKaixFLrT/POMEP6X3JjsE42hBZSYLgrze9VpZYUdod0yq0f1Q==",
+        "resolved": "1.66.0",
+        "contentHash": "XZDsoZdfdwits9USl8M0mQHJizEd4dG2N44waRzSd9Yrhpyg/JSvfv2mow41PyI3FxWTFLUalu1TvHq7Chn3Xw==",
         "dependencies": {
-          "Microsoft.Playwright": "1.65.2",
+          "Microsoft.Playwright": "1.66.0",
           "Microsoft.TestPlatform.ObjectModel": "17.3.0"
         }
       },

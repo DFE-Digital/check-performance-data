@@ -218,33 +218,33 @@
       },
       "Refit": {
         "type": "Direct",
-        "requested": "[18.1.0, )",
-        "resolved": "18.1.0",
-        "contentHash": "53AJ2zybv/xrvspnD25MrE73P2FUTZxNgY/KpYQ8ko3AlJ5P56ORXAoDZhJucqU/beaPozpE0HgReg7Mr/A8aQ==",
+        "requested": "[18.2.1, )",
+        "resolved": "18.2.1",
+        "contentHash": "UrbnhdRVeeoZRWJujZC5LZyS8kgsqNzPfDYKNG3rBAW2qEOhnQYdwq20zTUtYZquj9Yb3FYWW7Ipu/MQqmyPJA==",
         "dependencies": {
-          "ReactiveUI.Primitives": "10.4.1"
+          "ReactiveUI.Primitives": "11.1.0"
         }
       },
       "Refit.HttpClientFactory": {
         "type": "Direct",
-        "requested": "[18.1.0, )",
-        "resolved": "18.1.0",
-        "contentHash": "kYkgLWOFZ+bomr3eLs7O0I3Rgez4ZMP2wB8KvqnRvVI7+ArrT58BHl6ovRgfuvKy9vLTGd3unCJ8nfoxZtO4IA==",
+        "requested": "[18.2.1, )",
+        "resolved": "18.2.1",
+        "contentHash": "NVu8rQwsjDWxlliUwZeh/iKskUIhWTww0pDyCsI9KjBELYG2attXI9n85jepESyNgPbenqJ1LJ2k66r/zLpuxQ==",
         "dependencies": {
-          "Microsoft.Extensions.Http": "10.0.15",
-          "ReactiveUI.Primitives": "10.4.1",
-          "Refit": "18.1.0"
+          "Microsoft.Extensions.Http": "10.0.16",
+          "ReactiveUI.Primitives": "11.1.0",
+          "Refit": "18.2.1"
         }
       },
       "Refit.Newtonsoft.Json": {
         "type": "Direct",
-        "requested": "[18.1.0, )",
-        "resolved": "18.1.0",
-        "contentHash": "OJbq2VLNH4dHzt6qyPe9t8hGdX+D8wBOL5oTEGgqTavA2kmCsAnWKMR7wxWzB09NwtDdqezag2/5JlvJ1eslQg==",
+        "requested": "[18.2.1, )",
+        "resolved": "18.2.1",
+        "contentHash": "d+e5qvQlbOypt3+YrZDJwfik5H54sFmV2lwrU7cFzsCvpBcEf/UmtsX8gJf5Kr6SpmjGql+chGiyiwmXI3yY2A==",
         "dependencies": {
           "Newtonsoft.Json": "13.0.4",
-          "ReactiveUI.Primitives": "10.4.1",
-          "Refit": "18.1.0"
+          "ReactiveUI.Primitives": "11.1.0",
+          "Refit": "18.2.1"
         }
       },
       "Riok.Mapperly": {
@@ -652,24 +652,24 @@
       },
       "ReactiveUI.Disposables": {
         "type": "Transitive",
-        "resolved": "10.4.1",
-        "contentHash": "eCdqFQeAY5T/XjEtN4EZM4bDFNgCQQJTPvDA4WN5Pj8STxYz6lkuG4jLrd/zUQOkN+vlVCnDafvB1k/P7L56LA=="
+        "resolved": "11.1.0",
+        "contentHash": "e7ck8e6Op7VAhqLIGF8JM3EficAxaekUEIBBtZq06eCpro2+2pKboEgUhgEITmQzHaQWu3wYufMmN+/j+QOAyg=="
       },
       "ReactiveUI.Primitives": {
         "type": "Transitive",
-        "resolved": "10.4.1",
-        "contentHash": "YfAz+NxLOdplvh1luthqlB+lMFIwam5u69cQZC0XIe5T2RmW8BTlWAr+MMvtP3MBDulKfGuYChlOgCNYRsUofw==",
+        "resolved": "11.1.0",
+        "contentHash": "SdnaWV2XemRm/y+YL/Bt1gWlyWdrPhJAU0bFNcsU2zRld7OoWdoIiNcCr6IluSyqewURU3lhSH0AdlYp5PNRnQ==",
         "dependencies": {
-          "ReactiveUI.Disposables": "10.4.1",
-          "ReactiveUI.Primitives.Core": "10.4.1"
+          "ReactiveUI.Disposables": "11.1.0",
+          "ReactiveUI.Primitives.Core": "11.1.0"
         }
       },
       "ReactiveUI.Primitives.Core": {
         "type": "Transitive",
-        "resolved": "10.4.1",
-        "contentHash": "spAzs7zz2URXoF1id79LIyC8aBgV+r1/csbT1Hxa2hgc7Qmnc93yRdrlZOz8mHLl+UBC8oKlNUeiOcHVf0Vfhw==",
+        "resolved": "11.1.0",
+        "contentHash": "p7MFanZnEiWE9U2rxTpl+on4XBD5Z5O5Ew12OAd49JKiVvqCpYhnFbuDdQLfvInI2rQ2DnSK0Fu+TxGoWBy2+Q==",
         "dependencies": {
-          "ReactiveUI.Disposables": "10.4.1"
+          "ReactiveUI.Disposables": "11.1.0"
         }
       },
       "SkiaSharp.NativeAssets.macOS": {

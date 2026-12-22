@@ -154,12 +154,15 @@ maintenance-image-push:
 
 maintenance-fail-over: get-cluster-credentials
 	$(eval export CONFIG)
+	$(eval export TEMP_ROUTE)
 	./maintenance_page/scripts/failover.sh
+	$(if $(filter true,$(STOP_SERVICE)),make ci ${CONFIG} scale-app REPLICAS=0,)
 
 enable-maintenance: maintenance-image-push maintenance-fail-over
 
 disable-maintenance: get-cluster-credentials
 	$(eval export CONFIG)
+	$(eval REPLICAS=$(shell jq -r '.app_replicas // 1' terraform/aks/config/${CONFIG}.tfvars.json)) make ci ${CONFIG} scale-app REPLICAS=${REPLICAS}
 	./maintenance_page/scripts/failback.sh
 
 db-seed: get-cluster-credentials # Example db seed for review apps, modify as required

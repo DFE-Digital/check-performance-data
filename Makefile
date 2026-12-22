@@ -162,7 +162,7 @@ enable-maintenance: maintenance-image-push maintenance-fail-over
 
 disable-maintenance: get-cluster-credentials
 	$(eval export CONFIG)
-	$(eval REPLICAS=$(shell jq -r '.app_replicas // 1' terraform/aks/config/${CONFIG}.tfvars.json)) make ci ${CONFIG} scale-app REPLICAS=${REPLICAS}
+	$(eval REPLICAS=$(shell jq -r '.app_replicas // 1' terraform/application/config/${CONFIG}.tfvars.json)) make ci ${CONFIG} scale-app REPLICAS=${REPLICAS}
 	./maintenance_page/scripts/failback.sh
 
 db-seed: get-cluster-credentials # Example db seed for review apps, modify as required

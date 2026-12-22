@@ -43,7 +43,7 @@ jobs:
       uses: actions/checkout@v7
 
     - name: Enable or disable maintenance mode
-      uses: DFE-Digital/github-actions/maintenance@master
+      uses: DFE-Digital/github-actions/maintenance@3270-maintenance-lockdown
       with:
         azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
         azure-subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
@@ -52,5 +52,5 @@ jobs:
         mode: ${{ inputs.mode }}
         docker-repository: ghcr.io/dfe-digital/check-performance-data-maintenance
         github-token: ${{ secrets.GITHUB_TOKEN }}
-        temp-route: ${{ inputs.temp_route }}
-        stop-service: ${{ inputs.stop_service }}
+        temp-route: ${{ inputs.mode == 'enable' && inputs.temp_route || false }}
+        stop-service: ${{ inputs.mode == 'enable' && inputs.stop_service || false }}
